@@ -1,0 +1,48 @@
+{
+  "name": "@chess/server",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "build": "tsc && tsc-alias",
+    "dev": "nodemon --watch src -e ts --exec \"ts-node -r tsconfig-paths/register\" src/main.ts",
+    "start": "node -r tsconfig-paths/register dist/main.js",
+    "start:prod": "node dist/main.js",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "@chess/shared": "workspace:*",
+    "@nestjs/common": "^11.0.11",
+    "@nestjs/config": "^12.0.1",
+    "@nestjs/core": "^11.0.11",
+    "@nestjs/jwt": "^12.0.3",
+    "@nestjs/passport": "^12.0.0",
+    "@nestjs/platform-express": "^11.0.11",
+    "@nestjs/platform-socket.io": "^11.0.11",
+    "@nestjs/websockets": "^11.0.11",
+    "bcryptjs": "^3.0.3",
+    "chess.js": "^1.0.0-beta.9",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "cookie-parser": "^1.4.7",
+    "passport": "^0.7.0",
+    "passport-jwt": "^4.0.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.5",
+    "@nestjs/schematics": "^11.0.2",
+    "@types/bcryptjs": "^3.0.0",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.10",
+    "@types/passport-jwt": "^4.0.1",
+    "nodemon": "^3.1.14",
+    "rimraf": "^6.0.1",
+    "ts-node": "^10.9.2",
+    "tsc-alias": "^1.9.7",
+    "tsconfig-paths": "^4.2.0",
+    "typescript": "^5.8.2"
+  }
+}

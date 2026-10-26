@@ -1,0 +1,31 @@
+{
+  "name": "chess-monorepo",
+  "private": true,
+  "packageManager": "pnpm@12.6.0",
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "typecheck": "turbo typecheck",
+    "clean": "turbo clean",
+    "build:backend": "pnpm --filter @chess/server build",
+    "build:frontend": "pnpm --filter @chess/client build",
+    "run:backend": "pnpm --filter @chess/server build",
+    "dev:frontend": "pnpm --filter @chess/client dev",
+    "dev:backend": "pnpm --filter @chess/server dev",
+    "dev:all": "pnpm --recursive --parallel dev"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "@typescript-eslint/eslint-plugin": "^8.25.0",
+    "@typescript-eslint/parser": "^8.25.0",
+    "eslint": "^9.21.0",
+    "eslint-config-prettier": "^10.0.1",
+    "eslint-plugin-simple-import-sort": "^12.1.1",
+    "prettier": "^3.5.2",
+    "turbo": "^2.4.4",
+    "typescript": "^5.8.2"
+  }
+}
