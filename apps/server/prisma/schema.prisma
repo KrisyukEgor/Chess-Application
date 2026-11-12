@@ -1,0 +1,51 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  username     String   @unique
+  passwordHash String   @map("password_hash")
+  refreshToken String?  @map("refresh_token")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Room {
+  id        String   @id @default(uuid())
+  name      String
+  hostId    String   @map("host_id")
+  guestId   String?  @map("guest_id")
+  gameId    String?  @unique @map("game_id")
+  status    String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("rooms")
+}
+
+model Game {
+  id                 String    @id @default(uuid())
+  whitePlayerId      String    @map("white_player_id")
+  whitePlayerTimeMs  Int?      @map("white_player_time_ms")
+  blackPlayerId      String?   @map("black_player_id")
+  blackPlayerTimeMs  Int?      @map("black_player_time_ms")
+  fen                String
+  status             String
+  turn               String
+  moves              Json      @default("[]")
+  winner             String?
+  startedAt          DateTime? @map("started_at")
+  finishedAt         DateTime? @map("finished_at")
+
+  @@map("games")
+}
+
+

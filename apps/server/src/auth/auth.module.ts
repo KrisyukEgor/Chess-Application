@@ -5,8 +5,9 @@ import { USER_REPOSITORY } from '@/auth/application';
 import { AuthService } from '@/auth/auth.service';
 import { HttpAuthGuard } from '@/auth/presentation/guards/http-auth.guard';
 import { WsAuthGuard } from '@/auth/presentation/guards/ws-auth.guard';
-import { InMemoryUserRepository } from '@/auth/infrastructure';
+import { PrismaUserRepository } from '@/auth/infrastructure';
 import { AuthController } from '@/auth/presentation';
+import { PrismaService } from '@/shared/infrastructure';
 
 @Global()
 @Module({
@@ -16,11 +17,12 @@ import { AuthController } from '@/auth/presentation';
     AuthService,
     HttpAuthGuard,
     WsAuthGuard,
+    PrismaService,
     {
       provide: USER_REPOSITORY,
-      useClass: InMemoryUserRepository,
+      useClass: PrismaUserRepository,
     },
   ],
-  exports: [AuthService, HttpAuthGuard, WsAuthGuard],
+  exports: [AuthService, HttpAuthGuard, WsAuthGuard, PrismaService],
 })
-export class AuthModule {}
+export class AuthModule { }

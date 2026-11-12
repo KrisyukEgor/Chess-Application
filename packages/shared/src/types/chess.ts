@@ -3,6 +3,7 @@ export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type Winner = Color | 'draw' | null;
 export type Reason = 'checkmate' | 'stalemate' | 'resignation' | 'timeout' | 'draw_agreement';
 export type GameStatus = 'waiting' | 'in_progress' | 'finished';
+export type RoomStatus = 'waiting' | 'in_game' | 'closed';
 
 
 export interface Piece {
@@ -35,3 +36,14 @@ export interface GameStateDto {
   isDraw: boolean;
   winner?: Winner;
 }
+
+export interface RoomDto {
+  id: string;
+  name: string;
+  hostId: string;
+  guestId?: string;
+  gameId?: string;
+  status: RoomStatus;
+  createdAt: Date;
+}
+

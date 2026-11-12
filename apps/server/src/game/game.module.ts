@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { GAME_REPOSITORY, GameService } from '@/game/application';
-import { InMemoryGameRepository } from '@/game/infrastructure';
+import { PrismaGameRepository } from '@/game/infrastructure';
 import { GameController, GameGateway } from '@/game/presentation';
 
 @Module({
@@ -11,7 +11,7 @@ import { GameController, GameGateway } from '@/game/presentation';
     GameGateway,
     {
       provide: GAME_REPOSITORY,
-      useClass: InMemoryGameRepository,
+      useClass: PrismaGameRepository,
     },
   ],
   exports: [GameService],

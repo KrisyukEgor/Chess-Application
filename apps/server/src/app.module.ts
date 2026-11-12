@@ -5,7 +5,9 @@ import { AppController } from '@/app.controller';
 import { AppService } from '@/app.service';
 import { AuthModule } from '@/auth';
 import { GameModule } from '@/game/game.module';
+import { RoomModule } from '@/room/room.module';
 import { appConfig } from '@/shared/config';
+import { SharedModule } from '@/shared/shared.module';
 
 @Module({
   imports: [
@@ -13,8 +15,10 @@ import { appConfig } from '@/shared/config';
       isGlobal: true,
       load: [appConfig],
     }),
+    SharedModule,
     AuthModule,
     GameModule,
+    RoomModule,
   ],
   controllers: [AppController],
   providers: [AppService],

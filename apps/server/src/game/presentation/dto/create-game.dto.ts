@@ -5,3 +5,4 @@ export class CreateGameDto {
   @IsNotEmpty()
   userId: string;
 }
+

@@ -15,7 +15,9 @@
     "run:backend": "pnpm --filter @chess/server build",
     "dev:frontend": "pnpm --filter @chess/client dev",
     "dev:backend": "pnpm --filter @chess/server dev",
-    "dev:all": "pnpm --recursive --parallel dev"
+    "dev:all": "pnpm --recursive --parallel dev",
+    "prisma:generate": "pnpm --filter @chess/server prisma:generate",
+    "prisma:migrate": "pnpm --filter @chess/server prisma:migrate"
   },
   "devDependencies": {
     "@eslint/js": "^9.21.0",

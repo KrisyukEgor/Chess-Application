@@ -5,12 +5,15 @@ import { Inject, Injectable, NotFoundException, BadRequestException, ForbiddenEx
 import { GAME_REPOSITORY } from '@/game/application/constants';
 import { Game, GameId, FenString, Move, Player } from '@/game/domain';
 import { IGameRepository } from '@/game/domain';
+import { EVENT_BUS, IEventBus } from '@/shared/application';
 
 @Injectable()
 export class GameService {
   constructor(
     @Inject(GAME_REPOSITORY)
     private readonly gameRepository: IGameRepository,
+    @Inject(EVENT_BUS)
+    private readonly eventBus: IEventBus,
   ) {}
 
   public async createGame(userId: string, color: Color = 'w'): Promise<Game> {
@@ -84,6 +87,8 @@ export class GameService {
 
     game.applyMove(move, FenString.create(chess.fen()), isCheckmate, isDraw, drawReason);
     await this.gameRepository.save(game);
+    await this.eventBus.publishAll(game.domainEvents);
+    game.clearEvents();
     return game;
   }
 
@@ -101,6 +106,8 @@ export class GameService {
 
     game.resign(color);
     await this.gameRepository.save(game);
+    await this.eventBus.publishAll(game.domainEvents);
+    game.clearEvents();
     return game;
   }
 
