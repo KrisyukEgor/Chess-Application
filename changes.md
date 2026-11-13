@@ -17,6 +17,11 @@
   - `src/auth/infrastructure/smtp.mailer.spec.ts` — 3 теста; `jest.mock('nodemailer')` (единственная mock-замена).
   - `src/auth/application/email.templates.spec.ts` — 4 теста на тексты и ссылки, без подмен.
 
+### Репозиторий
+
+- `.gitignore`: `*.tsbuildinfo` игнорируется; из индекса убраны четыре `tsconfig.tsbuildinfo` (клиент, сервер ×2, shared).
+- `pnpm-workspace.yaml`: заглушка pnpm `'@parcel/watcher': set this to true or false` заменена на `false`.
+
 ### Клиент, `entities/user`
 
 - `api/session.ts` → `api/auth.ts` (текущий вход: `fetchSession`, `logout`, `logoutAll`); в `api/sessions.ts` остались только `fetchSessions` и `revokeSession`. Публичный API слайса (`@/entities/user`) не изменился.
