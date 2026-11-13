@@ -1,18 +1,18 @@
-import { ExecutionContext, createParamDecorator } from '@nestjs/common';
+import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 import { Socket } from 'socket.io';
 
-import { JwtPayload } from '@/auth/auth.types';
+import { AccessPayload } from '@/auth/auth.types';
 
 export const CurrentUser = createParamDecorator(
-  (data: keyof JwtPayload | undefined, ctx: ExecutionContext) => {
+  (data: keyof AccessPayload | undefined, ctx: ExecutionContext) => {
     if (ctx.getType() === 'ws') {
       const client = ctx.switchToWs().getClient<Socket>();
-      const user = (client.data as { user?: JwtPayload })?.user;
+      const user = (client.data as { user?: AccessPayload })?.user;
       return data ? user?.[data] : user;
     }
 
     const request = ctx.switchToHttp().getRequest();
-    const user = request.user as JwtPayload | undefined;
+    const user = request.user as AccessPayload | undefined;
     return data ? user?.[data] : user;
   },
 );

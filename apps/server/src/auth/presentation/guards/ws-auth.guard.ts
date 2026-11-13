@@ -1,8 +1,8 @@
-import { AuthService } from '@/auth/auth.service';
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { WsException } from '@nestjs/websockets';
 import { Socket } from 'socket.io';
 
+import { AuthService } from '@/auth/auth.service';
 
 @Injectable()
 export class WsAuthGuard implements CanActivate {

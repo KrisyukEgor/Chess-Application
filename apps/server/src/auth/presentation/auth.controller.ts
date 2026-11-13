@@ -1,6 +1,11 @@
+import type { AuthResponseDto, SessionsResponseDto } from '@chess/shared';
 import {
   Body,
   Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
   Post,
   Req,
   Res,
@@ -8,72 +13,148 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 
+import { RequestMeta } from '@/auth/auth.service';
 import { AuthService } from '@/auth/auth.service';
-import { CurrentUser, UseAuth } from '@/auth/presentation/decorators';
 import { AuthCookies } from '@/auth/presentation/auth.cookies';
-import { LoginDto, RegisterDto } from '@/auth/presentation/dto';
+import { AuthPresenter } from '@/auth/presentation/auth.presenter';
+import { CurrentUser, UseAuth } from '@/auth/presentation/decorators';
+import {
+  ForgotPasswordDto,
+  LoginDto,
+  RegisterDto,
+  ResetPasswordDto,
+  VerifyEmailDto,
+} from '@/auth/presentation/dto';
 
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('register')
-  public async register(
-    @Body() body: RegisterDto,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const { accessToken, refreshToken, user } = await this.authService.register(
-      body.email,
-      body.password,
-    );
+  @HttpCode(201)
+  public async register(@Body() body: RegisterDto): Promise<{ success: boolean }> {
+    await this.authService.register({
+      email: body.email,
+      username: body.username,
+      password: body.password,
+    });
 
-    AuthCookies.setRefreshToken(res, refreshToken);
-
-    return { accessToken, user };
+    return { success: true };
   }
 
   @Post('login')
+  @HttpCode(200)
   public async login(
     @Body() body: LoginDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ) {
+  ): Promise<AuthResponseDto> {
     const { accessToken, refreshToken, user } = await this.authService.login(
-      body.email,
+      body.login,
       body.password,
+      this.requestMeta(req),
     );
 
     AuthCookies.setRefreshToken(res, refreshToken);
 
-    return { accessToken, user };
+    return { accessToken, user: AuthPresenter.toUser(user) };
   }
 
   @Post('refresh')
+  @HttpCode(200)
   public async refresh(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ) {
-    const refreshToken = req.cookies?.refreshToken;
+  ): Promise<AuthResponseDto> {
+    const refreshToken = req.cookies?.refreshToken as string | undefined;
     if (!refreshToken) {
-      throw new UnauthorizedException('No refresh token in cookies');
+      throw new UnauthorizedException({
+        code: 'NO_REFRESH_TOKEN',
+        message: 'Требуется вход',
+      });
     }
 
-    const tokens = await this.authService.refresh(refreshToken);
-    AuthCookies.setRefreshToken(res, tokens.refreshToken);
+    const result = await this.authService.refresh(refreshToken, this.requestMeta(req));
+    if (result.refreshToken) {
+      AuthCookies.setRefreshToken(res, result.refreshToken);
+    }
 
-    return { accessToken: tokens.accessToken };
+    return { accessToken: result.accessToken, user: AuthPresenter.toUser(result.user) };
+  }
+
+  @Post('verify-email')
+  @HttpCode(200)
+  public async verifyEmail(@Body() body: VerifyEmailDto): Promise<{ success: boolean }> {
+    await this.authService.verifyEmail(body.token);
+    return { success: true };
+  }
+
+  @Post('password/forgot')
+  @HttpCode(200)
+  public async forgotPassword(@Body() body: ForgotPasswordDto): Promise<{ success: boolean }> {
+    await this.authService.requestPasswordReset(body.email);
+    return { success: true };
+  }
+
+  @Post('password/reset')
+  @HttpCode(200)
+  public async resetPassword(@Body() body: ResetPasswordDto): Promise<{ success: boolean }> {
+    await this.authService.resetPassword(body.token, body.password);
+    return { success: true };
+  }
+
+  @Get('sessions')
+  @UseAuth()
+  public async sessions(
+    @CurrentUser('sub') userId: string,
+    @CurrentUser('sid') sessionId: string,
+  ): Promise<SessionsResponseDto> {
+    const sessions = await this.authService.listSessions(userId);
+
+    return {
+      sessions: sessions.map((session) => AuthPresenter.toSession(session, sessionId)),
+    };
+  }
+
+  @Delete('sessions/:id')
+  @UseAuth()
+  @HttpCode(200)
+  public async revokeSession(
+    @CurrentUser('sub') userId: string,
+    @Param('id') sessionId: string,
+  ): Promise<{ success: boolean }> {
+    await this.authService.revokeSession(userId, sessionId);
+    return { success: true };
   }
 
   @Post('logout')
   @UseAuth()
+  @HttpCode(200)
   public async logout(
-    @CurrentUser('sub') userId: string,
+    @CurrentUser('sid') sessionId: string,
     @Res({ passthrough: true }) res: Response,
-  ) {
-    await this.authService.logout(userId);
+  ): Promise<{ success: boolean }> {
+    await this.authService.logout(sessionId);
     AuthCookies.clearRefreshToken(res);
-
     return { success: true };
   }
+
+  @Post('logout-all')
+  @UseAuth()
+  @HttpCode(200)
+  public async logoutAll(
+    @CurrentUser('sub') userId: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ success: boolean }> {
+    await this.authService.logoutAll(userId);
+    AuthCookies.clearRefreshToken(res);
+    return { success: true };
+  }
+
+  private requestMeta(req: Request): RequestMeta {
+    return {
+      userAgent: req.headers['user-agent'],
+      ip: req.ip,
+    };
+  }
 }
-
-
