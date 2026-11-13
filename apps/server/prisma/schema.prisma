@@ -8,15 +8,67 @@ generator client {
 }
 
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  username     String   @unique
-  passwordHash String   @map("password_hash")
-  refreshToken String?  @map("refresh_token")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id                 String    @id @default(uuid())
+  email              String    @unique
+  username           String    @unique
+  usernameNormalized String    @unique @map("username_normalized")
+  passwordHash       String    @map("password_hash")
+  role               String    @default("player")
+  consentAt          DateTime  @default(now()) @map("consent_at")
+  emailVerifiedAt    DateTime? @map("email_verified_at")
+  blockedReason      String?   @map("blocked_reason")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
   @@map("users")
+}
+
+model Session {
+  id               String    @id
+  userId           String    @map("user_id")
+  familyId         String    @map("family_id")
+  refreshTokenHash String    @map("refresh_token_hash")
+  userAgent        String?   @map("user_agent")
+  ip               String?
+  createdAt        DateTime  @default(now()) @map("created_at")
+  lastUsedAt       DateTime  @default(now()) @map("last_used_at")
+  usedAt           DateTime? @map("used_at")
+  revokedAt        DateTime? @map("revoked_at")
+  expiresAt        DateTime  @map("expires_at")
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("sessions")
+}
+
+model EmailToken {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  kind       String
+  tokenHash  String    @unique @map("token_hash")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+
+  @@index([userId])
+  @@map("email_tokens")
+}
+
+model EmailOutbox {
+  id            String    @id @default(uuid())
+  to            String
+  kind          String
+  subject       String
+  body          String
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at")
+  sentAt        DateTime? @map("sent_at")
+  error         String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([sentAt])
+  @@index([nextAttemptAt])
+  @@map("email_outbox")
 }
 
 model Room {
@@ -47,5 +99,3 @@ model Game {
 
   @@map("games")
 }
-
-

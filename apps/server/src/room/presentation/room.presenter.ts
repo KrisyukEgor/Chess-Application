@@ -1,4 +1,5 @@
 import { RoomDto } from '@chess/shared';
+
 import { Room } from '@/room/domain';
 
 export class RoomPresenter {

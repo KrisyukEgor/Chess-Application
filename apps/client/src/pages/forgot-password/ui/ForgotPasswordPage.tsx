@@ -1,0 +1,11 @@
+import { ForgotPasswordForm } from '@/features/forgot-password';
+import { ru } from '@/shared/i18n';
+import { AuthCard } from '@/shared/ui';
+
+export function ForgotPasswordPage() {
+  return (
+    <AuthCard title={ru.forgot.title} subtitle={ru.forgot.subtitle}>
+      <ForgotPasswordForm />
+    </AuthCard>
+  );
+}

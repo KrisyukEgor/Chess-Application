@@ -1,3 +1,4 @@
-export * from './socket.adapter';
-export * from './prisma.service';
+export * from './all-exceptions.filter';
 export * from './in-memory-event-bus';
+export * from './prisma.service';
+export * from './socket.adapter';

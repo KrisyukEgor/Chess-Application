@@ -1,4 +1,4 @@
-import { Room, RoomId, IRoomRepository } from '@/room/domain';
+import { IRoomRepository,Room, RoomId } from '@/room/domain';
 
 export class InMemoryRoomRepository implements IRoomRepository {
   private readonly rooms = new Map<string, Room>();

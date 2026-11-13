@@ -4,5 +4,7 @@ import { UserId } from '@/auth/domain/value-objects/user-id.vo';
 export interface IUserRepository {
   findById(id: UserId): Promise<User | null>;
   findByEmail(email: string): Promise<User | null>;
+  findByUsernameNormalized(username: string): Promise<User | null>;
   save(user: User): Promise<void>;
+  deleteExpiredUnverified(before: Date): Promise<number>;
 }

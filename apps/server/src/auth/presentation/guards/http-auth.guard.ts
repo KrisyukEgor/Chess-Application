@@ -1,11 +1,7 @@
-import { AuthService } from '@/auth/auth.service';
-import {
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Request } from 'express';
+
+import { AuthService } from '@/auth/auth.service';
 
 @Injectable()
 export class HttpAuthGuard implements CanActivate {
