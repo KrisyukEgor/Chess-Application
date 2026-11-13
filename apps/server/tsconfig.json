@@ -12,12 +12,8 @@
     "rootDir": "./src",
     "baseUrl": ".",
     "paths": {
-      "@/*": [
-        "src/*"
-      ],
-      "@chess/shared": [
-        "../../packages/shared/dist"
-      ]
+      "@/*": ["src/*"],
+      "@chess/shared": ["../../packages/shared/dist"]
     },
     "incremental": true,
     "skipLibCheck": true,
@@ -26,5 +22,6 @@
     "strictBindCallApply": false,
     "forceConsistentCasingInFileNames": false,
     "noFallthroughCasesInSwitch": false
-  }
+  },
+  "exclude": ["node_modules", "dist", "src/**/*.spec.ts"]
 }
