@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
 import { RoomStatus } from '@chess/shared';
+import { Injectable } from '@nestjs/common';
 
 import { UserId } from '@/auth/domain/value-objects/user-id.vo';
 import { GameId } from '@/game/domain/value-objects';

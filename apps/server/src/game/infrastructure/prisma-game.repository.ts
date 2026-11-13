@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
 import { Color, GameStatus, Winner } from '@chess/shared';
+import { Injectable } from '@nestjs/common';
 
 import { FenString, Game, GameId, IGameRepository, Move, MoveProps, Player } from '@/game/domain';
 import { PrismaService } from '@/shared/infrastructure';

@@ -1,9 +1,9 @@
-import { Chess } from 'chess.js';
 import { ChessMoveDto, Color, Reason } from '@chess/shared';
-import { Inject, Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException,Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Chess } from 'chess.js';
 
 import { GAME_REPOSITORY } from '@/game/application/constants';
-import { Game, GameId, FenString, Move, Player } from '@/game/domain';
+import { FenString, Game, GameId, Move, Player } from '@/game/domain';
 import { IGameRepository } from '@/game/domain';
 import { EVENT_BUS, IEventBus } from '@/shared/application';
 
