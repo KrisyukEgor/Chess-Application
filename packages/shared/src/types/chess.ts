@@ -1,7 +1,17 @@
 export type Color = 'w' | 'b';
 export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type Winner = Color | 'draw' | null;
-export type Reason = 'checkmate' | 'stalemate' | 'resignation' | 'timeout' | 'draw_agreement';
+export type DrawReason = 'stalemate' | 'repetition' | 'fifty_moves' | 'insufficient_material';
+export type Reason =
+  | 'checkmate'
+  | 'resignation'
+  | 'timeout'
+  | 'draw_agreement'
+  | 'aborted'
+  | 'abandonment'
+  | 'administrative'
+  | 'inactivity'
+  | DrawReason;
 export type GameStatus = 'waiting' | 'in_progress' | 'finished';
 export type RoomStatus = 'waiting' | 'in_game' | 'closed';
 
@@ -27,14 +37,39 @@ export interface ChessMoveDto {
   promotion?: Exclude<PieceType, 'p' | 'k'>;
 }
 
+export interface MoveDto {
+  halfmove: number;
+  from: Square;
+  to: Square;
+  promotion?: Exclude<PieceType, 'p' | 'k'>;
+  san: string;
+  uci: string;
+  fenAfter: string;
+  whiteTimeMs?: number;
+  blackTimeMs?: number;
+}
+
 export interface GameStateDto {
   id: string;
   fen: string;
   turn: Color;
+  status: GameStatus;
   isCheck: boolean;
   isCheckmate: boolean;
   isDraw: boolean;
-  winner?: Winner;
+  winner: Winner;
+  reason?: Reason;
+  moves: MoveDto[];
+  whiteTimeMs?: number;
+  blackTimeMs?: number;
+  serverTime: string;
+  drawOffer?: { by: Color };
+  takebackRequest?: { by: Color; plies: number };
+}
+
+export interface GameErrorDto {
+  code: string;
+  message: string;
 }
 
 export interface RoomDto {
