@@ -41,6 +41,90 @@ export default [
       ],
     },
   },
+  {
+    files: ['apps/client/src/features/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../*', './../*'],
+              message:
+                'Относительные импорты выше текущей папки запрещены. Используйте абсолютный алиас (@/... или @chess/...).',
+            },
+            {
+              group: ['@/pages/*', '@/app/*'],
+              message: 'Фича не может импортировать страницы или слой app.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/client/src/entities/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../*', './../*'],
+              message:
+                'Относительные импорты выше текущей папки запрещены. Используйте абсолютный алиас (@/... или @chess/...).',
+            },
+            {
+              group: ['@/features/*', '@/pages/*', '@/app/*'],
+              message: 'Сущность не может импортировать фичи, страницы или слой app.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/client/src/shared/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../*', './../*'],
+              message:
+                'Относительные импорты выше текущей папки запрещены. Используйте абсолютный алиас (@/... или @chess/...).',
+            },
+            {
+              group: ['@/entities/*', '@/features/*', '@/pages/*', '@/app/*'],
+              message: 'Слой shared не может импортировать верхние слои.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['apps/server/src/*/domain/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../*', './../*'],
+              message:
+                'Относительные импорты выше текущей папки запрещены. Используйте абсолютный алиас (@/... или @chess/...).',
+            },
+            {
+              group: ['@nestjs/*', '@prisma/*', 'chess.js'],
+              message: 'Домен не должен зависеть от Nest, Prisma или chess.js.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettierConfig,
   {
     files: ['**/*.mjs', '**/*.js'],
