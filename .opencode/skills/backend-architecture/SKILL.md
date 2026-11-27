@@ -27,6 +27,70 @@ apps/server/src/<module>/
 
 Импорты через `@/`. Наружу модуля — баррель `index.ts`, как сейчас.
 
+## Структура папок
+
+Каждый каталог слоя и подкаталог домена открывается своим `index.ts`:
+
+```
+<module>/
+  domain/
+    aggregate-roots/index.ts
+    entities/index.ts
+    events/index.ts
+    value-objects/index.ts
+    *.repository.interface.ts
+    index.ts
+  application/index.ts
+  infrastructure/index.ts
+  presentation/
+    dto/index.ts
+    decorators/index.ts
+    guards/index.ts
+    index.ts
+  <module>.module.ts
+  index.ts
+```
+
+- В корне модуля только `<module>.module.ts` и `index.ts`; сервисы — в `application/`.
+- Папка создаётся только вместе с файлом; пустых каталогов не держать.
+- `infrastructure/index.ts` экспортирует все репозитории и фабрики, которые подключает модуль.
+- `presentation/index.ts` экспортирует controller, gateway, presenter, dto, decorators и guards.
+- `shared` — исключение: корневого `index.ts` нет, наружу открываются слои (`@/shared/domain`, `@/shared/infrastructure`, `@/shared/application`, `@/shared/config`).
+
+### Группировка файлов
+
+- 2–7 связанных файлов держи в одной папке. Делить на подпапки по одному файлу не нужно.
+- Если в каталоге больше 7 файлов без `index.ts`, сгруппируй их по ответственности: `services/`, `email/`, `repositories/`, `mailer/`, `dto/`.
+- Группа — по смыслу, а не по типу файла. Тест остаётся рядом с кодом, который проверяет.
+- У каждой новой подпапки свой `index.ts`; баррель родителя экспортирует её, импорты обновляются на новый путь.
+- Не создавай `common/`, `utils/`, `helpers/` и другие свалки: группа должна называть ответственность.
+
+Пример разросшегося `auth/application/`:
+
+```
+application/
+  auth.constants.ts
+  auth.types.ts
+  email/
+    email-queue.service.ts
+    email.ports.ts
+    email.templates.ts
+    index.ts
+  services/
+    auth-cleanup.service.ts
+    auth.service.ts
+    session.service.ts
+    token.service.ts
+    index.ts
+  index.ts
+```
+
+После каждого запроса сверяй дерево, а не только изменённые файлы:
+
+```bash
+find apps/server/src -type f | sort
+```
+
 ## Слои
 
 - Домен не импортирует Nest, Prisma, `chess.js` и HTTP. Инварианты и смена состояния живут в агрегате. Репозиторий в домене — интерфейс, не класс.
