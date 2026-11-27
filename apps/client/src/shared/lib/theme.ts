@@ -1,9 +1,9 @@
+import { THEME_STORAGE_KEY } from './constants';
+
 export type Theme = 'light' | 'dark';
 
-const STORAGE_KEY = 'chess.theme';
-
 export function getInitialTheme(): Theme {
-  const saved = localStorage.getItem(STORAGE_KEY);
+  const saved = localStorage.getItem(THEME_STORAGE_KEY);
   if (saved === 'light' || saved === 'dark') {
     return saved;
   }
@@ -16,5 +16,5 @@ export function applyTheme(theme: Theme): void {
 }
 
 export function saveTheme(theme: Theme): void {
-  localStorage.setItem(STORAGE_KEY, theme);
+  localStorage.setItem(THEME_STORAGE_KEY, theme);
 }

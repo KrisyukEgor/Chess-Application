@@ -1,6 +1,6 @@
 import type { ApiErrorDto, AuthResponseDto } from '@chess/shared';
 
-const API_BASE = '/api/v1';
+import { API_BASE } from '@/shared/lib/constants';
 
 let accessToken: string | null = null;
 let refreshInFlight: Promise<AuthResponseDto | null> | null = null;

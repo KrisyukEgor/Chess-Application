@@ -2,7 +2,7 @@ import { Link, Outlet } from 'react-router-dom';
 
 import { useSession } from '@/entities/user';
 import { ru } from '@/shared/i18n';
-import { ThemeToggle } from '@/shared/ui';
+import { LanguageToggle, ThemeToggle } from '@/shared/ui';
 
 export function PrivateLayout() {
   const { data: user } = useSession();
@@ -15,6 +15,7 @@ export function PrivateLayout() {
         </Link>
         <div className="header__side">
           <span className="header__user">{user?.username}</span>
+          <LanguageToggle />
           <ThemeToggle />
         </div>
       </header>

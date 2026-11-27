@@ -82,7 +82,9 @@ export function RegisterForm() {
           type="checkbox"
           {...register('consent', { required: 'Нужно согласие на обработку данных' })}
         />
-        <span>{ru.register.consent}</span>
+        <span>
+          {ru.register.consent} <Link to="/privacy">{ru.register.privacyLink}</Link>
+        </span>
       </label>
       {errors.consent && <span className="field__error">{errors.consent.message}</span>}
 

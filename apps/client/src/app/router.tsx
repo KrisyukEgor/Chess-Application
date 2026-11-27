@@ -7,6 +7,7 @@ import { ConfirmEmailPage } from '@/pages/confirm-email';
 import { ForgotPasswordPage } from '@/pages/forgot-password';
 import { HomePage } from '@/pages/home';
 import { LoginPage } from '@/pages/login';
+import { PrivacyPage } from '@/pages/privacy';
 import { RegisterPage } from '@/pages/register';
 import { ResetPasswordPage } from '@/pages/reset-password';
 
@@ -19,6 +20,7 @@ export const router = createBrowserRouter([
       { path: '/confirm-email', element: <ConfirmEmailPage /> },
       { path: '/forgot-password', element: <ForgotPasswordPage /> },
       { path: '/reset-password', element: <ResetPasswordPage /> },
+      { path: '/privacy', element: <PrivacyPage /> },
     ],
   },
   {
