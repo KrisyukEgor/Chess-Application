@@ -426,10 +426,10 @@
     "semantic_hash": "f01ee59dc5712bdea5cbb246b21f9582"
   },
   "apps/server/package.json": {
-    "mtime": 1794565771.0694718,
-    "seen": 1795767656.9900112,
-    "ast_hash": "7d7c48e69dda695c5c53472e676071c1",
-    "semantic_hash": "7d7c48e69dda695c5c53472e676071c1"
+    "mtime": 1795774056.4363055,
+    "seen": 1795774744.0768151,
+    "ast_hash": "3fb8c727968a2d636a9110f758e814e4",
+    "semantic_hash": ""
   },
   "apps/server/scripts/auth-acceptance.mjs": {
     "mtime": 1794564935.515353,
@@ -750,21 +750,21 @@
     "semantic_hash": "67bfaf328c478516b184b995b729f663"
   },
   "apps/server/src/game/application/constants.ts": {
-    "mtime": 1793050504.8269892,
-    "seen": 1795767656.990224,
-    "ast_hash": "11a0e6a47336beb38b9db6ef809456f0",
-    "semantic_hash": "11a0e6a47336beb38b9db6ef809456f0"
+    "mtime": 1795774161.2833548,
+    "seen": 1795774744.0769057,
+    "ast_hash": "992739f2b19095e76258bb46b69db242",
+    "semantic_hash": ""
   },
   "apps/server/src/game/application/game.service.spec.ts": {
-    "mtime": 1795773688.2631319,
-    "seen": 1795773989.9056194,
-    "ast_hash": "fa064bd265705c535555f918b3b4d7b5",
+    "mtime": 1795774601.009781,
+    "seen": 1795774744.076909,
+    "ast_hash": "89337ffcda8e8ca76a91586a095ab6dd",
     "semantic_hash": ""
   },
   "apps/server/src/game/application/game.service.ts": {
-    "mtime": 1795773649.8729954,
-    "seen": 1795773989.9056218,
-    "ast_hash": "b9941f62ed39cb4a5583a75d034e26a9",
+    "mtime": 1795774498.2929478,
+    "seen": 1795774744.076912,
+    "ast_hash": "12e270a539a1128f1ad0b18fa7baa5b4",
     "semantic_hash": ""
   },
   "apps/server/src/game/application/game.types.ts": {
@@ -774,10 +774,10 @@
     "semantic_hash": ""
   },
   "apps/server/src/game/application/index.ts": {
-    "mtime": 1794675162.0146515,
-    "seen": 1795767656.9902391,
-    "ast_hash": "5ef2c53a67956b5021eedfff95b22b4a",
-    "semantic_hash": "5ef2c53a67956b5021eedfff95b22b4a"
+    "mtime": 1795774516.7545578,
+    "seen": 1795774744.0769162,
+    "ast_hash": "350ad3f8ff8e46a5790bae1448420502",
+    "semantic_hash": ""
   },
   "apps/server/src/game/domain/aggregate-roots/game.aggregate.spec.ts": {
     "mtime": 1794674049.3910787,
@@ -798,10 +798,10 @@
     "semantic_hash": "3681d399a678496d73463813602a233a"
   },
   "apps/server/src/game/domain/constants.ts": {
-    "mtime": 1794673264.269822,
-    "seen": 1795767656.9902554,
-    "ast_hash": "7166ec0e9dd1e42bb7408a6bd444b1b5",
-    "semantic_hash": "7166ec0e9dd1e42bb7408a6bd444b1b5"
+    "mtime": 1795774166.3279738,
+    "seen": 1795774744.0769298,
+    "ast_hash": "b34713065521d09b4cb5aed614abe259",
+    "semantic_hash": ""
   },
   "apps/server/src/game/domain/entities/index.ts": {
     "mtime": 1793050504.8278406,
@@ -882,10 +882,10 @@
     "semantic_hash": "ed1c8bee125c9025eaa425ab18812982"
   },
   "apps/server/src/game/game.module.ts": {
-    "mtime": 1794675252.2176757,
-    "seen": 1795767656.9903085,
-    "ast_hash": "f8d7ec48dae88cda97487afb78948190",
-    "semantic_hash": "f8d7ec48dae88cda97487afb78948190"
+    "mtime": 1795774235.1955128,
+    "seen": 1795774744.0769517,
+    "ast_hash": "a33e2d023f911cd3d1c2daa3b15be6a6",
+    "semantic_hash": ""
   },
   "apps/server/src/game/index.ts": {
     "mtime": 1794565964.2695277,
@@ -918,15 +918,15 @@
     "semantic_hash": "c07b4934aef24dd5f5654df1ca6f42c1"
   },
   "apps/server/src/game/presentation/game.gateway.spec.ts": {
-    "mtime": 1795773785.6957214,
-    "seen": 1795773989.9056623,
-    "ast_hash": "bf06f86b57081f9a138346156a8ca20d",
+    "mtime": 1795774296.0074673,
+    "seen": 1795774744.076962,
+    "ast_hash": "8a362a66749568e239b8f387339cebc2",
     "semantic_hash": ""
   },
   "apps/server/src/game/presentation/game.gateway.ts": {
-    "mtime": 1795773668.882541,
-    "seen": 1795773989.9056654,
-    "ast_hash": "b98d1c7ad19294a37146cf53da375268",
+    "mtime": 1795774318.4967453,
+    "seen": 1795774744.0769644,
+    "ast_hash": "468c231d1e797b461497dcb8fe4dac3a",
     "semantic_hash": ""
   },
   "apps/server/src/game/presentation/game.presenter.spec.ts": {
@@ -1086,10 +1086,10 @@
     "semantic_hash": "9ad0bf2f3c4e416c088ac09721ab79d1"
   },
   "apps/server/src/shared/application/constants.ts": {
-    "mtime": 1794673298.9087346,
-    "seen": 1795767656.990442,
-    "ast_hash": "4e2ce1dc273704194ab1e2db0c48b6d1",
-    "semantic_hash": "4e2ce1dc273704194ab1e2db0c48b6d1"
+    "mtime": 1795774463.1716893,
+    "seen": 1795774744.0770137,
+    "ast_hash": "fefccc93602be68bd5a2ae1d435741ed",
+    "semantic_hash": ""
   },
   "apps/server/src/shared/application/event-bus.interface.ts": {
     "mtime": 1793692632.8938057,
@@ -1104,10 +1104,10 @@
     "semantic_hash": "704c9d4b1cc0705a3a55b33fa780c95c"
   },
   "apps/server/src/shared/config/env.config.ts": {
-    "mtime": 1794558329.2376504,
-    "seen": 1795767656.9904535,
-    "ast_hash": "a5900262e63a3036c0e823f1d725ec85",
-    "semantic_hash": "a5900262e63a3036c0e823f1d725ec85"
+    "mtime": 1795774099.5383906,
+    "seen": 1795774744.0770195,
+    "ast_hash": "96e7b18e987226a093b8a699517ec1c6",
+    "semantic_hash": ""
   },
   "apps/server/src/shared/config/index.ts": {
     "mtime": 1793050504.8313015,
@@ -1164,10 +1164,10 @@
     "semantic_hash": "5e833782d7540b607a8eb0c497a2f8ce"
   },
   "apps/server/src/shared/infrastructure/index.ts": {
-    "mtime": 1794558329.2386506,
-    "seen": 1795767656.990492,
-    "ast_hash": "a57a488d8e907a8131e989f26aeddaf8",
-    "semantic_hash": "a57a488d8e907a8131e989f26aeddaf8"
+    "mtime": 1795774082.2407577,
+    "seen": 1795774744.0770354,
+    "ast_hash": "7b5bfa662a9c1493d13820b119d4473e",
+    "semantic_hash": ""
   },
   "apps/server/src/shared/infrastructure/prisma.service.ts": {
     "mtime": 1793632169.839772,
@@ -1182,10 +1182,10 @@
     "semantic_hash": "9f8a72ad2fe29aba4d323cb1445038b1"
   },
   "apps/server/src/shared/shared.module.ts": {
-    "mtime": 1793692633.1630392,
-    "seen": 1795767656.9905033,
-    "ast_hash": "5ed67a7aae4815450a807a42011b13e4",
-    "semantic_hash": "5ed67a7aae4815450a807a42011b13e4"
+    "mtime": 1795774475.3814316,
+    "seen": 1795774744.0770438,
+    "ast_hash": "fd7f9a26469c148f273204e76e43bf2c",
+    "semantic_hash": ""
   },
   "apps/server/tsconfig.build.json": {
     "mtime": 1793050504.8323212,
@@ -1200,10 +1200,10 @@
     "semantic_hash": "0659927cab199ef8a19e30731a98df8c"
   },
   "docker-compose.yml": {
-    "mtime": 1793691869.2442052,
-    "seen": 1795767656.990515,
-    "ast_hash": "0ef5131010cb80e253eae49cd10d816d",
-    "semantic_hash": "0ef5131010cb80e253eae49cd10d816d"
+    "mtime": 1795774122.7428985,
+    "seen": 1795774744.07705,
+    "ast_hash": "d8619db6a9c839c874d306524ef1bfc4",
+    "semantic_hash": ""
   },
   "eslint.config.mjs": {
     "mtime": 1795773818.4053597,
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795773901.6785915,
-    "seen": 1795773989.9060094,
-    "ast_hash": "82469f362aaafec94172be157a6cdcc5",
+    "mtime": 1795774727.5951273,
+    "seen": 1795774744.0773792,
+    "ast_hash": "bcea5c9120c64bc61ecb7e2f3d6b4869",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -1884,15 +1884,33 @@
     "semantic_hash": ""
   },
   "STATUS.md": {
-    "mtime": 1795773879.991654,
-    "seen": 1795773989.9060044,
-    "ast_hash": "8f4807e746d100512c6474f039e9182a",
+    "mtime": 1795774693.4465275,
+    "seen": 1795774744.0773685,
+    "ast_hash": "1a05a008efc23236a55113f1c13d5cfb",
+    "semantic_hash": ""
+  },
+  "apps/server/src/game/application/perft.spec.ts": {
+    "mtime": 1795774340.4962795,
+    "seen": 1795774744.0769196,
+    "ast_hash": "8057c49c5d86e0210478c2f663df8e3f",
+    "semantic_hash": ""
+  },
+  "apps/server/src/game/application/presence.service.ts": {
+    "mtime": 1795774509.263716,
+    "seen": 1795774744.0769224,
+    "ast_hash": "fc386016a95f0b6fe69c3bc3582591f6",
+    "semantic_hash": ""
+  },
+  "apps/server/src/shared/infrastructure/redis.service.ts": {
+    "mtime": 1795774136.2346122,
+    "seen": 1795774744.0770392,
+    "ast_hash": "68f54a38dca0918825c185bff3dba8f8",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
-    "mtime": 1794563768.1415012,
-    "seen": 1795767818.9758875,
-    "ast_hash": "b4a2fc45beb652a6c17ea6fb948ed416",
+    "mtime": 1795774056.314308,
+    "seen": 1795774744.0774057,
+    "ast_hash": "222f8f8948923721eef5a315d8026668",
     "semantic_hash": ""
   }
 }

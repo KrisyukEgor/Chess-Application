@@ -1,4 +1,9 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Chess } from 'chess.js';
 
 import {
@@ -361,6 +366,37 @@ describe('GameService', () => {
         { fenBefore: 'stale-fen' },
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects a locked move', async () => {
+    const { service } = setup();
+    const game = await started(service);
+    const locked = new GameService(
+      new FakeGameRepository(),
+      new FakeEventBus(),
+      { setNx: jest.fn().mockResolvedValue(false), del: jest.fn() } as never,
+    );
+
+    await expect(
+      locked.makeMove(game.id, 'white', { from: 'e2', to: 'e4' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('rejects abandonment while the opponent is connected', async () => {
+    const repository = new FakeGameRepository();
+    const game = await new GameService(repository, new FakeEventBus()).createGameBetween(
+      'white',
+      'black',
+    );
+    repository.game = game;
+    const service = new GameService(repository, new FakeEventBus(), undefined, {
+      hasConnection: jest.fn().mockResolvedValue(true),
+      lastSeen: jest.fn().mockResolvedValue(Date.now()),
+    } as never);
+
+    await expect(service.claimAbandonment(game.id, 'white')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 
   it('applies a repeated message id only once', async () => {

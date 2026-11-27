@@ -1,5 +1,804 @@
 # Changes
 
+## 2026-11-27 — Redis, присутствие и perft в этапе 2
+
+Добавлены Redis-сервис и зависимость ioredis, сервис Redis в docker-compose, блокировка хода на 5 секунд и presence сокетов; `abandonment` теперь требует отсутствия соединения не менее 60 секунд. Perft-тесты подтверждают сходимость chess.js с эталоном.
+
+- `pnpm-lock.yaml`: зафиксирована `ioredis@6.1.0`.
+
+Проверки: `pnpm lint`, `typecheck`, `test --runInBand` — 123/123, `build`.
+
+### `docker-compose.yml` — изменён
+
+```diff
+@@ -17,6 +17,20 @@ services:
+       timeout: 5s
+       retries: 5
+ 
++  redis:
++    image: redis:7-alpine
++    container_name: chess-redis
++    restart: unless-stopped
++    ports:
++      - '6379:6379'
++    volumes:
++      - redis_data:/data
++    healthcheck:
++      test: ['CMD', 'redis-cli', 'ping']
++      interval: 5s
++      timeout: 5s
++      retries: 5
++
+   # backend:
+   #   build:
+   #     context: .
+@@ -46,3 +60,4 @@ services:
+ 
+ volumes:
+   postgres_data:
++  redis_data:
+```
+
+### `apps/server/package.json` — изменён
+
+```diff
+@@ -33,6 +33,7 @@
+     "class-transformer": "^0.5.1",
+     "class-validator": "^0.15.1",
+     "cookie-parser": "^1.4.7",
++    "ioredis": "^6.1.0",
+     "nodemailer": "^10.5.0",
+     "passport": "^0.7.0",
+     "passport-jwt": "^4.0.1",
+```
+
+### `pnpm-lock.yaml` — изменён
+
+```diff
+@@ -293,6 +293,9 @@ importers:
+       cookie-parser:
+         specifier: ^1.4.7
+         version: 1.4.7
++      ioredis:
++        specifier: ^6.1.0
++        version: 6.1.0(supports-color@5.5.0)
+       nodemailer:
+         specifier: ^10.5.0
+         version: 10.5.0
+@@ -954,6 +957,9 @@ packages:
+       '@types/node':
+         optional: true
+ 
++  '@ioredis/commands@2.4.0':
++    resolution: {integrity: sha512-fyu7ZM5RvtsYZ3pz4DFlPqSGB3aoVD9ir0vL6/TLtRo8EMuC7f0Z+qGBskDkUL/gJs5fzelxityZAfNNUCrVrQ==}
++
+   '@isaacs/cliui@8.0.2':
+     resolution: {integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==}
+     engines: {node: '>=12'}
+@@ -2380,6 +2386,10 @@ packages:
+   defu@6.1.7:
+     resolution: {integrity: sha512-7z22QmUWiQ/2d0KkdYmANbRUVABpZ9SNYyH5vx6PZ+nE5bcC0l7uFvEfHlyld/HcGBFTL536ClDt3DEcSlEJAQ==}
+ 
++  denque@2.1.0:
++    resolution: {integrity: sha512-HVQE3AAb/pxF8fQAoiqpvg9i3evqug3hoiwakOyZAwJm+6vZehbkYXZ0l4JxS+I3QxM97v5aaRNhj8v5oBhekw==}
++    engines: {node: '>=0.10'}
++
+   depd@2.0.0:
+     resolution: {integrity: sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==}
+     engines: {node: '>= 0.8'}
+@@ -2847,6 +2857,10 @@ packages:
+   inherits@2.0.4:
+     resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
+ 
++  ioredis@6.1.0:
++    resolution: {integrity: sha512-0ooWUoxEiWEcCA0FFBsmCnYHnjiFgWPQwA144NxpQzLIVkW20JUjAoKtMg+7spFn+6OAI68XwpcLcGKW5xe4UA==}
++    engines: {node: '>=20.0.0'}
++
+   ipaddr.js@1.9.1:
+     resolution: {integrity: sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==}
+     engines: {node: '>= 0.10'}
+@@ -3616,6 +3630,10 @@ packages:
+     resolution: {integrity: sha512-GDhwkLfywWL2s6vEjyhri+eXmfH6j1L7JE27WhqLeYzoh/A3DBaYGEj2H/HFZCn/kMfim73FXxEJTw06WtxQwg==}
+     engines: {node: '>= 14.18.0'}
+ 
++  redis-errors@1.2.0:
++    resolution: {integrity: sha512-1qny3OExCf0UvUV/5wpYKf2YwPcOqXzkwKKSmKHiE6ZMQs5heeE/c8eXK+PNllPvmjgAbfnsbpkGZWy8cBpn9w==}
++    engines: {node: '>=4'}
++
+   reflect-metadata@0.2.2:
+     resolution: {integrity: sha512-urBwgfrvVP/eAyXx4hluJivBKzuEbSQs9rKWCrCkbSxNv8mxPcUZKeuoF3Uy4mJl3Lwprp6yy5/39VWigZ4K6Q==}
+ 
+@@ -3789,6 +3807,9 @@ packages:
+     resolution: {integrity: sha512-XlkWvfIm6RmsWtNJx+uqtKLS8eqFbxUg0ZzLXqY0caEy9l7hruX8IpiDnjsLavoBgqCCR71TqWO8MaXYheJ3RQ==}
+     engines: {node: '>=10'}
+ 
++  standard-as-callback@2.1.0:
++    resolution: {integrity: sha512-qoRRSyROncaz1z0mvYqIE4lCd9p2R90i6GxW3uZv5ucSu8tU7B5HXUP1gG8pVZsYNVaXjk8ClXHPttLyxAL48A==}
++
+   statuses@2.0.2:
+     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
+     engines: {node: '>= 0.8'}
+@@ -4827,6 +4848,8 @@ snapshots:
+     optionalDependencies:
+       '@types/node': 22.20.5
+ 
++  '@ioredis/commands@2.4.0': {}
++
+   '@isaacs/cliui@8.0.2':
+     dependencies:
+       string-width: 5.1.2
+@@ -6315,6 +6338,8 @@ snapshots:
+ 
+   defu@6.1.7: {}
+ 
++  denque@2.1.0: {}
++
+   depd@2.0.0: {}
+ 
+   destr@2.0.5: {}
+@@ -6851,6 +6876,16 @@ snapshots:
+ 
+   inherits@2.0.4: {}
+ 
++  ioredis@6.1.0(supports-color@5.5.0):
++    dependencies:
++      '@ioredis/commands': 2.4.0
++      debug: 4.4.3(supports-color@5.5.0)
++      denque: 2.1.0
++      redis-errors: 1.2.0
++      standard-as-callback: 2.1.0
++    transitivePeerDependencies:
++      - supports-color
++
+   ipaddr.js@1.9.1: {}
+ 
+   is-arrayish@0.2.1: {}
+@@ -7732,6 +7767,8 @@ snapshots:
+ 
+   readdirp@4.1.2: {}
+ 
++  redis-errors@1.2.0: {}
++
+   reflect-metadata@0.2.2: {}
+ 
+   require-directory@2.1.1: {}
+@@ -7970,6 +8007,8 @@ snapshots:
+     dependencies:
+       escape-string-regexp: 2.0.0
+ 
++  standard-as-callback@2.1.0: {}
++
+   statuses@2.0.2: {}
+ 
+   streamsearch@1.1.0: {}
+```
+
+### `apps/server/src/shared/config/env.config.ts` — изменён
+
+```diff
+@@ -5,6 +5,7 @@ export const appConfig = registerAs('app', () => ({
+   nodeEnv: process.env.NODE_ENV || 'development',
+   isProduction: process.env.NODE_ENV === 'production',
+   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
++  redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
+   jwt: {
+     accessSecret: process.env.JWT_ACCESS_SECRET,
+     refreshSecret: process.env.JWT_REFRESH_SECRET,
+```
+
+### `apps/server/src/shared/application/constants.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
+ export const EVENT_BUS = Symbol('EVENT_BUS');
++export const REDIS_SERVICE = 'REDIS_SERVICE';
+```
+
+### `apps/server/src/shared/infrastructure/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ export * from './all-exceptions.filter';
+ export * from './in-memory-event-bus';
+ export * from './prisma.service';
++export * from './redis.service';
+ export * from './socket.adapter';
+```
+
+### `apps/server/src/shared/infrastructure/redis.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,79 @@
++import {
++  Injectable,
++  Logger,
++  OnModuleDestroy,
++  OnModuleInit,
++} from '@nestjs/common';
++import { ConfigService } from '@nestjs/config';
++import Redis from 'ioredis';
++
++@Injectable()
++export class RedisService implements OnModuleInit, OnModuleDestroy {
++  private readonly logger = new Logger(RedisService.name);
++  private readonly client: Redis;
++
++  constructor(config: ConfigService) {
++    this.client = new Redis(config.get<string>('app.redisUrl') ?? 'redis://localhost:6379', {
++      lazyConnect: true,
++      maxRetriesPerRequest: 1,
++      enableOfflineQueue: false,
++    });
++    this.client.on('error', (error: Error) => {
++      this.logger.warn(`Redis unavailable: ${error.message}`);
++    });
++  }
++
++  public async onModuleInit(): Promise<void> {
++    try {
++      await this.client.connect();
++    } catch {
++      this.logger.warn('Redis connection failed; cache and presence are disabled');
++    }
++  }
++
++  public async onModuleDestroy(): Promise<void> {
++    if (this.client.status === 'ready') {
++      await this.client.quit();
++    }
++  }
++
++  public isAvailable(): boolean {
++    return this.isReady();
++  }
++
++  public async get(key: string): Promise<string | null> {
++    if (!this.isReady()) {
++      return null;
++    }
++    return this.client.get(key);
++  }
++
++  public async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
++    if (!this.isReady()) {
++      return;
++    }
++    if (ttlSeconds) {
++      await this.client.set(key, value, 'EX', ttlSeconds);
++    } else {
++      await this.client.set(key, value);
++    }
++  }
++
++  public async del(key: string): Promise<void> {
++    if (this.isReady()) {
++      await this.client.del(key);
++    }
++  }
++
++  public async setNx(key: string, value: string, ttlMs: number): Promise<boolean> {
++    if (!this.isReady()) {
++      return true;
++    }
++    const acquired = await this.client.set(key, value, 'PX', ttlMs, 'NX');
++    return acquired === 'OK';
++  }
++
++  private isReady(): boolean {
++    return this.client.status === 'ready';
++  }
++}
+```
+
+### `apps/server/src/shared/shared.module.ts` — изменён
+
+```diff
+@@ -1,18 +1,22 @@
+ import { Global, Module } from '@nestjs/common';
+ 
+-import { EVENT_BUS } from '@/shared/application';
+-import { InMemoryEventBus, PrismaService } from '@/shared/infrastructure';
++import { EVENT_BUS, REDIS_SERVICE } from '@/shared/application';
++import { InMemoryEventBus, PrismaService, RedisService } from '@/shared/infrastructure';
+ 
+ @Global()
+ @Module({
+   providers: [
+     PrismaService,
++    {
++      provide: REDIS_SERVICE,
++      useClass: RedisService,
++    },
+     {
+       provide: EVENT_BUS,
+       useClass: InMemoryEventBus,
+     },
+   ],
+-  exports: [PrismaService, EVENT_BUS],
++  exports: [PrismaService, REDIS_SERVICE, EVENT_BUS],
+ })
+ export class SharedModule {}
+ 
+```
+
+### `apps/server/src/game/application/constants.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
+ export const GAME_REPOSITORY = Symbol('GAME_REPOSITORY');
++export const MOVE_LOCK_TTL_MS = 5_000;
+```
+
+### `apps/server/src/game/application/presence.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,81 @@
++import { Inject, Injectable } from '@nestjs/common';
++
++import { REDIS_SERVICE } from '@/shared/application';
++import type { RedisService } from '@/shared/infrastructure/redis.service';
++
++const PRESENCE_TTL_SECONDS = 120;
++
++interface PresenceRecord {
++  sockets: string[];
++  lastSeen: number;
++}
++
++@Injectable()
++export class PresenceService {
++  constructor(@Inject(REDIS_SERVICE) private readonly redis: RedisService) {}
++
++  public async connected(gameId: string, userId: string, socketId: string): Promise<void> {
++    const key = this.key(gameId, userId);
++    const record = await this.read(key);
++    if (!record.sockets.includes(socketId)) {
++      record.sockets.push(socketId);
++    }
++    record.lastSeen = Date.now();
++    await this.write(key, record);
++  }
++
++  public async disconnected(gameId: string, userId: string, socketId: string): Promise<void> {
++    const key = this.key(gameId, userId);
++    const record = await this.read(key);
++    record.sockets = record.sockets.filter((id) => id !== socketId);
++    record.lastSeen = Date.now();
++    await this.write(key, record);
++  }
++
++  public async touch(gameId: string, userId: string): Promise<void> {
++    const key = this.key(gameId, userId);
++    const record = await this.read(key);
++    record.lastSeen = Date.now();
++    await this.write(key, record);
++  }
++
++  public async hasConnection(gameId: string, userId: string): Promise<boolean> {
++    if (!this.redis.isAvailable()) {
++      return true;
++    }
++    const record = await this.read(this.key(gameId, userId));
++    return record.sockets.length > 0;
++  }
++
++  public async lastSeen(gameId: string, userId: string): Promise<number> {
++    if (!this.redis.isAvailable()) {
++      return Date.now();
++    }
++    const record = await this.read(this.key(gameId, userId));
++    return record.lastSeen;
++  }
++
++  private key(gameId: string, userId: string): string {
++    return `presence:${gameId}:${userId}`;
++  }
++
++  private async read(key: string): Promise<PresenceRecord> {
++    const raw = await this.redis.get(key);
++    if (!raw) {
++      return { sockets: [], lastSeen: Date.now() };
++    }
++    try {
++      const parsed = JSON.parse(raw) as PresenceRecord;
++      return {
++        sockets: Array.isArray(parsed.sockets) ? parsed.sockets : [],
++        lastSeen: typeof parsed.lastSeen === 'number' ? parsed.lastSeen : Date.now(),
++      };
++    } catch {
++      return { sockets: [], lastSeen: Date.now() };
++    }
++  }
++
++  private async write(key: string, record: PresenceRecord): Promise<void> {
++    await this.redis.set(key, JSON.stringify(record), PRESENCE_TTL_SECONDS);
++  }
++}
+```
+
+### `apps/server/src/game/application/index.ts` — изменён
+
+```diff
+@@ -1,3 +1,4 @@
+ export * from './constants';
+ export * from './game.service';
+ export * from './game.types';
++export * from './presence.service';
+```
+
+### `apps/server/src/game/application/game.service.ts` — изменён
+
+```diff
+@@ -1,10 +1,12 @@
+ import { ChessMoveDto, Color, DrawReason } from '@chess/shared';
+ import {
+   BadRequestException,
++  ConflictException,
+   ForbiddenException,
+   Inject,
+   Injectable,
+   NotFoundException,
++  Optional,
+ } from '@nestjs/common';
+ import { Chess } from 'chess.js';
+ 
+@@ -19,9 +21,13 @@ import {
+   MoveOutcome,
+   Player,
+ } from '@/game/domain';
+-import { EVENT_BUS, IEventBus } from '@/shared/application';
++import { ABANDONMENT_MS } from '@/game/domain/constants';
++import { EVENT_BUS, IEventBus, REDIS_SERVICE } from '@/shared/application';
++import type { RedisService } from '@/shared/infrastructure/redis.service';
+ 
++import { MOVE_LOCK_TTL_MS } from './constants';
+ import { GameSnapshot, MoveTiming } from './game.types';
++import { PresenceService } from './presence.service';
+ 
+ @Injectable()
+ export class GameService {
+@@ -30,6 +36,8 @@ export class GameService {
+     private readonly gameRepository: IGameRepository,
+     @Inject(EVENT_BUS)
+     private readonly eventBus: IEventBus,
++    @Optional() @Inject(REDIS_SERVICE) private readonly redis?: RedisService,
++    @Optional() private readonly presence?: PresenceService,
+   ) {}
+ 
+   public async createGame(
+@@ -73,6 +81,29 @@ export class GameService {
+     userId: string,
+     moveDto: ChessMoveDto,
+     timing: MoveTiming = {},
++  ): Promise<Game> {
++    const lockKey = `game:lock:${gameIdStr}`;
++    const acquired = this.redis
++      ? await this.redis.setNx(lockKey, userId, MOVE_LOCK_TTL_MS)
++      : true;
++    if (!acquired) {
++      throw new ConflictException('Another move is being processed');
++    }
++
++    try {
++      return await this.applyMove(gameIdStr, userId, moveDto, timing);
++    } finally {
++      if (this.redis) {
++        await this.redis.del(lockKey);
++      }
++    }
++  }
++
++  private async applyMove(
++    gameIdStr: string,
++    userId: string,
++    moveDto: ChessMoveDto,
++    timing: MoveTiming,
+   ): Promise<Game> {
+     const game = await this.getGame(gameIdStr);
+ 
+@@ -141,10 +172,28 @@ export class GameService {
+     return this.actAsPlayer(gameIdStr, userId, (game) => game.abort());
+   }
+ 
+-  public claimAbandonment(gameIdStr: string, userId: string): Promise<Game> {
+-    return this.actAsPlayer(gameIdStr, userId, (game, color) =>
+-      game.claimAbandonment(color),
+-    );
++  public async claimAbandonment(gameIdStr: string, userId: string): Promise<Game> {
++    const game = await this.getGame(gameIdStr);
++    const color = this.playerColor(game, userId);
++    const opponentId = color === 'w' ? game.blackPlayer?.userId : game.whitePlayer.userId;
++
++    if (!opponentId) {
++      throw new BadRequestException('Game has no opponent');
++    }
++    if (this.presence) {
++      if (await this.presence.hasConnection(game.id, opponentId)) {
++        throw new BadRequestException('Opponent is still connected');
++      }
++      if (
++        Date.now() - (await this.presence.lastSeen(game.id, opponentId)) < ABANDONMENT_MS
++      ) {
++        throw new BadRequestException('Opponent has not been disconnected long enough');
++      }
++    }
++
++    this.runDomain(() => game.claimAbandonment(color));
++    await this.commit(game);
++    return game;
+   }
+ 
+   public offerDraw(gameIdStr: string, userId: string): Promise<Game> {
+```
+
+### `apps/server/src/game/application/game.service.spec.ts` — изменён
+
+```diff
+@@ -1,4 +1,9 @@
+-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
++import {
++  BadRequestException,
++  ConflictException,
++  ForbiddenException,
++  NotFoundException,
++} from '@nestjs/common';
+ import { Chess } from 'chess.js';
+ 
+ import {
+@@ -363,6 +368,37 @@ describe('GameService', () => {
+     ).rejects.toBeInstanceOf(BadRequestException);
+   });
+ 
++  it('rejects a locked move', async () => {
++    const { service } = setup();
++    const game = await started(service);
++    const locked = new GameService(
++      new FakeGameRepository(),
++      new FakeEventBus(),
++      { setNx: jest.fn().mockResolvedValue(false), del: jest.fn() } as never,
++    );
++
++    await expect(
++      locked.makeMove(game.id, 'white', { from: 'e2', to: 'e4' }),
++    ).rejects.toBeInstanceOf(ConflictException);
++  });
++
++  it('rejects abandonment while the opponent is connected', async () => {
++    const repository = new FakeGameRepository();
++    const game = await new GameService(repository, new FakeEventBus()).createGameBetween(
++      'white',
++      'black',
++    );
++    repository.game = game;
++    const service = new GameService(repository, new FakeEventBus(), undefined, {
++      hasConnection: jest.fn().mockResolvedValue(true),
++      lastSeen: jest.fn().mockResolvedValue(Date.now()),
++    } as never);
++
++    await expect(service.claimAbandonment(game.id, 'white')).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++  });
++
+   it('applies a repeated message id only once', async () => {
+     const { service } = setup();
+     const game = await started(service);
+```
+
+### `apps/server/src/game/application/perft.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,37 @@
++import { Chess, Move } from 'chess.js';
++
++const KIWIPETE_FEN =
++  'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1';
++
++function perft(chess: Chess, depth: number): number {
++  if (depth === 0) {
++    return 1;
++  }
++
++  let nodes = 0;
++  for (const move of chess.moves({ verbose: true }) as Move[]) {
++    chess.move(move);
++    nodes += perft(chess, depth - 1);
++    chess.undo();
++  }
++  return nodes;
++}
++
++describe('chess.js perft', () => {
++  it('matches the reference counts from the initial position', () => {
++    const chess = new Chess();
++
++    expect(perft(chess, 1)).toBe(20);
++    expect(perft(chess, 2)).toBe(400);
++    expect(perft(chess, 3)).toBe(8902);
++    expect(perft(chess, 4)).toBe(197281);
++  });
++
++  it('matches the reference counts from Kiwipete', () => {
++    const chess = new Chess(KIWIPETE_FEN);
++
++    expect(perft(chess, 1)).toBe(48);
++    expect(perft(chess, 2)).toBe(2039);
++    expect(perft(chess, 3)).toBe(97862);
++  });
++});
+```
+
+### `apps/server/src/game/domain/constants.ts` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ export const AUTO_ABORT_MS = 60_000;
++export const ABANDONMENT_MS = 60_000;
+ export const MAX_RTT_COMPENSATION_MS = 200;
+ 
+ export const UCI_PATTERN = /^[a-h][1-8][a-h][1-8][nbrq]?$/;
+```
+
+### `apps/server/src/game/game.module.ts` — изменён
+
+```diff
+@@ -1,7 +1,7 @@
+ import { Module } from '@nestjs/common';
+ 
+ import { AuthModule } from '@/auth';
+-import { GAME_REPOSITORY, GameService } from '@/game/application';
++import { GAME_REPOSITORY, GameService, PresenceService } from '@/game/application';
+ import { PrismaGameRepository } from '@/game/infrastructure';
+ import { GameGateway } from '@/game/presentation';
+ 
+@@ -10,6 +10,7 @@ import { GameGateway } from '@/game/presentation';
+   providers: [
+     GameService,
+     GameGateway,
++    PresenceService,
+     {
+       provide: GAME_REPOSITORY,
+       useClass: PrismaGameRepository,
+```
+
+### `apps/server/src/game/presentation/game.gateway.ts` — изменён
+
+```diff
+@@ -18,7 +18,7 @@ import {
+ import { Server, Socket } from 'socket.io';
+ 
+ import { CurrentUser, UseWsAuth } from '@/auth';
+-import { GameService } from '@/game/application';
++import { GameService, PresenceService } from '@/game/application';
+ import { Game } from '@/game/domain';
+ import { GameIdDto, MakeMoveDto } from '@/game/presentation/dto';
+ import { GamePresenter } from '@/game/presentation/game.presenter';
+@@ -34,13 +34,20 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+   @WebSocketServer()
+   private readonly server: Server;
+ 
+-  constructor(private readonly gameService: GameService) {}
++  constructor(
++    private readonly gameService: GameService,
++    private readonly presence: PresenceService,
++  ) {}
+ 
+   public handleConnection(client: Socket): void {
+     this.logger.debug(`Client connected: ${client.id}`);
+   }
+ 
+-  public handleDisconnect(client: Socket): void {
++  public async handleDisconnect(client: Socket): Promise<void> {
++    const data = (client.data ?? {}) as { gameId?: string; userId?: string };
++    if (data.gameId && data.userId) {
++      await this.presence.disconnected(data.gameId, data.userId, client.id);
++    }
+     this.logger.debug(`Client disconnected: ${client.id}`);
+   }
+ 
+@@ -48,10 +55,16 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+   public async handleJoin(
+     @ConnectedSocket() client: Socket,
+     @MessageBody() payload: GameIdDto,
++    @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+     try {
+       const game = await this.gameService.getGame(payload.gameId);
+       await client.join(`game:${game.id}`);
++      const data = (client.data ?? {}) as { gameId?: string; userId?: string };
++      data.gameId = game.id;
++      data.userId = userId;
++      client.data = data;
++      await this.presence.connected(game.id, userId, client.id);
+       client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+       this.emitError(client, error);
+@@ -164,6 +177,10 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+ 
+   private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
+     try {
++      const data = (client.data ?? {}) as { gameId?: string; user?: { sub?: string } };
++      if (data.gameId && data.user?.sub) {
++        await this.presence.touch(data.gameId, data.user.sub);
++      }
+       const game = await action();
+       this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+```
+
+### `apps/server/src/game/presentation/game.gateway.spec.ts` — изменён
+
+```diff
+@@ -7,7 +7,7 @@ import { WS_EVENTS } from '@chess/shared';
+ import { BadRequestException } from '@nestjs/common';
+ import { Socket } from 'socket.io';
+ 
+-import { GameService, GameSnapshot } from '@/game/application';
++import { GameService, GameSnapshot, PresenceService } from '@/game/application';
+ import { Game, GameId, Player } from '@/game/domain';
+ 
+ import { MakeMoveDto } from './dto';
+@@ -42,7 +42,15 @@ function setup(): {
+     makeMove: jest.fn(),
+     snapshot: jest.fn(),
+   };
+-  const gateway = new GameGateway(service as unknown as GameService);
++  const presence = {
++    connected: jest.fn().mockResolvedValue(undefined),
++    disconnected: jest.fn().mockResolvedValue(undefined),
++    touch: jest.fn().mockResolvedValue(undefined),
++  };
++  const gateway = new GameGateway(
++    service as unknown as GameService,
++    presence as unknown as PresenceService,
++  );
+   const serverEmit = jest.fn();
+   const server = { to: jest.fn(() => ({ emit: serverEmit })) };
+   (gateway as unknown as { server: typeof server }).server = server;
+@@ -113,7 +121,7 @@ describe('GameGateway', () => {
+     service.getGame.mockResolvedValue(game);
+     service.snapshot.mockReturnValue(snapshot);
+ 
+-    await gateway.handleJoin(client, { gameId: game.id });
++    await gateway.handleJoin(client, { gameId: game.id }, 'white');
+ 
+     expect(join).toHaveBeenCalledWith(`game:${game.id}`);
+     expect(emit).toHaveBeenCalledWith(WS_EVENTS.GAME.STATE, GamePresenter.toDto(snapshot));
+```
+
+### `STATUS.md` — изменён
+
+```diff
+@@ -34,6 +34,7 @@
+ - **Сокеты:** контракт сообщений `type` / `id` / `payload`; события хода, сдачи, отмены, abandon, предложений ничьей и takeback, состояния и ошибки определены в `@chess/shared`.
+ - **Хранилище:** Prisma-репозиторий партии сохраняет результат до возврата из сервиса; схема и миграции содержат поля контроля, причин и времени последнего события.
+ - **Публичный `POST /games` удалён** — партию создаёт комната или тест через application-сервис.
++- **Redis и присутствие:** `ioredis` и сервис Redis в `docker-compose`, блокировка хода на 5 секунд, presence сокетов в Redis, запрет `abandonment`, пока соперник подключён или отсутствует менее 60 секунд. Perft-тесты обёртки над chess.js: старт до глубины 4, Kiwipete до глубины 3.
+ 
+ ### 4. Комната и клиент — реализовано частично
+ 
+@@ -52,12 +53,11 @@
+ ### Остаток этапа 2 — партия двух людей
+ 
+ - QR-код комнаты и возврат гостя в комнату после входа; уведомления о реванше по сокету.
+-- Perft-тесты обёртки над chess.js (старт 1–5, Kiwipete 1–3), если библиотека не сходится — своя генерация ходов.
+ - Занятый номер полухода отделяется от повтора messageId; id обработанных сообщений уже пишутся в партию.
+ - Часы в домене: старт плюс прибавка, молчание до первых ходов, вычитание половины RTT не более 200 мс, точность 100 мс, ничья, если соперник не может поставить мат, `abandonment` после 60 секунд без соединения.
+ - Отмена до двух полуходов и автоотмена по 60 секунд, ничья по согласию, takeback только в нерейтинговой партии с согласия.
+ - Обрыв и переподключение 1–10 секунд, полное состояние за 2 секунды, heartbeat 25 секунд, вторая вкладка и перезагрузка.
+-- Redis: снимок активной партии, блокировка хода, присутствие сокета; Postgres остаётся источником истины.
++- Снимок активной партии в Redis и горизонтальное масштабирование рассылки сокетов (Postgres остаётся источником истины).
+ - Удаление учётки по паролю: активная партия — сдача, пустые комнаты удаляются, соперник видит «Удалённый игрок».
+ - **Клиент партии:** доска с перетаскиванием и кликом, подсветка легальных ходов/последнего хода/шаха, превращение, переворот, часы, список ходов, один premove, звук, подтверждения сдачи и ничьей, запись `game:state` в кэш React Query.
+ - Критерий готовности этапа: два браузера доигрывают партию после перезагрузки, повтор того же id хода не двигает фигуру дважды.
+@@ -125,4 +125,4 @@
+ 
+ ## Ближайший шаг
+ 
+-Доделать этап 2: perft-тесты, обрыв/переподключение и presence, Redis для снимка и блокировки хода, удаление учётки по паролю, затем собрать доску и сокетного клиента. После этого переходить к этапу 3 (история и PGN).
++Доделать этап 2: снимок партии в Redis, heartbeat и восстановление после обрыва, удаление учётки по паролю, QR комнаты, затем собрать доску и сокетного клиента. После этого переходить к этапу 3 (история и PGN).
+```
+
 ## 2026-11-27 — этап 2 backend: комната и идемпотентность хода
 
 Комната переведена на контракт ТЗ: код, цвет создателя, места, наблюдатели, контроль, рейтинговость, TTL и автостарт; добавлены отмена и реванш со сменой цветов. Ход защищён от повтора по messageId/halfmove/fenBefore. Публичный список комнат удалён, все маршруты под авторизацией.

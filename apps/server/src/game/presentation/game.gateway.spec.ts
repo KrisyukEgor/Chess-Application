@@ -7,7 +7,7 @@ import { WS_EVENTS } from '@chess/shared';
 import { BadRequestException } from '@nestjs/common';
 import { Socket } from 'socket.io';
 
-import { GameService, GameSnapshot } from '@/game/application';
+import { GameService, GameSnapshot, PresenceService } from '@/game/application';
 import { Game, GameId, Player } from '@/game/domain';
 
 import { MakeMoveDto } from './dto';
@@ -42,7 +42,15 @@ function setup(): {
     makeMove: jest.fn(),
     snapshot: jest.fn(),
   };
-  const gateway = new GameGateway(service as unknown as GameService);
+  const presence = {
+    connected: jest.fn().mockResolvedValue(undefined),
+    disconnected: jest.fn().mockResolvedValue(undefined),
+    touch: jest.fn().mockResolvedValue(undefined),
+  };
+  const gateway = new GameGateway(
+    service as unknown as GameService,
+    presence as unknown as PresenceService,
+  );
   const serverEmit = jest.fn();
   const server = { to: jest.fn(() => ({ emit: serverEmit })) };
   (gateway as unknown as { server: typeof server }).server = server;
@@ -113,7 +121,7 @@ describe('GameGateway', () => {
     service.getGame.mockResolvedValue(game);
     service.snapshot.mockReturnValue(snapshot);
 
-    await gateway.handleJoin(client, { gameId: game.id });
+    await gateway.handleJoin(client, { gameId: game.id }, 'white');
 
     expect(join).toHaveBeenCalledWith(`game:${game.id}`);
     expect(emit).toHaveBeenCalledWith(WS_EVENTS.GAME.STATE, GamePresenter.toDto(snapshot));

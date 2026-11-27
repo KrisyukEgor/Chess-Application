@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '@/auth';
-import { GAME_REPOSITORY, GameService } from '@/game/application';
+import { GAME_REPOSITORY, GameService, PresenceService } from '@/game/application';
 import { PrismaGameRepository } from '@/game/infrastructure';
 import { GameGateway } from '@/game/presentation';
 
@@ -10,6 +10,7 @@ import { GameGateway } from '@/game/presentation';
   providers: [
     GameService,
     GameGateway,
+    PresenceService,
     {
       provide: GAME_REPOSITORY,
       useClass: PrismaGameRepository,

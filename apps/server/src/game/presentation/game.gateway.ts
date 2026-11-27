@@ -18,7 +18,7 @@ import {
 import { Server, Socket } from 'socket.io';
 
 import { CurrentUser, UseWsAuth } from '@/auth';
-import { GameService } from '@/game/application';
+import { GameService, PresenceService } from '@/game/application';
 import { Game } from '@/game/domain';
 import { GameIdDto, MakeMoveDto } from '@/game/presentation/dto';
 import { GamePresenter } from '@/game/presentation/game.presenter';
@@ -34,13 +34,20 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   private readonly server: Server;
 
-  constructor(private readonly gameService: GameService) {}
+  constructor(
+    private readonly gameService: GameService,
+    private readonly presence: PresenceService,
+  ) {}
 
   public handleConnection(client: Socket): void {
     this.logger.debug(`Client connected: ${client.id}`);
   }
 
-  public handleDisconnect(client: Socket): void {
+  public async handleDisconnect(client: Socket): Promise<void> {
+    const data = (client.data ?? {}) as { gameId?: string; userId?: string };
+    if (data.gameId && data.userId) {
+      await this.presence.disconnected(data.gameId, data.userId, client.id);
+    }
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
 
@@ -48,10 +55,16 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
   public async handleJoin(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
   ): Promise<void> {
     try {
       const game = await this.gameService.getGame(payload.gameId);
       await client.join(`game:${game.id}`);
+      const data = (client.data ?? {}) as { gameId?: string; userId?: string };
+      data.gameId = game.id;
+      data.userId = userId;
+      client.data = data;
+      await this.presence.connected(game.id, userId, client.id);
       client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
     } catch (error) {
       this.emitError(client, error);
@@ -164,6 +177,10 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
     try {
+      const data = (client.data ?? {}) as { gameId?: string; user?: { sub?: string } };
+      if (data.gameId && data.user?.sub) {
+        await this.presence.touch(data.gameId, data.user.sub);
+      }
       const game = await action();
       this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
     } catch (error) {
