@@ -2,10 +2,12 @@ import { ChessMoveDto, PieceType, Square } from '@chess/shared';
 import { Type } from 'class-transformer';
 import {
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
+  Min,
   ValidateNested,
 } from 'class-validator';
 
@@ -35,6 +37,16 @@ export class MakeMoveDto extends GameIdDto {
   @IsString()
   @IsNotEmpty()
   messageId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  halfmove?: number;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  fenBefore?: string;
 
   @ValidateNested()
   @Type(() => ChessMoveInputDto)

@@ -1,5 +1,1833 @@
 # Changes
 
+## 2026-11-27 — этап 2 backend: комната и идемпотентность хода
+
+Комната переведена на контракт ТЗ: код, цвет создателя, места, наблюдатели, контроль, рейтинговость, TTL и автостарт; добавлены отмена и реванш со сменой цветов. Ход защищён от повтора по messageId/halfmove/fenBefore. Публичный список комнат удалён, все маршруты под авторизацией.
+
+Проверки: `pnpm --filter @chess/shared build`, `pnpm --filter @chess/server prisma:generate`, `typecheck`, `prisma validate`, `build`, `test --runInBand` — 119/119, `pnpm lint`.
+
+### `packages/shared/src/types/chess.ts` — изменён
+
+```diff
+@@ -72,13 +72,38 @@ export interface GameErrorDto {
+   message: string;
+ }
+ 
++export interface TimeControlDto {
++  minutes: number;
++  incrementSeconds: number;
++}
++
++export type RoomRole = 'white' | 'black' | 'observer';
++
+ export interface RoomDto {
+   id: string;
+-  name: string;
+-  hostId: string;
+-  guestId?: string;
++  code: string;
++  creatorId: string;
++  creatorColor: Color;
++  whitePlayerId?: string;
++  blackPlayerId?: string;
++  observers: string[];
++  timeControl?: TimeControlDto;
++  rated: boolean;
++  allowObservers: boolean;
+   gameId?: string;
+   status: RoomStatus;
+   createdAt: Date;
++  expiresAt: Date;
++}
++
++export interface CreateRoomDto {
++  creatorColor: Color;
++  timeControl?: TimeControlDto;
++  rated: boolean;
++  allowObservers: boolean;
++}
++
++export interface JoinRoomDto {
++  role: RoomRole;
+ }
+ 
+```
+
+### `apps/server/src/room/domain/constants.ts` — новый файл
+
+```diff
+@@ -0,0 +1,7 @@
++export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
++export const ROOM_CODE_LENGTH = 8;
++export const ROOM_TTL_MS = 30 * 60 * 1000;
++export const MAX_OBSERVERS = 20;
++export const MIN_TIME_CONTROL_MINUTES = 1;
++export const MAX_TIME_CONTROL_MINUTES = 180;
++export const MAX_INCREMENT_SECONDS = 60;
+```
+
+### `apps/server/src/room/domain/value-objects/room-code.vo.ts` — новый файл
+
+```diff
+@@ -0,0 +1,37 @@
++import { randomInt } from 'node:crypto';
++
++import {
++  ROOM_CODE_ALPHABET,
++  ROOM_CODE_LENGTH,
++} from '@/room/domain/constants';
++
++export class RoomCode {
++  private constructor(private readonly value: string) {}
++
++  public static generate(): RoomCode {
++    let code = '';
++    for (let i = 0; i < ROOM_CODE_LENGTH; i += 1) {
++      code += ROOM_CODE_ALPHABET[randomInt(ROOM_CODE_ALPHABET.length)];
++    }
++    return new RoomCode(code);
++  }
++
++  public static create(value: string): RoomCode {
++    const normalized = value.trim().toUpperCase();
++    if (
++      normalized.length !== ROOM_CODE_LENGTH ||
++      [...normalized].some((character) => !ROOM_CODE_ALPHABET.includes(character))
++    ) {
++      throw new Error(`Invalid room code: ${value}`);
++    }
++    return new RoomCode(normalized);
++  }
++
++  public get code(): string {
++    return this.value;
++  }
++
++  public equals(other: RoomCode): boolean {
++    return this.value === other.value;
++  }
++}
+```
+
+### `apps/server/src/room/domain/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ export * from './aggregate-roots';
++export * from './constants';
+ export * from './events';
+ export * from './room.repository.interface';
+ export * from './value-objects';
+```
+
+### `apps/server/src/room/domain/value-objects/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
++export * from './room-code.vo';
+ export * from './room-id.vo';
+```
+
+### `apps/server/src/room/domain/aggregate-roots/room.aggregate.ts` — изменён
+
+```diff
+@@ -1,23 +1,41 @@
+-import { RoomStatus } from '@chess/shared';
++import { Color, RoomRole, RoomStatus, TimeControlDto } from '@chess/shared';
+ 
+ import { UserId } from '@/auth/domain';
+ import { GameId } from '@/game/domain';
++import {
++  MAX_INCREMENT_SECONDS,
++  MAX_OBSERVERS,
++  MAX_TIME_CONTROL_MINUTES,
++  MIN_TIME_CONTROL_MINUTES,
++  ROOM_TTL_MS,
++} from '@/room/domain/constants';
+ import {
+   PlayerJoinedRoomEvent,
+   PlayerLeftRoomEvent,
+   RoomCreatedEvent,
+   RoomGameStartedEvent,
+ } from '@/room/domain/events';
+-import { RoomId } from '@/room/domain/value-objects';
++import { RoomCode, RoomId } from '@/room/domain/value-objects';
+ import { AggregateRoot } from '@/shared/domain';
+ 
+-export interface RoomProps {
+-  name: string;
+-  hostId: UserId;
+-  guestId?: UserId;
++export interface RoomCreationOptions {
++  creatorColor: Color;
++  timeControl?: TimeControlDto;
++  rated: boolean;
++  allowObservers: boolean;
++}
++
++export interface RoomProps extends RoomCreationOptions {
++  code: RoomCode;
++  creatorId: UserId;
++  whitePlayerId?: UserId;
++  blackPlayerId?: UserId;
++  observers: UserId[];
+   gameId?: GameId;
+   status: RoomStatus;
+   createdAt: Date;
++  expiresAt: Date;
++  rematchRequestedBy?: UserId;
+ }
+ 
+ export class Room extends AggregateRoot<RoomProps, string> {
+@@ -25,19 +43,29 @@ export class Room extends AggregateRoot<RoomProps, string> {
+     super(id.value, props);
+   }
+ 
+-  public static create(id: RoomId, hostId: UserId, name: string): Room {
+-    if (!name || name.trim().length === 0) {
+-      throw new Error('Room name cannot be empty');
+-    }
++  public static create(
++    id: RoomId,
++    creatorId: UserId,
++    options: RoomCreationOptions,
++    now: Date = new Date(),
++  ): Room {
++    Room.validateTimeControl(options.timeControl);
+ 
++    const code = RoomCode.generate();
++    const creatorIsWhite = options.creatorColor === 'w';
+     const room = new Room(id, {
+-      name: name.trim(),
+-      hostId,
++      ...options,
++      code,
++      creatorId,
++      whitePlayerId: creatorIsWhite ? creatorId : undefined,
++      blackPlayerId: creatorIsWhite ? undefined : creatorId,
++      observers: [],
+       status: 'waiting',
+-      createdAt: new Date(),
++      createdAt: now,
++      expiresAt: new Date(now.getTime() + ROOM_TTL_MS),
+     });
+ 
+-    room.addDomainEvent(new RoomCreatedEvent(room.id, hostId.value));
++    room.addDomainEvent(new RoomCreatedEvent(room.id, creatorId.value));
+     return room;
+   }
+ 
+@@ -45,16 +73,54 @@ export class Room extends AggregateRoot<RoomProps, string> {
+     return new Room(id, props);
+   }
+ 
+-  get name(): string {
+-    return this.props.name;
++  private static validateTimeControl(timeControl?: TimeControlDto): void {
++    if (!timeControl) {
++      return;
++    }
++    if (
++      timeControl.minutes < MIN_TIME_CONTROL_MINUTES ||
++      timeControl.minutes > MAX_TIME_CONTROL_MINUTES ||
++      timeControl.incrementSeconds < 0 ||
++      timeControl.incrementSeconds > MAX_INCREMENT_SECONDS
++    ) {
++      throw new Error('Invalid time control');
++    }
++  }
++
++  get code(): string {
++    return this.props.code.code;
+   }
+ 
+-  get hostId(): UserId {
+-    return this.props.hostId;
++  get creatorId(): UserId {
++    return this.props.creatorId;
+   }
+ 
+-  get guestId(): UserId | undefined {
+-    return this.props.guestId;
++  get creatorColor(): Color {
++    return this.props.creatorColor;
++  }
++
++  get whitePlayerId(): UserId | undefined {
++    return this.props.whitePlayerId;
++  }
++
++  get blackPlayerId(): UserId | undefined {
++    return this.props.blackPlayerId;
++  }
++
++  get observers(): UserId[] {
++    return [...this.props.observers];
++  }
++
++  get timeControl(): TimeControlDto | undefined {
++    return this.props.timeControl ? { ...this.props.timeControl } : undefined;
++  }
++
++  get rated(): boolean {
++    return this.props.rated;
++  }
++
++  get allowObservers(): boolean {
++    return this.props.allowObservers;
+   }
+ 
+   get gameId(): GameId | undefined {
+@@ -69,59 +135,143 @@ export class Room extends AggregateRoot<RoomProps, string> {
+     return this.props.createdAt;
+   }
+ 
+-  get isFull(): boolean {
+-    return Boolean(this.props.guestId);
++  get expiresAt(): Date {
++    return this.props.expiresAt;
++  }
++
++  get rematchRequestedBy(): UserId | undefined {
++    return this.props.rematchRequestedBy;
++  }
++
++  get hasBothPlayers(): boolean {
++    return Boolean(this.props.whitePlayerId && this.props.blackPlayerId);
+   }
+ 
+-  public join(guestId: UserId): void {
++  public occupySeat(userId: UserId, role: RoomRole): void {
+     if (this.props.status !== 'waiting') {
+       throw new Error(`Cannot join room in "${this.props.status}" status`);
+     }
+-    if (this.props.guestId) {
+-      throw new Error('Room is already full');
++    if (this.isParticipant(userId)) {
++      throw new Error('User is already in this room');
++    }
++
++    if (role === 'observer') {
++      if (!this.props.allowObservers) {
++        throw new Error('Observers are not allowed in this room');
++      }
++      if (this.props.observers.length >= MAX_OBSERVERS) {
++        throw new Error('Room observer limit reached');
++      }
++      this.props.observers.push(userId);
++      return;
++    }
++
++    if (role === 'white') {
++      if (this.props.whitePlayerId) {
++        throw new Error('White seat is already taken');
++      }
++      this.props.whitePlayerId = userId;
++    } else {
++      if (this.props.blackPlayerId) {
++        throw new Error('Black seat is already taken');
++      }
++      this.props.blackPlayerId = userId;
++    }
++
++    this.addDomainEvent(new PlayerJoinedRoomEvent(this.id, userId.value));
++  }
++
++  public startGame(gameId: GameId): void {
++    if (this.props.status !== 'waiting') {
++      throw new Error('Game can only be started when room is waiting');
+     }
+-    if (this.props.hostId.equals(guestId)) {
+-      throw new Error('Host cannot join as guest');
++    if (!this.hasBothPlayers) {
++      throw new Error('Cannot start game without both players');
+     }
+ 
+-    this.props.guestId = guestId;
+-    this.addDomainEvent(new PlayerJoinedRoomEvent(this.id, guestId.value));
++    this.props.gameId = gameId;
++    this.props.status = 'in_game';
++    this.addDomainEvent(new RoomGameStartedEvent(this.id, gameId.value));
+   }
+ 
+   public leave(userId: UserId): void {
+-    const isHost = this.props.hostId.equals(userId);
+-    const isGuest = this.props.guestId ? this.props.guestId.equals(userId) : false;
++    const observerIndex = this.props.observers.findIndex((item) => item.equals(userId));
++    if (observerIndex >= 0) {
++      this.props.observers.splice(observerIndex, 1);
++      this.addDomainEvent(new PlayerLeftRoomEvent(this.id, userId.value));
++      return;
++    }
+ 
+-    if (!isHost && !isGuest) {
++    if (!this.isSeatHolder(userId)) {
+       throw new Error('User is not part of this room');
+     }
+ 
+-    if (isHost) {
+-      this.props.status = 'closed';
+-    } else {
+-      this.props.guestId = undefined;
+-      if (this.props.status === 'in_game') {
+-        this.props.status = 'waiting';
++    if (this.props.status === 'waiting') {
++      if (this.props.whitePlayerId?.equals(userId)) {
++        this.props.whitePlayerId = undefined;
++      } else {
++        this.props.blackPlayerId = undefined;
+       }
+     }
+ 
+     this.addDomainEvent(new PlayerLeftRoomEvent(this.id, userId.value));
+   }
+ 
+-  public startGame(gameId: GameId): void {
++  public cancel(): void {
+     if (this.props.status !== 'waiting') {
+-      throw new Error('Game can only be started when room is waiting');
++      throw new Error('Only a waiting room can be cancelled');
+     }
+-    if (!this.props.guestId) {
+-      throw new Error('Cannot start game without a guest');
++    this.props.status = 'closed';
++  }
++
++  public closeIfExpired(now: Date): void {
++    if (this.props.status === 'waiting' && now.getTime() >= this.props.expiresAt.getTime()) {
++      this.props.status = 'closed';
++    }
++  }
++
++  public requestRematch(userId: UserId): void {
++    if (this.props.status !== 'in_game' || !this.gameId) {
++      throw new Error('Rematch is only available after a game starts');
++    }
++    if (!this.isSeatHolder(userId)) {
++      throw new Error('User is not a player in this room');
++    }
++    this.props.rematchRequestedBy = userId;
++  }
++
++  public acceptRematch(userId: UserId): { white: UserId; black: UserId } {
++    const requester = this.props.rematchRequestedBy;
++    if (!requester || requester.equals(userId)) {
++      throw new Error('Rematch was not requested by the other player');
++    }
++    if (!this.isSeatHolder(userId)) {
++      throw new Error('User is not a player in this room');
+     }
++    if (!this.props.whitePlayerId || !this.props.blackPlayerId) {
++      throw new Error('Cannot start rematch without both players');
++    }
++
++    this.props.rematchRequestedBy = undefined;
++    return { white: this.props.blackPlayerId, black: this.props.whitePlayerId };
++  }
+ 
++  public startRematch(gameId: GameId, white: UserId, black: UserId): void {
++    this.props.whitePlayerId = white;
++    this.props.blackPlayerId = black;
+     this.props.gameId = gameId;
+     this.props.status = 'in_game';
++    this.props.rematchRequestedBy = undefined;
+     this.addDomainEvent(new RoomGameStartedEvent(this.id, gameId.value));
+   }
+ 
+-  public close(): void {
+-    this.props.status = 'closed';
++  private isSeatHolder(userId: UserId): boolean {
++    return Boolean(
++      this.props.whitePlayerId?.equals(userId) || this.props.blackPlayerId?.equals(userId),
++    );
++  }
++
++  private isParticipant(userId: UserId): boolean {
++    return this.isSeatHolder(userId) || this.props.observers.some((item) => item.equals(userId));
+   }
+ }
+```
+
+### `apps/server/src/room/domain/aggregate-roots/room.aggregate.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,83 @@
++import { UserId } from '@/auth/domain';
++import { GameId } from '@/game/domain';
++import { Room, RoomCreationOptions, RoomId } from '@/room/domain';
++
++const options = (overrides: Partial<RoomCreationOptions> = {}): RoomCreationOptions => ({
++  creatorColor: 'w',
++  rated: false,
++  allowObservers: true,
++  ...overrides,
++});
++
++describe('Room', () => {
++  it('generates an 8-character code and seats the creator by chosen color', () => {
++    const creator = UserId.generate();
++    const room = Room.create(RoomId.generate(), creator, options({ creatorColor: 'b' }));
++
++    expect(room.code).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
++    expect(room.blackPlayerId?.equals(creator)).toBe(true);
++    expect(room.whitePlayerId).toBeUndefined();
++  });
++
++  it('auto-completes when both seats are occupied', () => {
++    const creator = UserId.generate();
++    const room = Room.create(RoomId.generate(), creator, options());
++    room.occupySeat(UserId.generate(), 'black');
++
++    expect(room.hasBothPlayers).toBe(true);
++    expect(room.status).toBe('waiting');
++  });
++
++  it('keeps gameId when a player leaves a started room', () => {
++    const creator = UserId.generate();
++    const guest = UserId.generate();
++    const room = Room.create(RoomId.generate(), creator, options());
++    room.occupySeat(guest, 'black');
++    room.startGame(GameId.generate());
++
++    room.leave(guest);
++
++    expect(room.status).toBe('in_game');
++    expect(room.gameId).toBeDefined();
++  });
++
++  it('limits observers and rejects them when disabled', () => {
++    const room = Room.create(
++      RoomId.generate(),
++      UserId.generate(),
++      options({ allowObservers: false }),
++    );
++    expect(() => room.occupySeat(UserId.generate(), 'observer')).toThrow();
++
++    const openRoom = Room.create(RoomId.generate(), UserId.generate(), options());
++    for (let i = 0; i < 20; i += 1) {
++      openRoom.occupySeat(UserId.generate(), 'observer');
++    }
++    expect(() => openRoom.occupySeat(UserId.generate(), 'observer')).toThrow();
++  });
++
++  it('expires waiting rooms after the TTL', () => {
++    const createdAt = new Date('2026-01-01T00:00:00.000Z');
++    const room = Room.create(RoomId.generate(), UserId.generate(), options(), createdAt);
++
++    room.closeIfExpired(new Date(createdAt.getTime() + 29 * 60_000));
++    expect(room.status).toBe('waiting');
++
++    room.closeIfExpired(new Date(createdAt.getTime() + 31 * 60_000));
++    expect(room.status).toBe('closed');
++  });
++
++  it('swaps colors on rematch acceptance', () => {
++    const white = UserId.generate();
++    const black = UserId.generate();
++    const room = Room.create(RoomId.generate(), white, options());
++    room.occupySeat(black, 'black');
++    room.startGame(GameId.generate());
++
++    room.requestRematch(white);
++    const swapped = room.acceptRematch(black);
++
++    expect(swapped.white.equals(black)).toBe(true);
++    expect(swapped.black.equals(white)).toBe(true);
++  });
++});
+```
+
+### `apps/server/src/room/domain/room.repository.interface.ts` — изменён
+
+```diff
+@@ -1,10 +1,9 @@
+ import { Room } from './aggregate-roots/room.aggregate';
+-import { RoomId } from './value-objects';
++import { RoomCode, RoomId } from './value-objects';
+ 
+ export interface IRoomRepository {
+   findById(id: RoomId): Promise<Room | null>;
+-  findAllWaiting(): Promise<Room[]>;
++  findByCode(code: RoomCode): Promise<Room | null>;
+   save(room: Room): Promise<void>;
+   delete(id: RoomId): Promise<void>;
+ }
+-
+```
+
+### `apps/server/src/room/application/game-client.interface.ts` — изменён
+
+```diff
+@@ -1,8 +1,20 @@
++import { TimeControlDto } from '@chess/shared';
++
+ export interface StartGameResult {
+   gameId: string;
+ }
+ 
+-export interface IGameClient {
+-  createGameWithPlayers(whitePlayerId: string, blackPlayerId: string): Promise<StartGameResult>;
++export interface GameClientGameOptions {
++  timeControl?: TimeControlDto;
++  rated: boolean;
+ }
+ 
++export interface IGameClient {
++  createGameWithPlayers(
++    whitePlayerId: string,
++    blackPlayerId: string,
++    options: GameClientGameOptions,
++  ): Promise<StartGameResult>;
++
++  isGameFinished(gameId: string): Promise<boolean>;
++}
+```
+
+### `apps/server/src/room/application/room.service.ts` — изменён
+
+```diff
+@@ -1,5 +1,7 @@
++import { RoomRole } from '@chess/shared';
+ import {
+   BadRequestException,
++  ForbiddenException,
+   Inject,
+   Injectable,
+   NotFoundException,
+@@ -7,11 +9,25 @@ import {
+ 
+ import { UserId } from '@/auth/domain';
+ import { GameId } from '@/game/domain';
+-import { GAME_CLIENT, ROOM_REPOSITORY } from '@/room/application/constants';
+-import { IGameClient } from '@/room/application/game-client.interface';
+-import { IRoomRepository, Room, RoomId } from '@/room/domain';
++import {
++  GAME_CLIENT,
++  IGameClient,
++  ROOM_REPOSITORY,
++} from '@/room/application';
++import {
++  IRoomRepository,
++  Room,
++  RoomCode,
++  RoomCreationOptions,
++  RoomId,
++} from '@/room/domain';
+ import { EVENT_BUS, IEventBus } from '@/shared/application';
+ 
++export interface JoinRoomResult {
++  room: Room;
++  gameId?: string;
++}
++
+ @Injectable()
+ export class RoomService {
+   constructor(
+@@ -21,77 +37,154 @@ export class RoomService {
+     private readonly gameClient: IGameClient,
+     @Inject(EVENT_BUS)
+     private readonly eventBus: IEventBus,
+-  ) { }
+-
+-  public async createRoom(hostIdStr: string, name: string): Promise<Room> {
+-    const roomId = RoomId.generate();
+-    const hostId = UserId.create(hostIdStr);
+-    const room = Room.create(roomId, hostId, name);
+-
+-    await this.roomRepository.save(room);
+-    await this.eventBus.publishAll(room.domainEvents);
+-    room.clearEvents();
++  ) {}
+ 
++  public async createRoom(userIdStr: string, options: RoomCreationOptions): Promise<Room> {
++    const room = this.runDomain(() =>
++      Room.create(RoomId.generate(), UserId.create(userIdStr), options),
++    );
++    await this.persist(room);
+     return room;
+   }
+ 
+-  public async getWaitingRooms(): Promise<Room[]> {
+-    return this.roomRepository.findAllWaiting();
++  public async getRoom(idStr: string): Promise<Room> {
++    const roomId = RoomId.create(idStr);
++    const room = await this.roomRepository.findById(roomId);
++    if (!room) {
++      throw new NotFoundException(`Room with ID "${idStr}" not found`);
++    }
++    return this.refreshExpired(room);
+   }
+ 
+-  public async getRoom(roomIdStr: string): Promise<Room> {
+-    const roomId = RoomId.create(roomIdStr);
+-    const room = await this.roomRepository.findById(roomId);
++  public async getRoomByCode(codeStr: string): Promise<Room> {
++    const code = this.runDomain(() => RoomCode.create(codeStr));
++    const room = await this.roomRepository.findByCode(code);
+     if (!room) {
+-      throw new NotFoundException(`Room with ID "${roomIdStr}" not found`);
++      throw new NotFoundException(`Room with code "${codeStr}" not found`);
+     }
+-    return room;
++    return this.refreshExpired(room);
+   }
+ 
+-  public async joinRoom(roomIdStr: string, guestIdStr: string): Promise<Room> {
+-    const room = await this.getRoom(roomIdStr);
+-    const guestId = UserId.create(guestIdStr);
++  public async joinRoom(
++    identifier: string,
++    userIdStr: string,
++    role: RoomRole,
++  ): Promise<JoinRoomResult> {
++    const room = await this.findRoom(identifier);
++    const userId = UserId.create(userIdStr);
+ 
+-    room.join(guestId);
+-    await this.roomRepository.save(room);
+-    await this.eventBus.publishAll(room.domainEvents);
+-    room.clearEvents();
++    this.runDomain(() => room.occupySeat(userId, role));
++
++    let gameId: string | undefined;
++    if (room.status === 'waiting' && room.hasBothPlayers) {
++      gameId = await this.startGame(room);
++    }
++
++    await this.persist(room);
++    return { room, gameId };
++  }
++
++  public async leaveRoom(identifier: string, userIdStr: string): Promise<Room> {
++    const room = await this.findRoom(identifier);
++    this.runDomain(() => room.leave(UserId.create(userIdStr)));
++    await this.persist(room);
+     return room;
+   }
+ 
+-  public async leaveRoom(roomIdStr: string, userIdStr: string): Promise<Room> {
+-    const room = await this.getRoom(roomIdStr);
+-    const userId = UserId.create(userIdStr);
++  public async cancelRoom(identifier: string, userIdStr: string): Promise<Room> {
++    const room = await this.findRoom(identifier);
++    if (!room.creatorId.equals(UserId.create(userIdStr))) {
++      throw new ForbiddenException('Only the room creator can cancel the room');
++    }
++    this.runDomain(() => room.cancel());
++    await this.persist(room);
++    return room;
++  }
+ 
+-    room.leave(userId);
+-    await this.roomRepository.save(room);
+-    await this.eventBus.publishAll(room.domainEvents);
+-    room.clearEvents();
++  public async requestRematch(identifier: string, userIdStr: string): Promise<Room> {
++    const room = await this.findRoom(identifier);
++    if (!room.gameId || !(await this.gameClient.isGameFinished(room.gameId.value))) {
++      throw new BadRequestException('Rematch requires a finished game');
++    }
++    this.runDomain(() => room.requestRematch(UserId.create(userIdStr)));
++    await this.persist(room);
+     return room;
+   }
+ 
+-  public async startGame(roomIdStr: string, hostIdStr: string): Promise<{ room: Room; gameId: string }> {
+-    const room = await this.getRoom(roomIdStr);
+-    const hostId = UserId.create(hostIdStr);
++  public async acceptRematch(
++    identifier: string,
++    userIdStr: string,
++  ): Promise<{ room: Room; gameId: string }> {
++    const room = await this.findRoom(identifier);
++    const { white, black } = this.runDomain(() =>
++      room.acceptRematch(UserId.create(userIdStr)),
++    );
++    const { gameId } = await this.gameClient.createGameWithPlayers(
++      white.value,
++      black.value,
++      {
++        timeControl: room.timeControl,
++        rated: room.rated,
++      },
++    );
++    this.runDomain(() => room.startRematch(GameId.create(gameId), white, black));
++    await this.persist(room);
++    return { room, gameId };
++  }
+ 
+-    if (!room.hostId.equals(hostId)) {
+-      throw new BadRequestException('Only the room host can start the game');
++  private async findRoom(identifier: string): Promise<Room> {
++    try {
++      return await this.getRoom(identifier);
++    } catch {
++      return this.getRoomByCode(identifier);
+     }
+-    if (!room.guestId) {
+-      throw new BadRequestException('Cannot start game without a guest');
++  }
++
++  private async startGame(room: Room): Promise<string> {
++    const white = room.whitePlayerId;
++    const black = room.blackPlayerId;
++    if (!white || !black) {
++      throw new BadRequestException('Cannot start game without both players');
+     }
+ 
+     const { gameId } = await this.gameClient.createGameWithPlayers(
+-      room.hostId.value,
+-      room.guestId.value,
++      white.value,
++      black.value,
++      { timeControl: room.timeControl, rated: room.rated },
+     );
++    room.startGame(GameId.create(gameId));
++    return gameId;
++  }
++
++  private async refreshExpired(room: Room): Promise<Room> {
++    const statusBefore = room.status;
++    room.closeIfExpired(new Date());
++    if (room.status !== statusBefore) {
++      await this.persist(room);
++    }
++    return room;
++  }
+ 
+-    const gameIdVo = GameId.create(gameId);
+-    room.startGame(gameIdVo);
++  private async persist(room: Room): Promise<void> {
+     await this.roomRepository.save(room);
+     await this.eventBus.publishAll(room.domainEvents);
+     room.clearEvents();
++  }
+ 
+-    return { room, gameId };
++  private runDomain<T>(action: () => T): T {
++    try {
++      return action();
++    } catch (error) {
++      if (
++        error instanceof BadRequestException ||
++        error instanceof ForbiddenException ||
++        error instanceof NotFoundException
++      ) {
++        throw error;
++      }
++      throw new BadRequestException(
++        error instanceof Error ? error.message : 'Invalid room action',
++      );
++    }
+   }
+ }
+```
+
+### `apps/server/src/room/application/room.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,100 @@
++import { ForbiddenException } from '@nestjs/common';
++
++import { UserId } from '@/auth/domain';
++import { GameId } from '@/game/domain';
++import { GameClientGameOptions, IGameClient, RoomService } from '@/room/application';
++import { IRoomRepository, Room, RoomCode, RoomId } from '@/room/domain';
++import { IEventBus } from '@/shared/application';
++
++class FakeRoomRepository implements IRoomRepository {
++  public readonly rooms = new Map<string, Room>();
++
++  public async findById(id: RoomId): Promise<Room | null> {
++    return this.rooms.get(id.value) ?? null;
++  }
++
++  public async findByCode(code: RoomCode): Promise<Room | null> {
++    return [...this.rooms.values()].find((room) => room.code === code.code) ?? null;
++  }
++
++  public async save(room: Room): Promise<void> {
++    this.rooms.set(room.id, room);
++  }
++
++  public async delete(id: RoomId): Promise<void> {
++    this.rooms.delete(id.value);
++  }
++}
++
++class FakeGameClient implements IGameClient {
++  public calls: Array<{ white: string; black: string; options: GameClientGameOptions }> = [];
++  public finished = true;
++
++  public async createGameWithPlayers(
++    whitePlayerId: string,
++    blackPlayerId: string,
++    options: GameClientGameOptions,
++  ): Promise<{ gameId: string }> {
++    this.calls.push({ white: whitePlayerId, black: blackPlayerId, options });
++    return { gameId: GameId.generate().value };
++  }
++
++  public async isGameFinished(): Promise<boolean> {
++    return this.finished;
++  }
++}
++
++class FakeEventBus implements IEventBus {
++  public async publish(): Promise<void> {}
++  public async publishAll(): Promise<void> {}
++  public subscribe(): void {}
++}
++
++describe('RoomService', () => {
++  const creator = UserId.generate().value;
++  const guest = UserId.generate().value;
++
++  function setup() {
++    const repository = new FakeRoomRepository();
++    const gameClient = new FakeGameClient();
++    const service = new RoomService(repository, gameClient, new FakeEventBus());
++    return { service, repository, gameClient };
++  }
++
++  const creationOptions = { creatorColor: 'w' as const, rated: false, allowObservers: true };
++
++  it('creates a room and starts a game when the second player joins', async () => {
++    const { service, gameClient } = setup();
++    const room = await service.createRoom(creator, creationOptions);
++
++    const result = await service.joinRoom(room.code, guest, 'black');
++
++    expect(result.gameId).toBeDefined();
++    expect(result.room.status).toBe('in_game');
++    expect(gameClient.calls).toHaveLength(1);
++    expect(gameClient.calls[0].white).toBe(creator);
++    expect(gameClient.calls[0].black).toBe(guest);
++  });
++
++  it('refuses cancellation to a non-creator', async () => {
++    const { service } = setup();
++    const room = await service.createRoom(creator, creationOptions);
++
++    await expect(service.cancelRoom(room.id, guest)).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++  });
++
++  it('creates the rematch with swapped colors', async () => {
++    const { service, gameClient } = setup();
++    const room = await service.createRoom(creator, creationOptions);
++    await service.joinRoom(room.id, guest, 'black');
++
++    await service.requestRematch(room.id, creator);
++    const { gameId } = await service.acceptRematch(room.id, guest);
++
++    expect(gameId).toBeDefined();
++    expect(gameClient.calls[1].white).toBe(guest);
++    expect(gameClient.calls[1].black).toBe(creator);
++  });
++});
+```
+
+### `apps/server/src/room/infrastructure/monolith-game.client.ts` — изменён
+
+```diff
+@@ -1,15 +1,40 @@
+ import { Injectable } from '@nestjs/common';
+ 
+ import { GameService } from '@/game';
+-import { IGameClient, StartGameResult } from '@/room/application/game-client.interface';
++import { TimeControl } from '@/game/domain';
++import {
++  GameClientGameOptions,
++  IGameClient,
++  StartGameResult,
++} from '@/room/application/game-client.interface';
+ 
+ @Injectable()
+ export class MonolithGameClient implements IGameClient {
+   constructor(private readonly gameService: GameService) {}
+ 
+-  public async createGameWithPlayers(whitePlayerId: string, blackPlayerId: string): Promise<StartGameResult> {
+-    const game = await this.gameService.createGameBetween(whitePlayerId, blackPlayerId);
++  public async createGameWithPlayers(
++    whitePlayerId: string,
++    blackPlayerId: string,
++    options: GameClientGameOptions,
++  ): Promise<StartGameResult> {
++    const game = await this.gameService.createGameBetween(
++      whitePlayerId,
++      blackPlayerId,
++      {
++        rated: options.rated,
++        timeControl: options.timeControl
++          ? TimeControl.create({
++              minutes: options.timeControl.minutes,
++              incrementSeconds: options.timeControl.incrementSeconds,
++            })
++          : undefined,
++      },
++    );
+     return { gameId: game.id };
+   }
+-}
+ 
++  public async isGameFinished(gameId: string): Promise<boolean> {
++    const game = await this.gameService.getGame(gameId);
++    return game.status === 'finished';
++  }
++}
+```
+
+### `apps/server/src/room/infrastructure/prisma-room.repository.ts` — изменён
+
+```diff
+@@ -1,9 +1,9 @@
+-import { RoomStatus } from '@chess/shared';
++import { Color, RoomStatus } from '@chess/shared';
+ import { Injectable } from '@nestjs/common';
+ 
+ import { UserId } from '@/auth/domain';
+ import { GameId } from '@/game/domain';
+-import { IRoomRepository, Room, RoomId } from '@/room/domain';
++import { IRoomRepository, Room, RoomCode, RoomId } from '@/room/domain';
+ import { PrismaService } from '@/shared/infrastructure';
+ 
+ @Injectable()
+@@ -11,71 +11,91 @@ export class PrismaRoomRepository implements IRoomRepository {
+   constructor(private readonly prisma: PrismaService) {}
+ 
+   public async findById(id: RoomId): Promise<Room | null> {
+-    const record = await this.prisma.room.findUnique({
+-      where: { id: id.value },
+-    });
+-
+-    if (!record) {
+-      return null;
+-    }
+-
+-    return this.toDomain(record);
++    const record = await this.prisma.room.findUnique({ where: { id: id.value } });
++    return record ? this.toDomain(record) : null;
+   }
+ 
+-  public async findAllWaiting(): Promise<Room[]> {
+-    const records = await this.prisma.room.findMany({
+-      where: { status: 'waiting' },
+-      orderBy: { createdAt: 'desc' },
+-    });
+-
+-    return records.map((record) => this.toDomain(record));
++  public async findByCode(code: RoomCode): Promise<Room | null> {
++    const record = await this.prisma.room.findUnique({ where: { code: code.code } });
++    return record ? this.toDomain(record) : null;
+   }
+ 
+   public async save(room: Room): Promise<void> {
++    const record = this.toRecord(room);
+     await this.prisma.room.upsert({
+       where: { id: room.id },
+-      create: {
+-        id: room.id,
+-        name: room.name,
+-        hostId: room.hostId.value,
+-        guestId: room.guestId?.value,
+-        gameId: room.gameId?.value,
+-        status: room.status,
+-        createdAt: room.createdAt,
+-      },
+-      update: {
+-        name: room.name,
+-        hostId: room.hostId.value,
+-        guestId: room.guestId?.value,
+-        gameId: room.gameId?.value,
+-        status: room.status,
+-      },
++      create: { id: room.id, ...record },
++      update: record,
+     });
+   }
+ 
+   public async delete(id: RoomId): Promise<void> {
+-    await this.prisma.room.delete({
+-      where: { id: id.value },
+-    });
++    await this.prisma.room.delete({ where: { id: id.value } });
++  }
++
++  private toRecord(room: Room) {
++    return {
++      code: room.code,
++      creatorId: room.creatorId.value,
++      creatorColor: room.creatorColor,
++      whitePlayerId: room.whitePlayerId?.value ?? null,
++      blackPlayerId: room.blackPlayerId?.value ?? null,
++      observers: room.observers.map((observer) => observer.value),
++      timeControlMinutes: room.timeControl?.minutes ?? null,
++      timeControlIncrementSeconds: room.timeControl?.incrementSeconds ?? null,
++      rated: room.rated,
++      allowObservers: room.allowObservers,
++      gameId: room.gameId?.value ?? null,
++      status: room.status,
++      createdAt: room.createdAt,
++      expiresAt: room.expiresAt,
++      rematchRequestedBy: room.rematchRequestedBy?.value ?? null,
++    };
+   }
+ 
+   private toDomain(record: {
+     id: string;
+-    name: string;
+-    hostId: string;
+-    guestId: string | null;
++    code: string;
++    creatorId: string;
++    creatorColor: string;
++    whitePlayerId: string | null;
++    blackPlayerId: string | null;
++    observers: string[];
++    timeControlMinutes: number | null;
++    timeControlIncrementSeconds: number | null;
++    rated: boolean;
++    allowObservers: boolean;
+     gameId: string | null;
+     status: string;
+     createdAt: Date;
++    expiresAt: Date;
++    rematchRequestedBy: string | null;
+   }): Room {
++    const timeControl =
++      record.timeControlMinutes !== null && record.timeControlIncrementSeconds !== null
++        ? {
++            minutes: record.timeControlMinutes,
++            incrementSeconds: record.timeControlIncrementSeconds,
++          }
++        : undefined;
++
+     return Room.restore(RoomId.create(record.id), {
+-      name: record.name,
+-      hostId: UserId.create(record.hostId),
+-      guestId: record.guestId ? UserId.create(record.guestId) : undefined,
++      code: RoomCode.create(record.code),
++      creatorId: UserId.create(record.creatorId),
++      creatorColor: record.creatorColor as Color,
++      whitePlayerId: record.whitePlayerId ? UserId.create(record.whitePlayerId) : undefined,
++      blackPlayerId: record.blackPlayerId ? UserId.create(record.blackPlayerId) : undefined,
++      observers: record.observers.map((observer) => UserId.create(observer)),
++      timeControl,
++      rated: record.rated,
++      allowObservers: record.allowObservers,
+       gameId: record.gameId ? GameId.create(record.gameId) : undefined,
+       status: record.status as RoomStatus,
+       createdAt: record.createdAt,
++      expiresAt: record.expiresAt,
++      rematchRequestedBy: record.rematchRequestedBy
++        ? UserId.create(record.rematchRequestedBy)
++        : undefined,
+     });
+   }
+ }
+-
+```
+
+### `apps/server/src/room/presentation/dto/room.dto.ts` — изменён
+
+```diff
+@@ -1,18 +1,44 @@
+-import { IsNotEmpty, IsString } from 'class-validator';
++import { Color, RoomRole } from '@chess/shared';
++import { Type } from 'class-transformer';
++import {
++  IsBoolean,
++  IsIn,
++  IsInt,
++  IsOptional,
++  Max,
++  Min,
++  ValidateNested,
++} from 'class-validator';
++
++class TimeControlInputDto {
++  @IsInt()
++  @Min(1)
++  @Max(180)
++  minutes: number;
++
++  @IsInt()
++  @Min(0)
++  @Max(60)
++  incrementSeconds: number;
++}
+ 
+ export class CreateRoomDto {
+-  @IsString()
+-  @IsNotEmpty()
+-  name: string;
++  @IsIn(['w', 'b'])
++  creatorColor: Color;
+ 
+-  @IsString()
+-  @IsNotEmpty()
+-  hostId: string;
++  @IsOptional()
++  @ValidateNested()
++  @Type(() => TimeControlInputDto)
++  timeControl?: TimeControlInputDto;
++
++  @IsBoolean()
++  rated: boolean;
++
++  @IsBoolean()
++  allowObservers: boolean;
+ }
+ 
+ export class JoinRoomDto {
+-  @IsString()
+-  @IsNotEmpty()
+-  userId: string;
++  @IsIn(['white', 'black', 'observer'])
++  role: RoomRole;
+ }
+-
+```
+
+### `apps/server/src/room/presentation/room.controller.ts` — изменён
+
+```diff
+@@ -1,22 +1,27 @@
+ import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+ 
++import { CurrentUser, UseAuth } from '@/auth';
+ import { RoomService } from '@/room/application';
+ import { CreateRoomDto, JoinRoomDto } from '@/room/presentation/dto';
+ import { RoomPresenter } from '@/room/presentation/room.presenter';
+ 
++@UseAuth()
+ @Controller('rooms')
+ export class RoomController {
+   constructor(private readonly roomService: RoomService) {}
+ 
+-  @Get()
+-  public async getWaitingRooms() {
+-    const rooms = await this.roomService.getWaitingRooms();
+-    return rooms.map((room) => RoomPresenter.toDto(room));
++  @Post()
++  public async createRoom(
++    @CurrentUser('sub') userId: string,
++    @Body() dto: CreateRoomDto,
++  ) {
++    const room = await this.roomService.createRoom(userId, dto);
++    return RoomPresenter.toDto(room);
+   }
+ 
+-  @Post()
+-  public async createRoom(@Body() dto: CreateRoomDto) {
+-    const room = await this.roomService.createRoom(dto.hostId, dto.name);
++  @Get('code/:code')
++  public async getRoomByCode(@Param('code') code: string) {
++    const room = await this.roomService.getRoomByCode(code);
+     return RoomPresenter.toDto(room);
+   }
+ 
+@@ -27,24 +32,48 @@ export class RoomController {
+   }
+ 
+   @Post(':id/join')
+-  public async joinRoom(@Param('id') id: string, @Body() dto: JoinRoomDto) {
+-    const room = await this.roomService.joinRoom(id, dto.userId);
+-    return RoomPresenter.toDto(room);
++  public async joinRoom(
++    @Param('id') id: string,
++    @CurrentUser('sub') userId: string,
++    @Body() dto: JoinRoomDto,
++  ) {
++    const { room, gameId } = await this.roomService.joinRoom(id, userId, dto.role);
++    return { room: RoomPresenter.toDto(room), gameId };
+   }
+ 
+   @Post(':id/leave')
+-  public async leaveRoom(@Param('id') id: string, @Body() dto: JoinRoomDto) {
+-    const room = await this.roomService.leaveRoom(id, dto.userId);
++  public async leaveRoom(
++    @Param('id') id: string,
++    @CurrentUser('sub') userId: string,
++  ) {
++    const room = await this.roomService.leaveRoom(id, userId);
+     return RoomPresenter.toDto(room);
+   }
+ 
+-  @Post(':id/start')
+-  public async startGame(@Param('id') id: string, @Body() dto: JoinRoomDto) {
+-    const { room, gameId } = await this.roomService.startGame(id, dto.userId);
+-    return {
+-      room: RoomPresenter.toDto(room),
+-      gameId,
+-    };
++  @Post(':id/cancel')
++  public async cancelRoom(
++    @Param('id') id: string,
++    @CurrentUser('sub') userId: string,
++  ) {
++    const room = await this.roomService.cancelRoom(id, userId);
++    return RoomPresenter.toDto(room);
+   }
+-}
+ 
++  @Post(':id/rematch')
++  public async requestRematch(
++    @Param('id') id: string,
++    @CurrentUser('sub') userId: string,
++  ) {
++    const room = await this.roomService.requestRematch(id, userId);
++    return RoomPresenter.toDto(room);
++  }
++
++  @Post(':id/rematch/accept')
++  public async acceptRematch(
++    @Param('id') id: string,
++    @CurrentUser('sub') userId: string,
++  ) {
++    const { room, gameId } = await this.roomService.acceptRematch(id, userId);
++    return { room: RoomPresenter.toDto(room), gameId };
++  }
++}
+```
+
+### `apps/server/src/room/presentation/room.presenter.ts` — изменён
+
+```diff
+@@ -6,13 +6,19 @@ export class RoomPresenter {
+   public static toDto(room: Room): RoomDto {
+     return {
+       id: room.id,
+-      name: room.name,
+-      hostId: room.hostId.value,
+-      guestId: room.guestId?.value,
++      code: room.code,
++      creatorId: room.creatorId.value,
++      creatorColor: room.creatorColor,
++      whitePlayerId: room.whitePlayerId?.value,
++      blackPlayerId: room.blackPlayerId?.value,
++      observers: room.observers.map((observer) => observer.value),
++      timeControl: room.timeControl,
++      rated: room.rated,
++      allowObservers: room.allowObservers,
+       gameId: room.gameId?.value,
+       status: room.status,
+       createdAt: room.createdAt,
++      expiresAt: room.expiresAt,
+     };
+   }
+ }
+-
+```
+
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -72,13 +72,22 @@ model EmailOutbox {
+ }
+ 
+ model Room {
+-  id        String   @id @default(uuid())
+-  name      String
+-  hostId    String   @map("host_id")
+-  guestId   String?  @map("guest_id")
+-  gameId    String?  @unique @map("game_id")
+-  status    String
+-  createdAt DateTime @default(now()) @map("created_at")
++  id                          String   @id @default(uuid())
++  code                        String   @unique
++  creatorId                   String   @map("creator_id")
++  creatorColor                String   @map("creator_color")
++  whitePlayerId               String?  @map("white_player_id")
++  blackPlayerId               String?  @map("black_player_id")
++  observers                   String[] @default([])
++  timeControlMinutes          Int?     @map("time_control_minutes")
++  timeControlIncrementSeconds Int?     @map("time_control_increment_seconds")
++  rated                       Boolean  @default(false)
++  allowObservers              Boolean  @default(false) @map("allow_observers")
++  gameId                      String?  @unique @map("game_id")
++  status                      String
++  createdAt                   DateTime @default(now()) @map("created_at")
++  expiresAt                   DateTime @map("expires_at")
++  rematchRequestedBy          String?  @map("rematch_requested_by")
+ 
+   @@map("rooms")
+ }
+```
+
+### `apps/server/prisma/migrations/20261127120000_room_contract/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,27 @@
++-- AlterTable
++ALTER TABLE "rooms"
++    ADD COLUMN "code" TEXT,
++    ADD COLUMN "creator_id" TEXT,
++    ADD COLUMN "creator_color" TEXT NOT NULL DEFAULT 'w',
++    ADD COLUMN "white_player_id" TEXT,
++    ADD COLUMN "black_player_id" TEXT,
++    ADD COLUMN "observers" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
++    ADD COLUMN "time_control_minutes" INTEGER,
++    ADD COLUMN "time_control_increment_seconds" INTEGER,
++    ADD COLUMN "rated" BOOLEAN NOT NULL DEFAULT false,
++    ADD COLUMN "allow_observers" BOOLEAN NOT NULL DEFAULT false,
++    ADD COLUMN "expires_at" TIMESTAMP(3) NOT NULL DEFAULT (NOW() + INTERVAL '30 minutes'),
++    ADD COLUMN "rematch_requested_by" TEXT,
++    DROP COLUMN "name";
++
++UPDATE "rooms"
++SET "creator_id" = "host_id",
++    "white_player_id" = "host_id",
++    "black_player_id" = "guest_id",
++    "code" = TRANSLATE(UPPER(SUBSTRING(MD5("id" || RANDOM()::text) FROM 1 FOR 8)), '01', '23');
++
++ALTER TABLE "rooms"
++    DROP COLUMN "host_id",
++    DROP COLUMN "guest_id",
++    ALTER COLUMN "code" SET NOT NULL,
++    ADD CONSTRAINT "rooms_code_key" UNIQUE ("code");
+```
+
+### `apps/server/src/game/application/game.types.ts` — изменён
+
+```diff
+@@ -13,4 +13,6 @@ export interface GameSnapshot {
+ export interface MoveTiming {
+   rttMs?: number;
+   messageId?: string;
++  halfmove?: number;
++  fenBefore?: string;
+ }
+```
+
+### `apps/server/src/game/application/game.service.ts` — изменён
+
+```diff
+@@ -80,6 +80,13 @@ export class GameService {
+       return game;
+     }
+ 
++    if (timing.halfmove !== undefined && timing.halfmove !== game.moves.length + 1) {
++      throw new BadRequestException('Move halfmove does not match the game state');
++    }
++    if (timing.fenBefore !== undefined && timing.fenBefore !== game.fen.value) {
++      throw new BadRequestException('Move FEN does not match the game state');
++    }
++
+     this.ensureInProgress(game);
+ 
+     const activePlayer = game.turn === 'w' ? game.whitePlayer : game.blackPlayer;
+```
+
+### `apps/server/src/game/application/game.service.spec.ts` — изменён
+
+```diff
+@@ -344,4 +344,42 @@ describe('GameService', () => {
+ 
+     await expect(service.getGame('not-a-uuid')).rejects.toBeInstanceOf(NotFoundException);
+   });
++
++  it('rejects a move with a stale halfmove or FEN', async () => {
++    const { service } = setup();
++    const game = await started(service);
++
++    await expect(
++      service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' }, { halfmove: 2 }),
++    ).rejects.toBeInstanceOf(BadRequestException);
++
++    await expect(
++      service.makeMove(
++        game.id,
++        'white',
++        { from: 'e2', to: 'e4' },
++        { fenBefore: 'stale-fen' },
++      ),
++    ).rejects.toBeInstanceOf(BadRequestException);
++  });
++
++  it('applies a repeated message id only once', async () => {
++    const { service } = setup();
++    const game = await started(service);
++    const move = { from: 'e2', to: 'e4' } as const;
++
++    await service.makeMove(game.id, 'white', move, {
++      messageId: 'move-1',
++      halfmove: 1,
++      fenBefore: FenString.INITIAL,
++    });
++    const repeated = await service.makeMove(game.id, 'white', move, {
++      messageId: 'move-1',
++      halfmove: 1,
++      fenBefore: FenString.INITIAL,
++    });
++
++    expect(repeated.moves).toHaveLength(1);
++    expect(repeated.fen.value).not.toBe(FenString.INITIAL);
++  });
+ });
+```
+
+### `apps/server/src/game/presentation/dto/game-ws.dto.ts` — изменён
+
+```diff
+@@ -2,10 +2,12 @@ import { ChessMoveDto, PieceType, Square } from '@chess/shared';
+ import { Type } from 'class-transformer';
+ import {
+   IsIn,
++  IsInt,
+   IsNotEmpty,
+   IsOptional,
+   IsString,
+   IsUUID,
++  Min,
+   ValidateNested,
+ } from 'class-validator';
+ 
+@@ -36,6 +38,16 @@ export class MakeMoveDto extends GameIdDto {
+   @IsNotEmpty()
+   messageId?: string;
+ 
++  @IsOptional()
++  @IsInt()
++  @Min(1)
++  halfmove?: number;
++
++  @IsOptional()
++  @IsString()
++  @IsNotEmpty()
++  fenBefore?: string;
++
+   @ValidateNested()
+   @Type(() => ChessMoveInputDto)
+   move: ChessMoveInputDto;
+```
+
+### `apps/server/src/game/presentation/game.gateway.ts` — изменён
+
+```diff
+@@ -67,6 +67,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     return this.runAction(client, () =>
+       this.gameService.makeMove(payload.gameId, userId, payload.move, {
+         messageId: payload.messageId,
++        halfmove: payload.halfmove,
++        fenBefore: payload.fenBefore,
+       }),
+     );
+   }
+```
+
+### `apps/server/src/game/presentation/game.gateway.spec.ts` — изменён
+
+```diff
+@@ -71,7 +71,11 @@ describe('GameGateway', () => {
+ 
+     await gateway.handleMove(client, payload, 'white');
+ 
+-    expect(service.makeMove).toHaveBeenCalledWith(game.id, 'white', payload.move);
++    expect(service.makeMove).toHaveBeenCalledWith(game.id, 'white', payload.move, {
++      messageId: undefined,
++      halfmove: undefined,
++      fenBefore: undefined,
++    });
+     expect(serverEmit).toHaveBeenCalledWith(
+       WS_EVENTS.GAME.STATE,
+       GamePresenter.toDto(snapshot),
+```
+
+### `eslint.config.mjs` — изменён
+
+```diff
+@@ -135,6 +135,12 @@ export default [
+     },
+   },
+   {
+-    ignores: ['**/dist/**', '**/node_modules/**', '**/.turbo/**'],
++    ignores: [
++      '**/dist/**',
++      '**/node_modules/**',
++      '**/.turbo/**',
++      '**/.opencode/skills/**/scripts/**',
++      'graphify-out/**',
++    ],
+   },
+ ];
+```
+
+### `STATUS.md` — новый файл
+
+```diff
+@@ -0,0 +1,128 @@
++# Статус Chess Application
++
++Срез на 27 ноября 2026, ветка `feature/opencode-skills`. Основа: `roadmap.md`, `functionality.md`, `project.md`, `changes.md` и текущий код в `apps/` и `packages/`. Описание ТЗ — в `functionality.md`, план по этапам — в `roadmap.md`; этот файл фиксирует, что уже сделано, а что только планируется.
++
++---
++
++## Что уже реализовано
++
++### 1. Каркас и инфраструктура
++
++- **Монорепозиторий:** pnpm workspaces + Turborepo, пакеты `@chess/client`, `@chess/server`, `@chess/shared`. Корневые `pnpm dev` / `pnpm build`, общий `tsconfig.base.json`, ESLint и Prettier.
++- **Сервер:** NestJS 11 + Express, Socket.IO, Swagger на `/api/docs`, `GET /api/health`, ValidationPipe (`whitelist` + `transform`), cookie-parser, общая шина событий `InMemoryEventBus`. REST живёт под префиксом `/api/v1`.
++- **Клиент:** React 19 + Vite, TypeScript, роутер (`react-router-dom`), TanStack Query для серверного состояния, Zustand для локального UI, React Hook Form для форм. Vite проксирует `/api` на сервер.
++- **Данные:** PostgreSQL через Prisma, `docker-compose.yml` с сервисом Postgres. Схема содержит модели `User`, `Session`, `EmailToken`, `EmailOutbox`, `Room`, `Game`. Миграции для полей партии и часов применены.
++- **Общие контракты:** `packages/shared` — типы Color/Piece/Square/MoveDto/GameStateDto/RoomDto, `Reason`, `GameStatus`, `RoomStatus`, имена websocket-событий. Клиент и сервер импортируют один и тот же пакет.
++- **Архитектура:** серверные модули разделены на `domain / application / infrastructure / presentation`; клиент — на `app / pages / features / entities / shared`. Введён единый формат ошибки (`code`, `message`), единые константы по модулям, публичные баррели каталогов.
++- **Инструменты разработки:** `AGENTS.md` и журнал `changes.md`; 14 переносимых OpenCode-скиллов из гайда, 6 скиллов ponytail и 3 скилла самого проекта; graphify (CLI, граф кода, плагин и git-хуки); impeccable v4.11.1 с `PRODUCT.md` и `DESIGN.md`.
++
++### 2. Учётные записи и доступ (этап 1 roadmap)
++
++- Регистрация по email и имени (уникальность имени без регистра), обязательное согласие, пароль bcrypt со стоимостью 12 и предварительным хешем.
++- Подтверждение почты ссылкой, повторная отправка письма, сброс и смена пароля, страница политики конфиденциальности.
++- Вход по почте или имени; access-токен в памяти, refresh в cookie `HttpOnly`/`Secure`/`SameSite=Strict`, хеш refresh в таблице `Session`, семьи токенов, отзыв сессий, список сессий, отзыв одной, выход везде.
++- HTTP- и WebSocket-гварды: проверка сессии на каждом запросе и событии; WS-guard повешен на игровой шлюз. Проверка блокировки выполняется раньше проверки подтверждения почты.
++- Очередь писем в Postgres (`EmailOutbox`) с повторными попытками и воркером в том же процессе; SMTP и консольный транспорт.
++- Воркер очистки неподтверждённых учёток переведён на `@nestjs/schedule` (cron раз в час) и покрыт тестом.
++- `User` хранит `role`, `consentAt`, `emailVerifiedAt`, `blockedReason` — поля для будущей админки уже заведены.
++
++### 3. Партия (этап 2 roadmap) — реализовано ядро и серверный сценарий
++
++- **Домен:** `Game` — агрегат с контрактом хода (полуход, SAN, UCI, FEN после хода, остатки времени), control/time control, часы, полный список причин завершения, отмена, ничья, takeback.
++- **Application:** `GameService` — ход с часами и компенсацией RTT, сдача, отмена и автоотмена, предложение и принятие ничьей, takeback, победа по `abandonment`, ленивая проверка просрочки. Девять действий игрока сведены к одному `actAsPlayer`; создание партии на двоих — через `createGameBetween`.
++- **Presentation:** `GamePresenter` собирает состояние из `GameSnapshot`: настоящие `isCheck`/`isCheckmate`/`isDraw`, причина окончания, оба таймера, серверное время, список ходов, висящие предложения ничьей и takeback. `GameGateway` подписывает сокет на комнату `game:<id>`, выполняет действия игрока, рассылает `game:state` и ошибки единым `GameErrorDto`. `userId` берётся из access-токена, а не из тела запроса.
++- **Сокеты:** контракт сообщений `type` / `id` / `payload`; события хода, сдачи, отмены, abandon, предложений ничьей и takeback, состояния и ошибки определены в `@chess/shared`.
++- **Хранилище:** Prisma-репозиторий партии сохраняет результат до возврата из сервиса; схема и миграции содержат поля контроля, причин и времени последнего события.
++- **Публичный `POST /games` удалён** — партию создаёт комната или тест через application-сервис.
++
++### 4. Комната и клиент — реализовано частично
++
++- **Комната:** контракт по ТЗ — код из 8 символов, создатель и выбранный цвет, места белых/чёрных, наблюдатели до 20, контроль времени, рейтинговость, TTL 30 минут. Партия стартует автоматически при посадке второго игрока; реванш в той же комнате меняет цвета. Публичный список комнат убран, вход по id или коду, роли и действия — REST с авторизацией. Остаются QR-код, presence/Redis и уведомления по сокету.
++- **Клиент:** страницы входа, регистрации, подтверждения почты, забытого и сброса пароля, приватности и домашняя страница; две раскладки (публичная и приватная), русская и английская локали, светлая и тёмная тема, адаптивность от 360px. Доски, комнат, хода и сокетного клиента на интерфейсе пока нет.
++
++### 5. Тесты и контроль качества
++
++- Модульные тесты пишутся вместе с правилами домена и сервисов (auth, game, presenter, gateway); acceptance-скрипт auth.
++- После каждой правки по правилу `changes-log` проверяются слои, баррели, структура папок и запускаются тесты, сборка и lint.
++
++---
++
++## Что планируется реализовать
++
++### Остаток этапа 2 — партия двух людей
++
++- QR-код комнаты и возврат гостя в комнату после входа; уведомления о реванше по сокету.
++- Perft-тесты обёртки над chess.js (старт 1–5, Kiwipete 1–3), если библиотека не сходится — своя генерация ходов.
++- Занятый номер полухода отделяется от повтора messageId; id обработанных сообщений уже пишутся в партию.
++- Часы в домене: старт плюс прибавка, молчание до первых ходов, вычитание половины RTT не более 200 мс, точность 100 мс, ничья, если соперник не может поставить мат, `abandonment` после 60 секунд без соединения.
++- Отмена до двух полуходов и автоотмена по 60 секунд, ничья по согласию, takeback только в нерейтинговой партии с согласия.
++- Обрыв и переподключение 1–10 секунд, полное состояние за 2 секунды, heartbeat 25 секунд, вторая вкладка и перезагрузка.
++- Redis: снимок активной партии, блокировка хода, присутствие сокета; Postgres остаётся источником истины.
++- Удаление учётки по паролю: активная партия — сдача, пустые комнаты удаляются, соперник видит «Удалённый игрок».
++- **Клиент партии:** доска с перетаскиванием и кликом, подсветка легальных ходов/последнего хода/шаха, превращение, переворот, часы, список ходов, один premove, звук, подтверждения сдачи и ничьей, запись `game:state` в кэш React Query.
++- Критерий готовности этапа: два браузера доигрывают партию после перезагрузки, повтор того же id хода не двигает фигуру дважды.
++
++### Этап 3 — история
++
++- Поля партии: цвет, контроль, рейтинговость, рейтинги до/после, бот, признак импорта, причина, категория.
++- `GET` списка своих партий (20 на страницу, фильтры по результату, датам, цвету, сопернику, категории, рейтинговости).
++- Просмотр на том же просмотрщике доски: любой полуход, автопроигрывание, переворот, часы.
++- Экспорт PGN (все стандартные теги, `SetUp`/FEN, комментарии остатка) и импорт файла до 5 МБ / 100 партий с лимитами и проверкой ошибок; импорт виден только владельцу.
++
++### Этап 4 — люди вокруг партии
++
++- Публичный профиль: имя, страна ISO 3166-1, три рейтинга, статистика; почта наружу не отдаётся.
++- Поиск по началу имени, заявки в друзья, список друзей со статусами присутствия, просмотр партий друга (кроме импорта).
++- Приглашения: контроль, рейтинговость, цвет, срок 5 минут; создают комнату и сразу сажают обоих, блокировка запрещает вход.
++- Лимиты игрока: одна активная партия с человеком, одна ожидающая комната, одна партия с ботом; пауза бота при живой партии.
++- Единая модель уведомлений: заявки, приглашения, старт, ничья, takeback, реванш; 2 секунды онлайн, 30 дней в базе, настройки по типам.
++
++### Этап 5 — рейтинг
++
++- Три рейтинга (bullet/blitz/rapid), старт 1500, RD 350, волатильность 0,06; категория по \(T = t_0 + 40d\).
++- Glicko-2: один период на партию, пересчёт в одной транзакции с результатом и только один раз; контрольный пример 1500/200 → 1563,56 / 175,40.
++- Исключения: `aborted`, `administrative`, `inactivity`, бот, нерейтинговая, импорт; не более 10 партий с одним соперником за сутки; рост RD без игр.
++- Экран после партии, график за 7/30/90/365 дней и за всё время, раздельная статистика с людьми и ботом.
++
++### Этап 6 — бот
++
++- Stockfish отдельным процессом по UCI, пул из двух интерактивных процессов, не менее 8 уровней в справочнике.
++- Партии с ботом: цвет, контроль или без часов, стандартная позиция или FEN; лимиты времени ответа, не более 6 живых партий, закрытие по `inactivity`.
++- Ничья по оценке не хуже −50 сантипешек, takeback без согласия, пауза при живой партии с человеком, удаление учётки удаляет и партию с ботом.
++
++### Этап 7 — анализ и пояснения
++
++- Очередь заданий в Postgres + воркер (или RabbitMQ при необходимости), статусы с прогрессом, уведомление о готовности.
++- Два фоновых процесса Stockfish: глубина 18, MultiPV 2, один поток, хеш 64 МБ, лимит 120 полуходов, 30 секунд на позицию.
++- Классы ходов по \(\Delta W\), формулы вероятности и точности, тесты на сохранённых оценках.
++- Пояснения через адаптер Groq с проверкой SAN, повтором и шаблоном, кэшем и лимитами; рядом всегда оценка движка и пометка, что текст сделан моделью.
++- Разбор одной позиции через интерактивный пул, до 10 секунд и 6 запросов в минуту.
++
++### Этап 8 — задачи
++
++- Отбор ошибок и грубых ошибок из своих партий (включая партии с ботом, без импорта), темы по порядку (мат, вилка, связка, сквозной удар, открытое нападение, материал, прочее).
++- Решение до 5 ходов с проверкой альтернатив через разбор позиции, подсказки, разбор после ответа.
++- Повторение по Лейтнеру: 1, 3, 7, 14, 30 суток; фильтры по теме и состоянию, статистика.
++
++### Этап 9 — картинка и поиск позиций
++
++- Загрузка изображения файлом/перетаскиванием/буфером/камерой, обрезка и согласие на отправку во внешний сервис.
++- Распознавание через адаптер Gemini: 8×8 и ориентация, проверка формата, подтверждение пользователем, валидация позиции и ручная правка.
++- Индекс своих позиций: точное совпадение и похожие по Жаккару ≥ 0,8.
++- База гроссмейстеров от 100 000 партий, загружаемая оператором, точный и похожий поиск с лимитами.
++
++### Этап 10 — админ, оператор, приёмка
++
++- Админка под `/api/v1/admin`: учётки, блокировка с причиной, принудительный выход, справочники, настройки с жёсткими пределами, сводка и неизменяемый журнал аудита.
++- Команды оператора: админы, письма и смена почты, загрузка базы, режим обслуживания, бэкап и восстановление, миграции, секреты, метрики, здоровье, очереди, повтор заданий.
++- Второй экземпляр API и рассылка через Redis, бэкап Postgres с PITR, логи без секретов, Swagger на все методы и AsyncAPI/раздел для сокета, руководства и итоговый прогон приёмки (perft, рейтинг, обрыв, PGN, LCP 2,5 с, контраст WCAG 2.1 AA).
++
++### Сознательно вне плана
++
++Переписка, чат, турниры, автоподбор соперника, вход через внешние провайдеры, двухфакторная аутентификация, мобильные приложения и поиск читерства в этот план не входят.
++
++---
++
++## Ближайший шаг
++
++Доделать этап 2: perft-тесты, обрыв/переподключение и presence, Redis для снимка и блокировки хода, удаление учётки по паролю, затем собрать доску и сокетного клиента. После этого переходить к этапу 3 (история и PGN).
+```
+
+## 2026-11-27 — статус реализации
+
+Добавлен `STATUS.md`: полная картина реализованного (каркас, учётные записи, ядро партии, частично комната и клиент) и запланированного (остаток этапа 2, этапы 3–10, вне плана).
+
+### `STATUS.md` — новый файл
+
+```diff
+@@ -0,0 +1,129 @@
++# Статус Chess Application
++
++Срез на 27 ноября 2026, ветка `feature/opencode-skills`. Основа: `roadmap.md`, `functionality.md`, `project.md`, `changes.md` и текущий код в `apps/` и `packages/`. Описание ТЗ — в `functionality.md`, план по этапам — в `roadmap.md`; этот файл фиксирует, что уже сделано, а что только планируется.
++
++---
++
++## Что уже реализовано
++
++### 1. Каркас и инфраструктура
++
++- **Монорепозиторий:** pnpm workspaces + Turborepo, пакеты `@chess/client`, `@chess/server`, `@chess/shared`. Корневые `pnpm dev` / `pnpm build`, общий `tsconfig.base.json`, ESLint и Prettier.
++- **Сервер:** NestJS 11 + Express, Socket.IO, Swagger на `/api/docs`, `GET /api/health`, ValidationPipe (`whitelist` + `transform`), cookie-parser, общая шина событий `InMemoryEventBus`. REST живёт под префиксом `/api/v1`.
++- **Клиент:** React 19 + Vite, TypeScript, роутер (`react-router-dom`), TanStack Query для серверного состояния, Zustand для локального UI, React Hook Form для форм. Vite проксирует `/api` на сервер.
++- **Данные:** PostgreSQL через Prisma, `docker-compose.yml` с сервисом Postgres. Схема содержит модели `User`, `Session`, `EmailToken`, `EmailOutbox`, `Room`, `Game`. Миграции для полей партии и часов применены.
++- **Общие контракты:** `packages/shared` — типы Color/Piece/Square/MoveDto/GameStateDto/RoomDto, `Reason`, `GameStatus`, `RoomStatus`, имена websocket-событий. Клиент и сервер импортируют один и тот же пакет.
++- **Архитектура:** серверные модули разделены на `domain / application / infrastructure / presentation`; клиент — на `app / pages / features / entities / shared`. Введён единый формат ошибки (`code`, `message`), единые константы по модулям, публичные баррели каталогов.
++- **Инструменты разработки:** `AGENTS.md` и журнал `changes.md`; 14 переносимых OpenCode-скиллов из гайда, 6 скиллов ponytail и 3 скилла самого проекта; graphify (CLI, граф кода, плагин и git-хуки); impeccable v4.11.1 с `PRODUCT.md` и `DESIGN.md`.
++
++### 2. Учётные записи и доступ (этап 1 roadmap)
++
++- Регистрация по email и имени (уникальность имени без регистра), обязательное согласие, пароль bcrypt со стоимостью 12 и предварительным хешем.
++- Подтверждение почты ссылкой, повторная отправка письма, сброс и смена пароля, страница политики конфиденциальности.
++- Вход по почте или имени; access-токен в памяти, refresh в cookie `HttpOnly`/`Secure`/`SameSite=Strict`, хеш refresh в таблице `Session`, семьи токенов, отзыв сессий, список сессий, отзыв одной, выход везде.
++- HTTP- и WebSocket-гварды: проверка сессии на каждом запросе и событии; WS-guard повешен на игровой шлюз. Проверка блокировки выполняется раньше проверки подтверждения почты.
++- Очередь писем в Postgres (`EmailOutbox`) с повторными попытками и воркером в том же процессе; SMTP и консольный транспорт.
++- Воркер очистки неподтверждённых учёток переведён на `@nestjs/schedule` (cron раз в час) и покрыт тестом.
++- `User` хранит `role`, `consentAt`, `emailVerifiedAt`, `blockedReason` — поля для будущей админки уже заведены.
++
++### 3. Партия (этап 2 roadmap) — реализовано ядро и серверный сценарий
++
++- **Домен:** `Game` — агрегат с контрактом хода (полуход, SAN, UCI, FEN после хода, остатки времени), control/time control, часы, полный список причин завершения, отмена, ничья, takeback.
++- **Application:** `GameService` — ход с часами и компенсацией RTT, сдача, отмена и автоотмена, предложение и принятие ничьей, takeback, победа по `abandonment`, ленивая проверка просрочки. Девять действий игрока сведены к одному `actAsPlayer`; создание партии на двоих — через `createGameBetween`.
++- **Presentation:** `GamePresenter` собирает состояние из `GameSnapshot`: настоящие `isCheck`/`isCheckmate`/`isDraw`, причина окончания, оба таймера, серверное время, список ходов, висящие предложения ничьей и takeback. `GameGateway` подписывает сокет на комнату `game:<id>`, выполняет действия игрока, рассылает `game:state` и ошибки единым `GameErrorDto`. `userId` берётся из access-токена, а не из тела запроса.
++- **Сокеты:** контракт сообщений `type` / `id` / `payload`; события хода, сдачи, отмены, abandon, предложений ничьей и takeback, состояния и ошибки определены в `@chess/shared`.
++- **Хранилище:** Prisma-репозиторий партии сохраняет результат до возврата из сервиса; схема и миграции содержат поля контроля, причин и времени последнего события.
++- **Публичный `POST /games` удалён** — партию создаёт комната или тест через application-сервис.
++
++### 4. Комната и клиент — реализовано частично
++
++- **Комната:** есть `Room` (хост, гость, `gameId`, статусы `waiting` / `in_game` / `closed`), `RoomService`, `MonolithGameClient`, REST `GET/POST /rooms`, `GET /rooms/:id`, `join`, `leave`, `start`. Второй игрок запускает партию через сервис; в коде ещё старый контракт (`name`, `hostId`, `guestId`) без кода комнаты, контроля, рейтинговости и наблюдателей.
++- **Клиент:** страницы входа, регистрации, подтверждения почты, забытого и сброса пароля, приватности и домашняя страница; две раскладки (публичная и приватная), русская и английская локали, светлая и тёмная тема, адаптивность от 360px. Доски, комнат, хода и сокетного клиента на интерфейсе пока нет.
++
++### 5. Тесты и контроль качества
++
++- Модульные тесты пишутся вместе с правилами домена и сервисов (auth, game, presenter, gateway); acceptance-скрипт auth.
++- После каждой правки по правилу `changes-log` проверяются слои, баррели, структура папок и запускаются тесты, сборка и lint.
++
++---
++
++## Что планируется реализовать
++
++### Остаток этапа 2 — партия двух людей
++
++- **Контракт комнаты по ТЗ:** код из 8 символов алфавита из 32 знаков, создатель, цвета белых/чёрных, наблюдатели (до 20), контроль времени, рейтинговость; вход по коду, по `/rooms/{код}` и по QR; роли занимаются REST, сокет только подписывает.
++- Автостарт при посадке второго игрока, отмена пустой комнаты через 30 минут, корректный выход гостя и наблюдателя без затирания `game_id`.
++- Perft-тесты обёртки над chess.js (старт 1–5, Kiwipete 1–3), если библиотека не сходится — своя генерация ходов.
++- Идемпотентность хода: id сообщения, номер полухода и FEN до хода; повтор и занятый номер отклоняются, id живут всю партию.
++- Часы в домене: старт плюс прибавка, молчание до первых ходов, вычитание половины RTT не более 200 мс, точность 100 мс, ничья, если соперник не может поставить мат, `abandonment` после 60 секунд без соединения.
++- Отмена до двух полуходов и автоотмена по 60 секунд, ничья по согласию, takeback только в нерейтинговой партии с согласия, реванш в той же комнате со сменой цветов.
++- Обрыв и переподключение 1–10 секунд, полное состояние за 2 секунды, heartbeat 25 секунд, вторая вкладка и перезагрузка.
++- Redis: снимок активной партии, блокировка хода, присутствие сокета; Postgres остаётся источником истины.
++- Удаление учётки по паролю: активная партия — сдача, пустые комнаты удаляются, соперник видит «Удалённый игрок».
++- **Клиент партии:** доска с перетаскиванием и кликом, подсветка легальных ходов/последнего хода/шаха, превращение, переворот, часы, список ходов, один premove, звук, подтверждения сдачи и ничьей, запись `game:state` в кэш React Query.
++- Критерий готовности этапа: два браузера доигрывают партию после перезагрузки, повтор того же id хода не двигает фигуру дважды.
++
++### Этап 3 — история
++
++- Поля партии: цвет, контроль, рейтинговость, рейтинги до/после, бот, признак импорта, причина, категория.
++- `GET` списка своих партий (20 на страницу, фильтры по результату, датам, цвету, сопернику, категории, рейтинговости).
++- Просмотр на том же просмотрщике доски: любой полуход, автопроигрывание, переворот, часы.
++- Экспорт PGN (все стандартные теги, `SetUp`/FEN, комментарии остатка) и импорт файла до 5 МБ / 100 партий с лимитами и проверкой ошибок; импорт виден только владельцу.
++
++### Этап 4 — люди вокруг партии
++
++- Публичный профиль: имя, страна ISO 3166-1, три рейтинга, статистика; почта наружу не отдаётся.
++- Поиск по началу имени, заявки в друзья, список друзей со статусами присутствия, просмотр партий друга (кроме импорта).
++- Приглашения: контроль, рейтинговость, цвет, срок 5 минут; создают комнату и сразу сажают обоих, блокировка запрещает вход.
++- Лимиты игрока: одна активная партия с человеком, одна ожидающая комната, одна партия с ботом; пауза бота при живой партии.
++- Единая модель уведомлений: заявки, приглашения, старт, ничья, takeback, реванш; 2 секунды онлайн, 30 дней в базе, настройки по типам.
++
++### Этап 5 — рейтинг
++
++- Три рейтинга (bullet/blitz/rapid), старт 1500, RD 350, волатильность 0,06; категория по \(T = t_0 + 40d\).
++- Glicko-2: один период на партию, пересчёт в одной транзакции с результатом и только один раз; контрольный пример 1500/200 → 1563,56 / 175,40.
++- Исключения: `aborted`, `administrative`, `inactivity`, бот, нерейтинговая, импорт; не более 10 партий с одним соперником за сутки; рост RD без игр.
++- Экран после партии, график за 7/30/90/365 дней и за всё время, раздельная статистика с людьми и ботом.
++
++### Этап 6 — бот
++
++- Stockfish отдельным процессом по UCI, пул из двух интерактивных процессов, не менее 8 уровней в справочнике.
++- Партии с ботом: цвет, контроль или без часов, стандартная позиция или FEN; лимиты времени ответа, не более 6 живых партий, закрытие по `inactivity`.
++- Ничья по оценке не хуже −50 сантипешек, takeback без согласия, пауза при живой партии с человеком, удаление учётки удаляет и партию с ботом.
++
++### Этап 7 — анализ и пояснения
++
++- Очередь заданий в Postgres + воркер (или RabbitMQ при необходимости), статусы с прогрессом, уведомление о готовности.
++- Два фоновых процесса Stockfish: глубина 18, MultiPV 2, один поток, хеш 64 МБ, лимит 120 полуходов, 30 секунд на позицию.
++- Классы ходов по \(\Delta W\), формулы вероятности и точности, тесты на сохранённых оценках.
++- Пояснения через адаптер Groq с проверкой SAN, повтором и шаблоном, кэшем и лимитами; рядом всегда оценка движка и пометка, что текст сделан моделью.
++- Разбор одной позиции через интерактивный пул, до 10 секунд и 6 запросов в минуту.
++
++### Этап 8 — задачи
++
++- Отбор ошибок и грубых ошибок из своих партий (включая партии с ботом, без импорта), темы по порядку (мат, вилка, связка, сквозной удар, открытое нападение, материал, прочее).
++- Решение до 5 ходов с проверкой альтернатив через разбор позиции, подсказки, разбор после ответа.
++- Повторение по Лейтнеру: 1, 3, 7, 14, 30 суток; фильтры по теме и состоянию, статистика.
++
++### Этап 9 — картинка и поиск позиций
++
++- Загрузка изображения файлом/перетаскиванием/буфером/камерой, обрезка и согласие на отправку во внешний сервис.
++- Распознавание через адаптер Gemini: 8×8 и ориентация, проверка формата, подтверждение пользователем, валидация позиции и ручная правка.
++- Индекс своих позиций: точное совпадение и похожие по Жаккару ≥ 0,8.
++- База гроссмейстеров от 100 000 партий, загружаемая оператором, точный и похожий поиск с лимитами.
++
++### Этап 10 — админ, оператор, приёмка
++
++- Админка под `/api/v1/admin`: учётки, блокировка с причиной, принудительный выход, справочники, настройки с жёсткими пределами, сводка и неизменяемый журнал аудита.
++- Команды оператора: админы, письма и смена почты, загрузка базы, режим обслуживания, бэкап и восстановление, миграции, секреты, метрики, здоровье, очереди, повтор заданий.
++- Второй экземпляр API и рассылка через Redis, бэкап Postgres с PITR, логи без секретов, Swagger на все методы и AsyncAPI/раздел для сокета, руководства и итоговый прогон приёмки (perft, рейтинг, обрыв, PGN, LCP 2,5 с, контраст WCAG 2.1 AA).
++
++### Сознательно вне плана
++
++Переписка, чат, турниры, автоподбор соперника, вход через внешние провайдеры, двухфакторная аутентификация, мобильные приложения и поиск читерства в этот план не входят.
++
++---
++
++## Ближайший шаг
++
++Закрыть остаток этапа 2: привести комнату к контракту ТЗ (код, контроль, роли, наблюдатели), добавить идемпотентность хода и часы с RTT, подключить Redis, затем собрать доску и сокетного клиента. После этого переходить к этапу 3 (история и PGN).
+```
+
 ## 2026-11-27 — реальный скилл impeccable
 
 Вместо ранее созданной заглушки установлена официальная OpenCode-версия `impeccable` v4.11.1 из `pbakaus/impeccable` (папка `.opencode/skills/impeccable` целиком: `SKILL.md`, 47 `reference/`, `scripts/`). Харнесс подтвердил перезагрузку скилла; `scripts/impeccable engine-probe` отвечает `impeccable-engine 0.1.31`. Крупные вендорные ассеты `scripts/live-browser.js` и `scripts/data/font-index.json` перечислены без diff.

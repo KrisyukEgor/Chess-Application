@@ -72,13 +72,38 @@ export interface GameErrorDto {
   message: string;
 }
 
+export interface TimeControlDto {
+  minutes: number;
+  incrementSeconds: number;
+}
+
+export type RoomRole = 'white' | 'black' | 'observer';
+
 export interface RoomDto {
   id: string;
-  name: string;
-  hostId: string;
-  guestId?: string;
+  code: string;
+  creatorId: string;
+  creatorColor: Color;
+  whitePlayerId?: string;
+  blackPlayerId?: string;
+  observers: string[];
+  timeControl?: TimeControlDto;
+  rated: boolean;
+  allowObservers: boolean;
   gameId?: string;
   status: RoomStatus;
   createdAt: Date;
+  expiresAt: Date;
+}
+
+export interface CreateRoomDto {
+  creatorColor: Color;
+  timeControl?: TimeControlDto;
+  rated: boolean;
+  allowObservers: boolean;
+}
+
+export interface JoinRoomDto {
+  role: RoomRole;
 }
 

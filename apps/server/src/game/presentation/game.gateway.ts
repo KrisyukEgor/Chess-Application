@@ -67,6 +67,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return this.runAction(client, () =>
       this.gameService.makeMove(payload.gameId, userId, payload.move, {
         messageId: payload.messageId,
+        halfmove: payload.halfmove,
+        fenBefore: payload.fenBefore,
       }),
     );
   }

@@ -1,10 +1,9 @@
 import { Room } from './aggregate-roots/room.aggregate';
-import { RoomId } from './value-objects';
+import { RoomCode, RoomId } from './value-objects';
 
 export interface IRoomRepository {
   findById(id: RoomId): Promise<Room | null>;
-  findAllWaiting(): Promise<Room[]>;
+  findByCode(code: RoomCode): Promise<Room | null>;
   save(room: Room): Promise<void>;
   delete(id: RoomId): Promise<void>;
 }
-

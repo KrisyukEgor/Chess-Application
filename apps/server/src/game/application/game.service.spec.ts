@@ -344,4 +344,42 @@ describe('GameService', () => {
 
     await expect(service.getGame('not-a-uuid')).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it('rejects a move with a stale halfmove or FEN', async () => {
+    const { service } = setup();
+    const game = await started(service);
+
+    await expect(
+      service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' }, { halfmove: 2 }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      service.makeMove(
+        game.id,
+        'white',
+        { from: 'e2', to: 'e4' },
+        { fenBefore: 'stale-fen' },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('applies a repeated message id only once', async () => {
+    const { service } = setup();
+    const game = await started(service);
+    const move = { from: 'e2', to: 'e4' } as const;
+
+    await service.makeMove(game.id, 'white', move, {
+      messageId: 'move-1',
+      halfmove: 1,
+      fenBefore: FenString.INITIAL,
+    });
+    const repeated = await service.makeMove(game.id, 'white', move, {
+      messageId: 'move-1',
+      halfmove: 1,
+      fenBefore: FenString.INITIAL,
+    });
+
+    expect(repeated.moves).toHaveLength(1);
+    expect(repeated.fen.value).not.toBe(FenString.INITIAL);
+  });
 });

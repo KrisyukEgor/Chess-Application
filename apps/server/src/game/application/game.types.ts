@@ -13,4 +13,6 @@ export interface GameSnapshot {
 export interface MoveTiming {
   rttMs?: number;
   messageId?: string;
+  halfmove?: number;
+  fenBefore?: string;
 }

@@ -72,13 +72,22 @@ model EmailOutbox {
 }
 
 model Room {
-  id        String   @id @default(uuid())
-  name      String
-  hostId    String   @map("host_id")
-  guestId   String?  @map("guest_id")
-  gameId    String?  @unique @map("game_id")
-  status    String
-  createdAt DateTime @default(now()) @map("created_at")
+  id                          String   @id @default(uuid())
+  code                        String   @unique
+  creatorId                   String   @map("creator_id")
+  creatorColor                String   @map("creator_color")
+  whitePlayerId               String?  @map("white_player_id")
+  blackPlayerId               String?  @map("black_player_id")
+  observers                   String[] @default([])
+  timeControlMinutes          Int?     @map("time_control_minutes")
+  timeControlIncrementSeconds Int?     @map("time_control_increment_seconds")
+  rated                       Boolean  @default(false)
+  allowObservers              Boolean  @default(false) @map("allow_observers")
+  gameId                      String?  @unique @map("game_id")
+  status                      String
+  createdAt                   DateTime @default(now()) @map("created_at")
+  expiresAt                   DateTime @map("expires_at")
+  rematchRequestedBy          String?  @map("rematch_requested_by")
 
   @@map("rooms")
 }

@@ -80,6 +80,13 @@ export class GameService {
       return game;
     }
 
+    if (timing.halfmove !== undefined && timing.halfmove !== game.moves.length + 1) {
+      throw new BadRequestException('Move halfmove does not match the game state');
+    }
+    if (timing.fenBefore !== undefined && timing.fenBefore !== game.fen.value) {
+      throw new BadRequestException('Move FEN does not match the game state');
+    }
+
     this.ensureInProgress(game);
 
     const activePlayer = game.turn === 'w' ? game.whitePlayer : game.blackPlayer;

@@ -71,7 +71,11 @@ describe('GameGateway', () => {
 
     await gateway.handleMove(client, payload, 'white');
 
-    expect(service.makeMove).toHaveBeenCalledWith(game.id, 'white', payload.move);
+    expect(service.makeMove).toHaveBeenCalledWith(game.id, 'white', payload.move, {
+      messageId: undefined,
+      halfmove: undefined,
+      fenBefore: undefined,
+    });
     expect(serverEmit).toHaveBeenCalledWith(
       WS_EVENTS.GAME.STATE,
       GamePresenter.toDto(snapshot),

@@ -1,0 +1,7 @@
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const ROOM_CODE_LENGTH = 8;
+export const ROOM_TTL_MS = 30 * 60 * 1000;
+export const MAX_OBSERVERS = 20;
+export const MIN_TIME_CONTROL_MINUTES = 1;
+export const MAX_TIME_CONTROL_MINUTES = 180;
+export const MAX_INCREMENT_SECONDS = 60;
