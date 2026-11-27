@@ -5,8 +5,8 @@ import {
   EmailOutboxRecord,
   IEmailOutboxRepository,
   IMailer,
-} from '@/auth/application/email.ports';
-import { EmailQueueService } from '@/auth/application/email-queue.service';
+} from '@/auth/application/email/email.ports';
+import { EmailQueueService } from '@/auth/application/email/email-queue.service';
 
 const MAX_ATTEMPTS = 5;
 const MINUTE = 60_000;

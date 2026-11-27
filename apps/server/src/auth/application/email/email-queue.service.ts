@@ -1,10 +1,19 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 
-import { EMAIL_OUTBOX_REPOSITORY, MAILER } from '@/auth/application/auth.constants';
-import { EmailMessage, IEmailOutboxRepository, IMailer } from '@/auth/application/email.ports';
-
-const POLL_INTERVAL_MS = 2_000;
-const MAX_ATTEMPTS = 5;
+import {
+  EMAIL_BATCH_SIZE,
+  EMAIL_MAX_ATTEMPTS,
+  EMAIL_OUTBOX_REPOSITORY,
+  EMAIL_POLL_INTERVAL_MS,
+  EMAIL_RATE_PER_HOUR,
+  EMAIL_RATE_PER_MINUTE,
+  EMAIL_RATE_POSTPONE_MS,
+  EMAIL_RATE_WINDOW_HOUR_MS,
+  EMAIL_RATE_WINDOW_MINUTE_MS,
+  EMAIL_RETRY_BASE_MS,
+  MAILER,
+} from '@/auth/application/auth.constants';
+import { EmailMessage, IEmailOutboxRepository, IMailer } from '@/auth/application/email/email.ports';
 
 @Injectable()
 export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
@@ -20,7 +29,7 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   public onModuleInit(): void {
-    this.timer = setInterval(() => void this.processDue(), POLL_INTERVAL_MS);
+    this.timer = setInterval(() => void this.processDue(), EMAIL_POLL_INTERVAL_MS);
     this.timer.unref();
   }
 
@@ -40,11 +49,11 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const now = new Date();
-      const due = await this.outbox.findDue(now, 10);
+      const due = await this.outbox.findDue(now, EMAIL_BATCH_SIZE);
 
       for (const message of due) {
         if (await this.isRateLimited(message.to, now)) {
-          await this.outbox.postpone(message.id, new Date(now.getTime() + 60_000));
+          await this.outbox.postpone(message.id, new Date(now.getTime() + EMAIL_RATE_POSTPONE_MS));
           continue;
         }
 
@@ -53,10 +62,10 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
           await this.outbox.markSent(message.id, new Date());
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
-          const isPermanent = message.attempts + 1 >= MAX_ATTEMPTS;
+          const isPermanent = message.attempts + 1 >= EMAIL_MAX_ATTEMPTS;
           const nextAttemptAt = isPermanent
             ? undefined
-            : new Date(now.getTime() + 2 ** message.attempts * 5_000);
+            : new Date(now.getTime() + 2 ** message.attempts * EMAIL_RETRY_BASE_MS);
 
           await this.outbox.markFailed(message.id, reason, nextAttemptAt);
           this.logger.warn(`Письмо ${message.id} не отправлено: ${reason}`);
@@ -70,12 +79,18 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async isRateLimited(to: string, now: Date): Promise<boolean> {
-    const lastMinute = await this.outbox.countSentSince(to, new Date(now.getTime() - 60_000));
-    if (lastMinute > 0) {
+    const lastMinute = await this.outbox.countSentSince(
+      to,
+      new Date(now.getTime() - EMAIL_RATE_WINDOW_MINUTE_MS),
+    );
+    if (lastMinute >= EMAIL_RATE_PER_MINUTE) {
       return true;
     }
 
-    const lastHour = await this.outbox.countSentSince(to, new Date(now.getTime() - 3_600_000));
-    return lastHour >= 3;
+    const lastHour = await this.outbox.countSentSince(
+      to,
+      new Date(now.getTime() - EMAIL_RATE_WINDOW_HOUR_MS),
+    );
+    return lastHour >= EMAIL_RATE_PER_HOUR;
   }
 }

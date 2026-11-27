@@ -1,6 +1,6 @@
 import { createTransport } from 'nodemailer';
 
-import { SmtpMailer } from '@/auth/infrastructure/smtp.mailer';
+import { SmtpMailer } from '@/auth/infrastructure/mailer/smtp.mailer';
 import { AppConfig } from '@/shared/config';
 
 jest.mock('nodemailer');

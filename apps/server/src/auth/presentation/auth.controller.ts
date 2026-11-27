@@ -13,8 +13,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 
-import { RequestMeta } from '@/auth/auth.service';
-import { AuthService } from '@/auth/auth.service';
+import { AuthService, RequestMeta, SessionService } from '@/auth/application';
 import { AuthCookies } from '@/auth/presentation/auth.cookies';
 import { AuthPresenter } from '@/auth/presentation/auth.presenter';
 import { CurrentUser, UseAuth } from '@/auth/presentation/decorators';
@@ -28,7 +27,10 @@ import {
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly sessionService: SessionService,
+  ) {}
 
   @Post('register')
   @HttpCode(201)
@@ -74,7 +76,7 @@ export class AuthController {
       });
     }
 
-    const result = await this.authService.refresh(refreshToken, this.requestMeta(req));
+    const result = await this.sessionService.refresh(refreshToken, this.requestMeta(req));
     if (result.refreshToken) {
       AuthCookies.setRefreshToken(res, result.refreshToken);
     }
@@ -109,7 +111,7 @@ export class AuthController {
     @CurrentUser('sub') userId: string,
     @CurrentUser('sid') sessionId: string,
   ): Promise<SessionsResponseDto> {
-    const sessions = await this.authService.listSessions(userId);
+    const sessions = await this.sessionService.listSessions(userId);
 
     return {
       sessions: sessions.map((session) => AuthPresenter.toSession(session, sessionId)),
@@ -123,7 +125,7 @@ export class AuthController {
     @CurrentUser('sub') userId: string,
     @Param('id') sessionId: string,
   ): Promise<{ success: boolean }> {
-    await this.authService.revokeSession(userId, sessionId);
+    await this.sessionService.revokeSession(userId, sessionId);
     return { success: true };
   }
 
@@ -134,7 +136,7 @@ export class AuthController {
     @CurrentUser('sid') sessionId: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ success: boolean }> {
-    await this.authService.logout(sessionId);
+    await this.sessionService.logout(sessionId);
     AuthCookies.clearRefreshToken(res);
     return { success: true };
   }
@@ -146,7 +148,7 @@ export class AuthController {
     @CurrentUser('sub') userId: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ success: boolean }> {
-    await this.authService.logoutAll(userId);
+    await this.sessionService.logoutAll(userId);
     AuthCookies.clearRefreshToken(res);
     return { success: true };
   }

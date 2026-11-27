@@ -1,11 +1,11 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Request } from 'express';
 
-import { AuthService } from '@/auth/auth.service';
+import { SessionService } from '@/auth/application';
 
 @Injectable()
 export class HttpAuthGuard implements CanActivate {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly sessionService: SessionService) {}
 
   public async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<Request>();
@@ -16,7 +16,7 @@ export class HttpAuthGuard implements CanActivate {
     }
 
     const token = authHeader.split(' ')[1];
-    const payload = await this.authService.verifyAccessToken(token);
+    const payload = await this.sessionService.verifyAccessToken(token);
 
     (request as unknown as { user: typeof payload }).user = payload;
     return true;

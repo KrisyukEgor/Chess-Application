@@ -3,7 +3,7 @@ import {
   passwordChangedEmail,
   passwordResetEmail,
   verificationEmail,
-} from '@/auth/application/email.templates';
+} from '@/auth/application/email/email.templates';
 
 const CLIENT_URL = 'http://localhost:5173';
 

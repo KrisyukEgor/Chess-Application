@@ -1,5 +1,7 @@
 import { UserRole } from '@chess/shared';
 
+import { User } from '@/auth/domain';
+
 export interface AccessPayload {
   sub: string;
   email: string;
@@ -17,4 +19,21 @@ export interface RefreshPayload {
 export interface AuthTokens {
   accessToken: string;
   refreshToken: string;
+}
+
+export interface RequestMeta {
+  userAgent?: string;
+  ip?: string;
+}
+
+export interface AuthResult {
+  accessToken: string;
+  refreshToken: string;
+  user: User;
+}
+
+export interface RefreshResult {
+  accessToken: string;
+  refreshToken?: string;
+  user: User;
 }

@@ -1,10 +1,5 @@
-export * from './application';
+export * from './application/auth.types';
+export * from './application/services/auth.service';
 export * from './auth.module';
-export * from './auth.service';
-export * from './auth.types';
-export * from './domain';
-export * from './infrastructure';
-export * from './presentation';
-export * from './presentation/decorators';
-export * from './presentation/guards/http-auth.guard';
-export * from './presentation/guards/ws-auth.guard';
+export { UserId } from './domain';
+export { CurrentUser, HttpAuthGuard, UseAuth, UseWsAuth, WsAuthGuard } from './presentation';

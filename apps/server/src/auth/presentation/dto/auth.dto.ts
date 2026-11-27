@@ -1,7 +1,6 @@
 import { Equals, IsBoolean, IsEmail, IsNotEmpty, IsString, Matches } from 'class-validator';
 
-const USERNAME_REGEX = /^[a-zA-Z0-9_-]{3,20}$/;
-const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d).{8,64}$/;
+import { PASSWORD_REGEX, USERNAME_REGEX } from '@/auth/application/auth.constants';
 
 export class RegisterDto {
   @IsEmail({}, { message: 'Некорректный адрес почты' })

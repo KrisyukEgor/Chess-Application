@@ -32,13 +32,13 @@ async function request(pathname, { method = 'GET', body, cookie, accessToken } =
   });
 }
 
-async function waitForVerificationToken() {
+async function waitForVerificationToken(minCount = 1) {
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const mail = await prisma.emailOutbox.findFirst({
-      where: { to: email, kind: 'verify', sentAt: { not: null } },
+    const mails = await prisma.emailOutbox.findMany({
+      where: { to: email, kind: 'verify' },
       orderBy: { createdAt: 'desc' },
     });
-    const match = mail?.body.match(/confirm-email\?token=([^\s]+)/);
+    const match = mails.length >= minCount ? mails[0]?.body.match(/confirm-email\?token=([^\s]+)/) : null;
     if (match) {
       return match[1];
     }
@@ -54,6 +54,12 @@ async function main() {
   });
   assert.equal(registered.status, 201);
 
+  const repeated = await request('/auth/register', {
+    method: 'POST',
+    body: { email, username: `${username}_2`, password, consent: true },
+  });
+  assert.equal(repeated.status, 201, 'repeated registration answers the same');
+
   const loginBeforeVerify = await request('/auth/login', {
     method: 'POST',
     body: { login: email, password },
@@ -61,12 +67,26 @@ async function main() {
   assert.equal(loginBeforeVerify.status, 403);
   assert.equal((await json(loginBeforeVerify)).code, 'EMAIL_NOT_VERIFIED');
 
-  const token = await waitForVerificationToken();
+  const token = await waitForVerificationToken(2);
+  const verificationEmails = await prisma.emailOutbox.count({
+    where: { to: email, kind: 'verify' },
+  });
+  assert.ok(verificationEmails >= 2, 'repeated registration queues a new verification email');
+
   const verified = await request('/auth/verify-email', {
     method: 'POST',
     body: { token },
   });
   assert.equal(verified.status, 200);
+
+  await prisma.user.update({ where: { email }, data: { blockedReason: 'проверка' } });
+  const blocked = await request('/auth/login', {
+    method: 'POST',
+    body: { login: email, password },
+  });
+  assert.equal(blocked.status, 403);
+  assert.equal((await json(blocked)).code, 'ACCOUNT_BLOCKED');
+  await prisma.user.update({ where: { email }, data: { blockedReason: null } });
 
   const login = await request('/auth/login', {
     method: 'POST',

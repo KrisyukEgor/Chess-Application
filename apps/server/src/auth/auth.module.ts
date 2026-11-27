@@ -3,25 +3,25 @@ import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 
 import {
+  AuthCleanupService,
+  AuthService,
   EMAIL_OUTBOX_REPOSITORY,
   EMAIL_TOKEN_REPOSITORY,
+  EmailQueueService,
   MAILER,
   SESSION_REPOSITORY,
+  SessionService,
+  TokenService,
   USER_REPOSITORY,
 } from '@/auth/application';
-import { AuthCleanupService } from '@/auth/application/auth-cleanup.service';
-import { EmailQueueService } from '@/auth/application/email-queue.service';
-import { AuthService } from '@/auth/auth.service';
 import {
+  createMailer,
   PrismaEmailOutboxRepository,
   PrismaEmailTokenRepository,
   PrismaSessionRepository,
   PrismaUserRepository,
 } from '@/auth/infrastructure';
-import { createMailer } from '@/auth/infrastructure/mailer.factory';
-import { AuthController } from '@/auth/presentation';
-import { HttpAuthGuard } from '@/auth/presentation/guards/http-auth.guard';
-import { WsAuthGuard } from '@/auth/presentation/guards/ws-auth.guard';
+import { AuthController, HttpAuthGuard, WsAuthGuard } from '@/auth/presentation';
 
 @Global()
 @Module({
@@ -29,6 +29,8 @@ import { WsAuthGuard } from '@/auth/presentation/guards/ws-auth.guard';
   controllers: [AuthController],
   providers: [
     AuthService,
+    SessionService,
+    TokenService,
     AuthCleanupService,
     EmailQueueService,
     HttpAuthGuard,
@@ -55,6 +57,6 @@ import { WsAuthGuard } from '@/auth/presentation/guards/ws-auth.guard';
       useFactory: createMailer,
     },
   ],
-  exports: [AuthService, HttpAuthGuard, WsAuthGuard],
+  exports: [AuthService, SessionService, HttpAuthGuard, WsAuthGuard],
 })
 export class AuthModule {}

@@ -1,14 +1,13 @@
 import { CookieOptions, Response } from 'express';
 
-const REFRESH_COOKIE_NAME = 'refreshToken';
-const REFRESH_COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+import { REFRESH_COOKIE_NAME, REFRESH_TTL_MS } from '@/auth/application/auth.constants';
 
 const cookieOptions = (): CookieOptions => ({
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'strict',
   path: '/',
-  maxAge: REFRESH_COOKIE_TTL_MS,
+  maxAge: REFRESH_TTL_MS,
 });
 
 export class AuthCookies {

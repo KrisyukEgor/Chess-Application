@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
 
 import { EmailMessage, EmailOutboxRecord, IEmailOutboxRepository } from '@/auth/application';
+import { EMAIL_MAX_ATTEMPTS } from '@/auth/application/auth.constants';
 import { PrismaService } from '@/shared/infrastructure';
-
-const MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class PrismaEmailOutboxRepository implements IEmailOutboxRepository {
@@ -24,7 +23,7 @@ export class PrismaEmailOutboxRepository implements IEmailOutboxRepository {
     const records = await this.prisma.emailOutbox.findMany({
       where: {
         sentAt: null,
-        attempts: { lt: MAX_ATTEMPTS },
+        attempts: { lt: EMAIL_MAX_ATTEMPTS },
         nextAttemptAt: { lte: at },
       },
       orderBy: { createdAt: 'asc' },

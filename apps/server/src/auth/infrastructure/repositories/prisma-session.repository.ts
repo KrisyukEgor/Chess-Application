@@ -50,6 +50,15 @@ export class PrismaSessionRepository implements ISessionRepository {
     });
   }
 
+  public async consume(id: string, at: Date): Promise<boolean> {
+    const result = await this.prisma.session.updateMany({
+      where: { id, usedAt: null, revokedAt: null },
+      data: { usedAt: at, lastUsedAt: at },
+    });
+
+    return result.count === 1;
+  }
+
   public async revokeFamily(familyId: string, at: Date): Promise<void> {
     await this.prisma.session.updateMany({
       where: { familyId, revokedAt: null },

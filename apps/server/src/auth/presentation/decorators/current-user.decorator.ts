@@ -1,7 +1,7 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 import { Socket } from 'socket.io';
 
-import { AccessPayload } from '@/auth/auth.types';
+import { AccessPayload } from '@/auth/application';
 
 export const CurrentUser = createParamDecorator(
   (data: keyof AccessPayload | undefined, ctx: ExecutionContext) => {
