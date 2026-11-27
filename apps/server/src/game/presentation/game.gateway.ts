@@ -1,5 +1,11 @@
-import { WS_EVENTS } from '@chess/shared';
-import { UsePipes, ValidationPipe } from '@nestjs/common';
+import { GameErrorDto, WS_EVENTS } from '@chess/shared';
+import {
+  HttpException,
+  HttpStatus,
+  Logger,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -11,80 +17,183 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 
+import { CurrentUser, UseWsAuth } from '@/auth';
 import { GameService } from '@/game/application';
-import {
-  JoinGameDto,
-  MakeMoveDto,
-  ResignDto,
-} from '@/game/presentation/dto';
+import { Game } from '@/game/domain';
+import { GameIdDto, MakeMoveDto } from '@/game/presentation/dto';
 import { GamePresenter } from '@/game/presentation/game.presenter';
 
 @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+@UseWsAuth()
 @WebSocketGateway({
   namespace: '/game',
 })
 export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+  private readonly logger = new Logger(GameGateway.name);
+
   @WebSocketServer()
   private readonly server: Server;
 
   constructor(private readonly gameService: GameService) {}
 
   public handleConnection(client: Socket): void {
-    console.log(`[GameGateway] Client connected: ${client.id}`);
+    this.logger.debug(`Client connected: ${client.id}`);
   }
 
   public handleDisconnect(client: Socket): void {
-    console.log(`[GameGateway] Client disconnected: ${client.id}`);
+    this.logger.debug(`Client disconnected: ${client.id}`);
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.JOIN)
   public async handleJoin(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: JoinGameDto,
+    @MessageBody() payload: GameIdDto,
   ): Promise<void> {
-    const room = `game:${payload.gameId}`;
-    await client.join(room);
-
-    let game = await this.gameService.getGame(payload.gameId);
-
-    if (game.whitePlayer.userId !== payload.userId && !game.blackPlayer) {
-      game = await this.gameService.joinGame(payload.gameId, payload.userId);
+    try {
+      const game = await this.gameService.getGame(payload.gameId);
+      await client.join(`game:${game.id}`);
+      client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
+    } catch (error) {
+      this.emitError(client, error);
     }
-
-    const state = GamePresenter.toDto(game);
-    this.server.to(room).emit(WS_EVENTS.GAME.STATE, state);
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.MOVE)
-  public async handleMove(
+  public handleMove(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: MakeMoveDto,
+    @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    try {
-      const game = await this.gameService.makeMove(payload.gameId, payload.userId, payload.move);
-      const room = `game:${payload.gameId}`;
-      const state = GamePresenter.toDto(game);
-      this.server.to(room).emit(WS_EVENTS.GAME.STATE, state);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to make move';
-      client.emit(WS_EVENTS.GAME.ERROR, { message });
-    }
+    return this.runAction(client, () =>
+      this.gameService.makeMove(payload.gameId, userId, payload.move, {
+        messageId: payload.messageId,
+      }),
+    );
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.RESIGN)
-  public async handleResign(
+  public handleResign(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: ResignDto,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
   ): Promise<void> {
+    return this.runAction(client, () => this.gameService.resign(payload.gameId, userId));
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.ABORT)
+  public handleAbort(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
+  ): Promise<void> {
+    return this.runAction(client, () => this.gameService.abort(payload.gameId, userId));
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.DRAW_OFFER)
+  public handleDrawOffer(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
+  ): Promise<void> {
+    return this.runAction(client, () => this.gameService.offerDraw(payload.gameId, userId));
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.DRAW_ACCEPT)
+  public handleDrawAccept(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
+  ): Promise<void> {
+    return this.runAction(client, () => this.gameService.acceptDraw(payload.gameId, userId));
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.DRAW_DECLINE)
+  public handleDrawDecline(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
+  ): Promise<void> {
+    return this.runAction(client, () => this.gameService.declineDraw(payload.gameId, userId));
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.TAKEBACK_REQUEST)
+  public handleTakebackRequest(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
+  ): Promise<void> {
+    return this.runAction(client, () =>
+      this.gameService.requestTakeback(payload.gameId, userId),
+    );
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.TAKEBACK_ACCEPT)
+  public handleTakebackAccept(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
+  ): Promise<void> {
+    return this.runAction(client, () =>
+      this.gameService.acceptTakeback(payload.gameId, userId),
+    );
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.TAKEBACK_DECLINE)
+  public handleTakebackDecline(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
+  ): Promise<void> {
+    return this.runAction(client, () =>
+      this.gameService.declineTakeback(payload.gameId, userId),
+    );
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.ABANDON)
+  public handleAbandon(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: GameIdDto,
+    @CurrentUser('sub') userId: string,
+  ): Promise<void> {
+    return this.runAction(client, () =>
+      this.gameService.claimAbandonment(payload.gameId, userId),
+    );
+  }
+
+  private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
     try {
-      const game = await this.gameService.resign(payload.gameId, payload.userId);
-      const room = `game:${payload.gameId}`;
-      const state = GamePresenter.toDto(game);
-      this.server.to(room).emit(WS_EVENTS.GAME.STATE, state);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to resign';
-      client.emit(WS_EVENTS.GAME.ERROR, { message });
+      const game = await action();
+      this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
+    } catch (error) {
+      this.emitError(client, error);
     }
   }
-}
 
+  private toState(game: Game) {
+    return GamePresenter.toDto(this.gameService.snapshot(game));
+  }
+
+  private emitError(client: Socket, error: unknown): void {
+    if (error instanceof HttpException) {
+      const response = error.getResponse();
+      const rawMessage =
+        typeof response === 'string'
+          ? response
+          : ((response as { message?: string | string[] }).message ?? error.message);
+
+      const payload: GameErrorDto = {
+        code: HttpStatus[error.getStatus()],
+        message: Array.isArray(rawMessage) ? rawMessage.join(', ') : rawMessage,
+      };
+      client.emit(WS_EVENTS.GAME.ERROR, payload);
+      return;
+    }
+
+    this.logger.error(error instanceof Error ? error.stack : String(error));
+    const payload: GameErrorDto = {
+      code: 'GAME_ERROR',
+      message: error instanceof Error ? error.message : 'Game action failed',
+    };
+    client.emit(WS_EVENTS.GAME.ERROR, payload);
+  }
+}

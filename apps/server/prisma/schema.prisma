@@ -84,18 +84,30 @@ model Room {
 }
 
 model Game {
-  id                 String    @id @default(uuid())
-  whitePlayerId      String    @map("white_player_id")
-  whitePlayerTimeMs  Int?      @map("white_player_time_ms")
-  blackPlayerId      String?   @map("black_player_id")
-  blackPlayerTimeMs  Int?      @map("black_player_time_ms")
-  fen                String
-  status             String
-  turn               String
-  moves              Json      @default("[]")
-  winner             String?
-  startedAt          DateTime? @map("started_at")
-  finishedAt         DateTime? @map("finished_at")
+  id                          String    @id @default(uuid())
+  whitePlayerId               String    @map("white_player_id")
+  whitePlayerTimeMs           Int?      @map("white_player_time_ms")
+  blackPlayerId               String?   @map("black_player_id")
+  blackPlayerTimeMs           Int?      @map("black_player_time_ms")
+  fen                         String
+  status                      String
+  turn                        String
+  moves                       Json      @default("[]")
+  winner                      String?
+  reason                      String?
+  rated                       Boolean   @default(false)
+  timeControlMinutes          Int?      @map("time_control_minutes")
+  timeControlIncrementSeconds Int?      @map("time_control_increment_seconds")
+  lastMoveAt                  DateTime? @map("last_move_at")
+  drawOfferBy                 String?   @map("draw_offer_by")
+  drawOfferPlayerMoves        Int?      @map("draw_offer_player_moves")
+  lastDrawOfferBy             String?   @map("last_draw_offer_by")
+  lastDrawOfferPlayerMoves    Int?      @map("last_draw_offer_player_moves")
+  takebackBy                  String?   @map("takeback_by")
+  takebackPlies               Int?      @map("takeback_plies")
+  processedMessageIds         String[]  @default([]) @map("processed_message_ids")
+  startedAt                   DateTime? @map("started_at")
+  finishedAt                  DateTime? @map("finished_at")
 
   @@map("games")
 }

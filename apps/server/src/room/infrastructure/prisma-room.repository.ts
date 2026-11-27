@@ -1,8 +1,8 @@
 import { RoomStatus } from '@chess/shared';
 import { Injectable } from '@nestjs/common';
 
-import { UserId } from '@/auth/domain/value-objects/user-id.vo';
-import { GameId } from '@/game/domain/value-objects';
+import { UserId } from '@/auth/domain';
+import { GameId } from '@/game/domain';
 import { IRoomRepository, Room, RoomId } from '@/room/domain';
 import { PrismaService } from '@/shared/infrastructure';
 
@@ -41,7 +41,7 @@ export class PrismaRoomRepository implements IRoomRepository {
         guestId: room.guestId?.value,
         gameId: room.gameId?.value,
         status: room.status,
-        createdAt: room['props'].createdAt,
+        createdAt: room.createdAt,
       },
       update: {
         name: room.name,

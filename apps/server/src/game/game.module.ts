@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
 
+import { AuthModule } from '@/auth';
 import { GAME_REPOSITORY, GameService } from '@/game/application';
 import { PrismaGameRepository } from '@/game/infrastructure';
-import { GameController, GameGateway } from '@/game/presentation';
+import { GameGateway } from '@/game/presentation';
 
 @Module({
-  controllers: [GameController],
+  imports: [AuthModule],
   providers: [
     GameService,
     GameGateway,

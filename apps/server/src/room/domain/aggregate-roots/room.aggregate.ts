@@ -1,13 +1,13 @@
 import { RoomStatus } from '@chess/shared';
 
-import { UserId } from '@/auth/domain/value-objects/user-id.vo';
-import { GameId } from '@/game/domain/value-objects';
+import { UserId } from '@/auth/domain';
+import { GameId } from '@/game/domain';
 import {
   PlayerJoinedRoomEvent,
   PlayerLeftRoomEvent,
   RoomCreatedEvent,
   RoomGameStartedEvent,
-} from '@/room/domain/events/room.events';
+} from '@/room/domain/events';
 import { RoomId } from '@/room/domain/value-objects';
 import { AggregateRoot } from '@/shared/domain';
 
@@ -63,6 +63,10 @@ export class Room extends AggregateRoot<RoomProps, string> {
 
   get status(): RoomStatus {
     return this.props.status;
+  }
+
+  get createdAt(): Date {
+    return this.props.createdAt;
   }
 
   get isFull(): boolean {

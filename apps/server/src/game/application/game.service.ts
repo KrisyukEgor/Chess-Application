@@ -1,11 +1,27 @@
-import { ChessMoveDto, Color, Reason } from '@chess/shared';
-import { BadRequestException, ForbiddenException,Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ChessMoveDto, Color, DrawReason } from '@chess/shared';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Chess } from 'chess.js';
 
 import { GAME_REPOSITORY } from '@/game/application/constants';
-import { FenString, Game, GameId, Move, Player } from '@/game/domain';
-import { IGameRepository } from '@/game/domain';
+import {
+  FenString,
+  Game,
+  GameCreationOptions,
+  GameId,
+  IGameRepository,
+  Move,
+  MoveOutcome,
+  Player,
+} from '@/game/domain';
 import { EVENT_BUS, IEventBus } from '@/shared/application';
+
+import { GameSnapshot, MoveTiming } from './game.types';
 
 @Injectable()
 export class GameService {
@@ -16,36 +32,55 @@ export class GameService {
     private readonly eventBus: IEventBus,
   ) {}
 
-  public async createGame(userId: string, color: Color = 'w'): Promise<Game> {
-    const gameId = GameId.generate();
+  public async createGame(
+    userId: string,
+    options: GameCreationOptions = {},
+  ): Promise<Game> {
+    const game = Game.create(
+      GameId.generate(),
+      Player.create(userId, 'w'),
+      undefined,
+      options,
+    );
+    await this.commit(game);
+    return game;
+  }
 
-    const player = Player.create(userId, color);
-    const whitePlayer = color === 'w' ? player : undefined;
-    const blackPlayer = color === 'b' ? player : undefined;
-
-    if (!whitePlayer) {
-      throw new BadRequestException('White player must be assigned on creation');
-    }
-
-    const game = Game.create(gameId, whitePlayer, blackPlayer);
-    await this.gameRepository.save(game);
+  public async createGameBetween(
+    whiteUserId: string,
+    blackUserId: string,
+    options: GameCreationOptions = {},
+  ): Promise<Game> {
+    const game = Game.create(
+      GameId.generate(),
+      Player.create(whiteUserId, 'w'),
+      Player.create(blackUserId, 'b'),
+      options,
+    );
+    await this.commit(game);
     return game;
   }
 
   public async joinGame(gameIdStr: string, userId: string): Promise<Game> {
-    const game = await this.getGameOrThrow(gameIdStr);
-    const player = Player.create(userId, 'b');
-    game.joinBlack(player);
-    await this.gameRepository.save(game);
+    const game = await this.getGame(gameIdStr);
+    this.runDomain(() => game.joinBlack(Player.create(userId, 'b')));
+    await this.commit(game);
     return game;
   }
 
-  public async makeMove(gameIdStr: string, userId: string, moveDto: ChessMoveDto): Promise<Game> {
-    const game = await this.getGameOrThrow(gameIdStr);
+  public async makeMove(
+    gameIdStr: string,
+    userId: string,
+    moveDto: ChessMoveDto,
+    timing: MoveTiming = {},
+  ): Promise<Game> {
+    const game = await this.getGame(gameIdStr);
 
-    if (game.status !== 'in_progress') {
-      throw new BadRequestException(`Game is not in progress (status: ${game.status})`);
+    if (timing.messageId && game.hasProcessedMessage(timing.messageId)) {
+      return game;
     }
+
+    this.ensureInProgress(game);
 
     const activePlayer = game.turn === 'w' ? game.whitePlayer : game.blackPlayer;
     if (!activePlayer || activePlayer.userId !== userId) {
@@ -68,59 +103,191 @@ export class GameService {
       throw new BadRequestException('Illegal move');
     }
 
+    const nextFen = chess.fen();
     const move = Move.create({
+      halfmove: game.moves.length + 1,
       from: moveDto.from,
       to: moveDto.to,
       promotion: moveDto.promotion,
       san: result.san,
+      uci: result.lan,
+      fenAfter: nextFen,
     });
 
-    const isCheckmate = chess.isCheckmate();
-    const isDraw = chess.isDraw();
-    let drawReason: Reason = 'stalemate';
-
-    if (isDraw) {
-      if (chess.isStalemate()) drawReason = 'stalemate';
-      else if (chess.isThreefoldRepetition()) drawReason = 'stalemate';
-      else if (chess.isInsufficientMaterial()) drawReason = 'stalemate';
+    this.runDomain(() =>
+      game.applyMove(move, FenString.create(nextFen), this.resolveOutcome(chess), {
+        rttMs: timing.rttMs,
+      }),
+    );
+    if (timing.messageId) {
+      game.markMessageProcessed(timing.messageId);
     }
-
-    game.applyMove(move, FenString.create(chess.fen()), isCheckmate, isDraw, drawReason);
-    await this.gameRepository.save(game);
-    await this.eventBus.publishAll(game.domainEvents);
-    game.clearEvents();
+    await this.commit(game);
     return game;
   }
 
-  public async resign(gameIdStr: string, userId: string): Promise<Game> {
-    const game = await this.getGameOrThrow(gameIdStr);
+  public resign(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.resign(color));
+  }
 
-    let color: Color;
-    if (game.whitePlayer.userId === userId) {
-      color = 'w';
-    } else if (game.blackPlayer?.userId === userId) {
-      color = 'b';
-    } else {
-      throw new ForbiddenException('User is not a player in this game');
-    }
+  public abort(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game) => game.abort());
+  }
 
-    game.resign(color);
-    await this.gameRepository.save(game);
-    await this.eventBus.publishAll(game.domainEvents);
-    game.clearEvents();
-    return game;
+  public claimAbandonment(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game, color) =>
+      game.claimAbandonment(color),
+    );
+  }
+
+  public offerDraw(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.offerDraw(color));
+  }
+
+  public acceptDraw(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.acceptDraw(color));
+  }
+
+  public declineDraw(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.declineDraw(color));
+  }
+
+  public requestTakeback(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.requestTakeback(color));
+  }
+
+  public acceptTakeback(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.acceptTakeback(color));
+  }
+
+  public declineTakeback(gameIdStr: string, userId: string): Promise<Game> {
+    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.declineTakeback(color));
   }
 
   public async getGame(gameIdStr: string): Promise<Game> {
-    return this.getGameOrThrow(gameIdStr);
+    const game = await this.getGameOrThrow(gameIdStr);
+    if (this.settle(game)) {
+      await this.commit(game);
+    }
+    return game;
+  }
+
+  public snapshot(game: Game, now: Date = new Date()): GameSnapshot {
+    const chess = new Chess(game.fen.value);
+
+    return {
+      game,
+      isCheck: chess.isCheck(),
+      isCheckmate: chess.isCheckmate(),
+      isDraw: chess.isDraw(),
+      whiteTimeMs: game.remainingMs('w', now),
+      blackTimeMs: game.blackPlayer ? game.remainingMs('b', now) : undefined,
+      serverTime: now,
+    };
+  }
+
+  private async actAsPlayer(
+    gameIdStr: string,
+    userId: string,
+    action: (game: Game, color: Color) => void,
+  ): Promise<Game> {
+    const game = await this.getGame(gameIdStr);
+    const color = this.playerColor(game, userId);
+
+    this.runDomain(() => action(game, color));
+    await this.commit(game);
+    return game;
+  }
+
+  private async commit(game: Game): Promise<void> {
+    await this.gameRepository.save(game);
+    await this.eventBus.publishAll(game.domainEvents);
+    game.clearEvents();
   }
 
   private async getGameOrThrow(gameIdStr: string): Promise<Game> {
-    const gameId = GameId.create(gameIdStr);
+    let gameId: GameId;
+    try {
+      gameId = GameId.create(gameIdStr);
+    } catch {
+      throw new NotFoundException(`Game not found: ${gameIdStr}`);
+    }
+
     const game = await this.gameRepository.findById(gameId);
     if (!game) {
       throw new NotFoundException(`Game not found: ${gameIdStr}`);
     }
     return game;
+  }
+
+  private settle(game: Game): boolean {
+    if (game.status !== 'in_progress') {
+      return false;
+    }
+    if (game.autoAbort()) {
+      return true;
+    }
+    if (!game.timeControl || game.remainingMs(game.turn) !== 0) {
+      return false;
+    }
+
+    game.finishOnTime(game.turn, new Chess(game.fen.value).isInsufficientMaterial());
+    return true;
+  }
+
+  private playerColor(game: Game, userId: string): Color {
+    if (game.whitePlayer.userId === userId) {
+      return 'w';
+    }
+    if (game.blackPlayer?.userId === userId) {
+      return 'b';
+    }
+    throw new ForbiddenException('User is not a player in this game');
+  }
+
+  private ensureInProgress(game: Game): void {
+    if (game.status !== 'in_progress') {
+      throw new BadRequestException(`Game is not in progress (status: ${game.status})`);
+    }
+  }
+
+  private runDomain<T>(action: () => T): T {
+    try {
+      return action();
+    } catch (error) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof ForbiddenException ||
+        error instanceof NotFoundException
+      ) {
+        throw error;
+      }
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Invalid game action',
+      );
+    }
+  }
+
+  private resolveOutcome(chess: Chess): MoveOutcome {
+    if (chess.isCheckmate()) {
+      return { kind: 'checkmate' };
+    }
+    if (!chess.isDraw()) {
+      return { kind: 'none' };
+    }
+    return { kind: 'draw', reason: this.resolveDrawReason(chess) };
+  }
+
+  private resolveDrawReason(chess: Chess): DrawReason {
+    if (chess.isStalemate()) {
+      return 'stalemate';
+    }
+    if (chess.isThreefoldRepetition()) {
+      return 'repetition';
+    }
+    if (chess.isInsufficientMaterial()) {
+      return 'insufficient_material';
+    }
+    return 'fifty_moves';
   }
 }

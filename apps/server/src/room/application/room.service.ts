@@ -5,8 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { UserId } from '@/auth/domain/value-objects/user-id.vo';
-import { GameId } from '@/game/domain/value-objects';
+import { UserId } from '@/auth/domain';
+import { GameId } from '@/game/domain';
 import { GAME_CLIENT, ROOM_REPOSITORY } from '@/room/application/constants';
 import { IGameClient } from '@/room/application/game-client.interface';
 import { IRoomRepository, Room, RoomId } from '@/room/domain';

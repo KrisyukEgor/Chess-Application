@@ -11,7 +11,7 @@ export class RoomPresenter {
       guestId: room.guestId?.value,
       gameId: room.gameId?.value,
       status: room.status,
-      createdAt: room['props'].createdAt,
+      createdAt: room.createdAt,
     };
   }
 }

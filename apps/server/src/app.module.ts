@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 
 import { AppController } from '@/app.controller';
 import { AppService } from '@/app.service';
 import { AuthModule } from '@/auth';
-import { GameModule } from '@/game/game.module';
-import { RoomModule } from '@/room/room.module';
+import { GameModule } from '@/game';
+import { RoomModule } from '@/room';
 import { appConfig } from '@/shared/config';
 import { SharedModule } from '@/shared/shared.module';
 
@@ -15,6 +16,7 @@ import { SharedModule } from '@/shared/shared.module';
       isGlobal: true,
       load: [appConfig],
     }),
+    ScheduleModule.forRoot(),
     SharedModule,
     AuthModule,
     GameModule,
