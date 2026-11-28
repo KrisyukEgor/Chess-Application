@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 import { useSession } from '@/entities/user';
 import { LogoutAllButton, LogoutButton } from '@/features/logout';
 import { SessionsPanel } from '@/features/sessions';
@@ -25,6 +27,9 @@ export function HomePage() {
           <dd>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</dd>
         </dl>
         <div className="actions">
+          <Link className="button" to="/room">
+            {ru.home.play}
+          </Link>
           <LogoutButton />
           <LogoutAllButton />
         </div>

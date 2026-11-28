@@ -10,6 +10,8 @@ import { LoginPage } from '@/pages/login';
 import { PrivacyPage } from '@/pages/privacy';
 import { RegisterPage } from '@/pages/register';
 import { ResetPasswordPage } from '@/pages/reset-password';
+import { RoomPage } from '@/pages/room';
+import { RoomDetailPage } from '@/pages/room-detail';
 
 export const router = createBrowserRouter([
   {
@@ -28,7 +30,11 @@ export const router = createBrowserRouter([
     children: [
       {
         element: <PrivateLayout />,
-        children: [{ path: '/', element: <HomePage /> }],
+        children: [
+          { path: '/', element: <HomePage /> },
+          { path: '/room', element: <RoomPage /> },
+          { path: '/room/:id', element: <RoomDetailPage /> },
+        ],
       },
     ],
   },
