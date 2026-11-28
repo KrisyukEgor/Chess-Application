@@ -15,7 +15,6 @@ const TERMINATION: Record<string, string> = {
   aborted: 'Aborted',
   abandonment: 'Abandoned game',
   administrative: 'Administrative',
-  inactivity: 'Inactivity',
   stalemate: 'Stalemate',
   repetition: 'Threefold repetition',
   fifty_moves: 'Fifty-move rule',

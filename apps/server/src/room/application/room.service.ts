@@ -124,7 +124,6 @@ export class RoomService {
       black.value,
       {
         timeControl: room.timeControl,
-        rated: room.rated,
       },
     );
     this.runDomain(() => room.startRematch(GameId.create(gameId), white, black));
@@ -150,7 +149,7 @@ export class RoomService {
     const { gameId } = await this.gameClient.createGameWithPlayers(
       white.value,
       black.value,
-      { timeControl: room.timeControl, rated: room.rated },
+      { timeControl: room.timeControl },
     );
     room.startGame(GameId.create(gameId));
     return gameId;

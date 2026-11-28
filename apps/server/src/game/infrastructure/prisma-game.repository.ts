@@ -56,7 +56,6 @@ export class PrismaGameRepository implements IGameRepository {
       winner: (record.winner as Winner) ?? null,
       reason: (record.reason as Reason) ?? undefined,
       timeControl: this.restoreTimeControl(record),
-      rated: record.rated,
       lastMoveAt: record.lastMoveAt ?? record.startedAt ?? undefined,
       drawOffer: this.restoreDrawOffer(record.drawOfferBy, record.drawOfferPlayerMoves),
       lastDrawOffer: this.restoreDrawOffer(
@@ -134,7 +133,6 @@ export class PrismaGameRepository implements IGameRepository {
       moves,
       winner: game.winner ?? null,
       reason: game.reason ?? null,
-      rated: game.rated,
       timeControlMinutes: game.timeControl?.minutes ?? null,
       timeControlIncrementSeconds: game.timeControl?.incrementSeconds ?? null,
       lastMoveAt: game.lastMoveAt ?? null,

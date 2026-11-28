@@ -32,7 +32,6 @@ export class CreateRoomDto {
   timeControl?: TimeControlInputDto;
 
   @IsBoolean()
-  rated: boolean;
 
   @IsBoolean()
   allowObservers: boolean;

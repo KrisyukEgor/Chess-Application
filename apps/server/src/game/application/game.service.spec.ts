@@ -63,7 +63,7 @@ function setup(): {
 
 async function started(
   service: GameService,
-  options: { timeControl?: TimeControl; rated?: boolean } = {},
+  options: { timeControl?: TimeControl } = {},
 ): Promise<Game> {
   return service.createGameBetween('white', 'black', options);
 }
@@ -321,17 +321,7 @@ describe('GameService', () => {
     );
   });
 
-  it('rejects a takeback in a rated game', async () => {
-    const { service } = setup();
-    const game = await started(service, { rated: true });
-    await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' });
-
-    await expect(service.requestTakeback(game.id, 'white')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-  });
-
-  it('takes back one halfmove in an unrated game', async () => {
+  it('takes back one halfmove', async () => {
     const { service } = setup();
     const game = await started(service);
     await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' });

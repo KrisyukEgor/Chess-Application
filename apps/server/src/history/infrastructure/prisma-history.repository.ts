@@ -15,7 +15,6 @@ type GameRow = {
   moves: unknown;
   winner: string | null;
   reason: string | null;
-  rated: boolean;
   timeControlMinutes: number | null;
   timeControlIncrementSeconds: number | null;
   whitePlayerTimeMs: number | null;
@@ -93,7 +92,6 @@ export class PrismaHistoryRepository implements IHistoryRepository {
       moves: (Array.isArray(row.moves) ? row.moves : []) as MoveDto[],
       winner: (row.winner as Winner) ?? null,
       reason: (row.reason as Reason) ?? undefined,
-      rated: row.rated,
       timeControl,
       whiteTimeMs: row.whitePlayerTimeMs ?? undefined,
       blackTimeMs: row.blackPlayerTimeMs ?? undefined,
@@ -119,7 +117,6 @@ export class PrismaHistoryRepository implements IHistoryRepository {
       moves: record.moves as unknown as Prisma.InputJsonValue,
       winner: record.winner,
       reason: record.reason ?? null,
-      rated: record.rated,
       timeControlMinutes: record.timeControl?.minutes ?? null,
       timeControlIncrementSeconds: record.timeControl?.incrementSeconds ?? null,
       whitePlayerTimeMs: record.whiteTimeMs ?? null,

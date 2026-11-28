@@ -17,7 +17,6 @@ export class HistoryPresenter {
       blackPlayerId: record.blackPlayerId,
       winner: record.winner,
       reason: record.reason,
-      rated: record.rated,
       timeControl: record.timeControl,
       category: classifyCategory(record.timeControl),
       result: gameResult(record.winner, myColor),

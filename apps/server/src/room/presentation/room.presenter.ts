@@ -13,7 +13,6 @@ export class RoomPresenter {
       blackPlayerId: room.blackPlayerId?.value,
       observers: room.observers.map((observer) => observer.value),
       timeControl: room.timeControl,
-      rated: room.rated,
       allowObservers: room.allowObservers,
       gameId: room.gameId?.value,
       status: room.status,

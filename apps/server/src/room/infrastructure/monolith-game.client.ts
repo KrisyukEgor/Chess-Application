@@ -21,7 +21,6 @@ export class MonolithGameClient implements IGameClient {
       whitePlayerId,
       blackPlayerId,
       {
-        rated: options.rated,
         timeControl: options.timeControl
           ? TimeControl.create({
               minutes: options.timeControl.minutes,

@@ -17,7 +17,6 @@ export interface HistoryRecord {
   moves: MoveDto[];
   winner: Winner;
   reason?: Reason;
-  rated: boolean;
   timeControl?: TimeControlDto;
   whiteTimeMs?: number;
   blackTimeMs?: number;

@@ -21,7 +21,6 @@ import { AggregateRoot } from '@/shared/domain';
 export interface RoomCreationOptions {
   creatorColor: Color;
   timeControl?: TimeControlDto;
-  rated: boolean;
   allowObservers: boolean;
 }
 
@@ -113,10 +112,6 @@ export class Room extends AggregateRoot<RoomProps, string> {
 
   get timeControl(): TimeControlDto | undefined {
     return this.props.timeControl ? { ...this.props.timeControl } : undefined;
-  }
-
-  get rated(): boolean {
-    return this.props.rated;
   }
 
   get allowObservers(): boolean {

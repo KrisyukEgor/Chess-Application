@@ -29,7 +29,6 @@ export interface GameProps {
   winner?: Winner;
   reason?: Reason;
   timeControl?: TimeControl;
-  rated?: boolean;
   lastMoveAt?: Date;
   drawOffer?: DrawOffer;
   lastDrawOffer?: DrawOffer;
@@ -41,7 +40,6 @@ export interface GameProps {
 
 export interface GameCreationOptions {
   timeControl?: TimeControl;
-  rated?: boolean;
 }
 
 export class Game extends AggregateRoot<GameProps, string> {
@@ -82,7 +80,6 @@ export class Game extends AggregateRoot<GameProps, string> {
       moves: [],
       winner: null,
       timeControl: options.timeControl,
-      rated: options.rated ?? false,
       lastMoveAt: isStarted ? now : undefined,
       startedAt: isStarted ? now : undefined,
     });
@@ -126,10 +123,6 @@ export class Game extends AggregateRoot<GameProps, string> {
 
   get timeControl(): TimeControl | undefined {
     return this.props.timeControl;
-  }
-
-  get rated(): boolean {
-    return this.props.rated ?? false;
   }
 
   get startedAt(): Date | undefined {
@@ -340,9 +333,6 @@ export class Game extends AggregateRoot<GameProps, string> {
     this.ensureInProgress();
     this.playerByColor(color);
 
-    if (this.props.rated) {
-      throw new Error('Takeback is not allowed in a rated game');
-    }
     if (this.props.moves.length === 0) {
       throw new Error('There are no moves to take back');
     }

@@ -4,7 +4,6 @@ import { Room, RoomCreationOptions, RoomId } from '@/room/domain';
 
 const options = (overrides: Partial<RoomCreationOptions> = {}): RoomCreationOptions => ({
   creatorColor: 'w',
-  rated: false,
   allowObservers: true,
   ...overrides,
 });

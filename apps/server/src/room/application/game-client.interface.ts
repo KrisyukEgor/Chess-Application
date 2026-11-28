@@ -6,7 +6,6 @@ export interface StartGameResult {
 
 export interface GameClientGameOptions {
   timeControl?: TimeControlDto;
-  rated: boolean;
 }
 
 export interface IGameClient {

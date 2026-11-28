@@ -9,7 +9,6 @@ export interface GameHistoryItemDto {
   blackPlayerId?: string;
   winner: Winner;
   reason?: Reason;
-  rated: boolean;
   timeControl?: TimeControlDto;
   category?: GameCategory;
   result: GameResult;

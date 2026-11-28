@@ -9,7 +9,6 @@ type FormValues = {
   creatorColor: 'w' | 'b';
   minutes: number;
   incrementSeconds: number;
-  rated: boolean;
   allowObservers: boolean;
 };
 
@@ -19,7 +18,6 @@ export function CreateRoomForm() {
       creatorColor: 'w',
       minutes: 5,
       incrementSeconds: 3,
-      rated: false,
       allowObservers: true,
     },
   });
@@ -28,7 +26,6 @@ export function CreateRoomForm() {
   const submit = handleSubmit((values: FormValues) => {
     const dto: CreateRoomDto = {
       creatorColor: values.creatorColor,
-      rated: values.rated,
       allowObservers: values.allowObservers,
       timeControl: {
         minutes: Number(values.minutes),
@@ -69,10 +66,6 @@ export function CreateRoomForm() {
           />
         </label>
       </div>
-      <label className="checkbox">
-        <input type="checkbox" {...register('rated')} />
-        {ru.room.rated}
-      </label>
       <label className="checkbox">
         <input type="checkbox" {...register('allowObservers')} />
         {ru.room.observers}

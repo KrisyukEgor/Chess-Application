@@ -173,7 +173,6 @@ export class HistoryService {
     if (filters.category && classifyCategory(record.timeControl) !== filters.category) {
       return false;
     }
-    if (filters.rated !== undefined && record.rated !== filters.rated) return false;
 
     const started = (record.startedAt ?? record.finishedAt)?.getTime();
     if (filters.from && (!started || started < filters.from.getTime())) return false;

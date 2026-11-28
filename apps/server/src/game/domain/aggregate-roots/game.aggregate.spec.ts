@@ -17,7 +17,7 @@ function move(halfmove: number): Move {
   });
 }
 
-function started(options: { timeControl?: TimeControl; rated?: boolean } = {}): Game {
+function started(options: { timeControl?: TimeControl } = {}): Game {
   return Game.create(
     GameId.generate(),
     Player.create('white', 'w'),
@@ -44,7 +44,6 @@ describe('Game', () => {
       expect(game.status).toBe('waiting');
       expect(game.startedAt).toBeUndefined();
       expect(game.lastMoveAt).toBeUndefined();
-      expect(game.rated).toBe(false);
     });
 
     it('starts when both players are seated', () => {
@@ -369,13 +368,6 @@ describe('Game', () => {
   });
 
   describe('takeback', () => {
-    it('is not allowed in a rated game', () => {
-      const game = started({ rated: true });
-      apply(game, 1);
-
-      expect(() => game.requestTakeback('w')).toThrow();
-    });
-
     it('takes back one halfmove when the requester moved last', () => {
       const game = started();
       apply(game, 1);

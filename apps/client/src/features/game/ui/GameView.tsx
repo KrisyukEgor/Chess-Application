@@ -301,16 +301,14 @@ export function GameView({
             >
               {ru.game.drawOffer}
             </button>
-            {!room.rated && (
-              <button
-                className="button button--ghost"
-                type="button"
-                disabled={Boolean(state.takebackRequest)}
-                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
-              >
-                {ru.game.takeback}
-              </button>
-            )}
+            <button
+              className="button button--ghost"
+              type="button"
+              disabled={Boolean(state.takebackRequest)}
+              onClick={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
+            >
+              {ru.game.takeback}
+            </button>
             <button
               className="button button--danger"
               type="button"

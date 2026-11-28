@@ -1,5 +1,689 @@
 # Changes
 
+## 2026-11-29 — Kursach: урезка версии из diplom
+
+Удалена рейтинговая механика (все партии нерейтинговые, takeback без ограничения по рейтингу) и код завершения `inactivity`; добавлена миграция, удаляющая колонки `rated`. Остальной функционал `diplom` сохранён. Памятка — `kursach/README.md`.
+
+Проверки: `pnpm --filter @chess/server test` — 141/141, `prisma validate`, `typecheck`, сборка сервера и клиента, `pnpm lint` — без ошибок.
+
+### `apps/client/src/features/create-room/ui/CreateRoomForm.tsx` — изменён
+
+```diff
+@@ -9,7 +9,6 @@ type FormValues = {
+   creatorColor: 'w' | 'b';
+   minutes: number;
+   incrementSeconds: number;
+-  rated: boolean;
+   allowObservers: boolean;
+ };
+ 
+@@ -19,7 +18,6 @@ export function CreateRoomForm() {
+       creatorColor: 'w',
+       minutes: 5,
+       incrementSeconds: 3,
+-      rated: false,
+       allowObservers: true,
+     },
+   });
+@@ -28,7 +26,6 @@ export function CreateRoomForm() {
+   const submit = handleSubmit((values: FormValues) => {
+     const dto: CreateRoomDto = {
+       creatorColor: values.creatorColor,
+-      rated: values.rated,
+       allowObservers: values.allowObservers,
+       timeControl: {
+         minutes: Number(values.minutes),
+@@ -69,10 +66,6 @@ export function CreateRoomForm() {
+           />
+         </label>
+       </div>
+-      <label className="checkbox">
+-        <input type="checkbox" {...register('rated')} />
+-        {ru.room.rated}
+-      </label>
+       <label className="checkbox">
+         <input type="checkbox" {...register('allowObservers')} />
+         {ru.room.observers}
+```
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -301,16 +301,14 @@ export function GameView({
+             >
+               {ru.game.drawOffer}
+             </button>
+-            {!room.rated && (
+-              <button
+-                className="button button--ghost"
+-                type="button"
+-                disabled={Boolean(state.takebackRequest)}
+-                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
+-              >
+-                {ru.game.takeback}
+-              </button>
+-            )}
++            <button
++              className="button button--ghost"
++              type="button"
++              disabled={Boolean(state.takebackRequest)}
++              onClick={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
++            >
++              {ru.game.takeback}
++            </button>
+             <button
+               className="button button--danger"
+               type="button"
+```
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён
+
+```diff
+@@ -81,8 +81,6 @@ export function RoomDetailPage() {
+                   ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
+                   : '—'}
+               </dd>
+-              <dt>{ru.room.rated}</dt>
+-              <dd>{room.rated ? ru.room.yes : ru.room.no}</dd>
+               <dt>{ru.room.observers}</dt>
+               <dd>{room.observers.length}</dd>
+             </dl>
+```
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -90,7 +90,6 @@ export const en = {
+     time: 'Time control',
+     minutes: 'Minutes',
+     increment: 'Increment, sec',
+-    rated: 'Rated',
+     observers: 'Observers',
+     joinAsWhite: 'Take white',
+     joinAsBlack: 'Take black',
+@@ -103,8 +102,6 @@ export const en = {
+     rematchAccept: 'Accept rematch',
+     notFound: 'Room not found',
+     back: 'Back to rooms',
+-    yes: 'Yes',
+-    no: 'No',
+   },
+   game: {
+     boardLabel: 'Chess board',
+@@ -140,7 +137,6 @@ export const en = {
+       aborted: 'Game aborted',
+       abandonment: 'Player left',
+       administrative: 'Administrative decision',
+-      inactivity: 'Inactivity',
+       stalemate: 'Stalemate',
+       repetition: 'Threefold repetition',
+       fifty_moves: 'Fifty-move rule',
+```
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -88,7 +88,6 @@ export const ru = {
+     time: 'Контроль времени',
+     minutes: 'Минуты',
+     increment: 'Прибавка, сек',
+-    rated: 'Рейтинговая',
+     observers: 'Наблюдатели',
+     joinAsWhite: 'Сесть за белых',
+     joinAsBlack: 'Сесть за чёрных',
+@@ -101,8 +100,6 @@ export const ru = {
+     rematchAccept: 'Принять реванш',
+     notFound: 'Комната не найдена',
+     back: 'К комнатам',
+-    yes: 'Да',
+-    no: 'Нет',
+   },
+   game: {
+     boardLabel: 'Шахматная доска',
+@@ -138,7 +135,6 @@ export const ru = {
+       aborted: 'Партия отменена',
+       abandonment: 'Уход игрока',
+       administrative: 'Решение администрации',
+-      inactivity: 'Неактивность',
+       stalemate: 'Пат',
+       repetition: 'Троекратное повторение',
+       fifty_moves: 'Правило 50 ходов',
+```
+### `apps/server/prisma/migrations/20261129120000_drop_rated/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++-- Урезанная версия: все партии нерейтинговые.
++ALTER TABLE "rooms" DROP COLUMN "rated";
++ALTER TABLE "games" DROP COLUMN "rated";
+```
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -81,7 +81,6 @@ model Room {
+   observers                   String[] @default([])
+   timeControlMinutes          Int?     @map("time_control_minutes")
+   timeControlIncrementSeconds Int?     @map("time_control_increment_seconds")
+-  rated                       Boolean  @default(false)
+   allowObservers              Boolean  @default(false) @map("allow_observers")
+   gameId                      String?  @unique @map("game_id")
+   status                      String
+@@ -104,7 +103,6 @@ model Game {
+   moves                       Json      @default("[]")
+   winner                      String?
+   reason                      String?
+-  rated                       Boolean   @default(false)
+   timeControlMinutes          Int?      @map("time_control_minutes")
+   timeControlIncrementSeconds Int?      @map("time_control_increment_seconds")
+   lastMoveAt                  DateTime? @map("last_move_at")
+```
+### `apps/server/src/game/application/game.service.spec.ts` — изменён
+
+```diff
+@@ -63,7 +63,7 @@ function setup(): {
+ 
+ async function started(
+   service: GameService,
+-  options: { timeControl?: TimeControl; rated?: boolean } = {},
++  options: { timeControl?: TimeControl } = {},
+ ): Promise<Game> {
+   return service.createGameBetween('white', 'black', options);
+ }
+@@ -321,17 +321,7 @@ describe('GameService', () => {
+     );
+   });
+ 
+-  it('rejects a takeback in a rated game', async () => {
+-    const { service } = setup();
+-    const game = await started(service, { rated: true });
+-    await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' });
+-
+-    await expect(service.requestTakeback(game.id, 'white')).rejects.toBeInstanceOf(
+-      BadRequestException,
+-    );
+-  });
+-
+-  it('takes back one halfmove in an unrated game', async () => {
++  it('takes back one halfmove', async () => {
+     const { service } = setup();
+     const game = await started(service);
+     await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' });
+```
+### `apps/server/src/game/domain/aggregate-roots/game.aggregate.spec.ts` — изменён
+
+```diff
+@@ -17,7 +17,7 @@ function move(halfmove: number): Move {
+   });
+ }
+ 
+-function started(options: { timeControl?: TimeControl; rated?: boolean } = {}): Game {
++function started(options: { timeControl?: TimeControl } = {}): Game {
+   return Game.create(
+     GameId.generate(),
+     Player.create('white', 'w'),
+@@ -44,7 +44,6 @@ describe('Game', () => {
+       expect(game.status).toBe('waiting');
+       expect(game.startedAt).toBeUndefined();
+       expect(game.lastMoveAt).toBeUndefined();
+-      expect(game.rated).toBe(false);
+     });
+ 
+     it('starts when both players are seated', () => {
+@@ -369,13 +368,6 @@ describe('Game', () => {
+   });
+ 
+   describe('takeback', () => {
+-    it('is not allowed in a rated game', () => {
+-      const game = started({ rated: true });
+-      apply(game, 1);
+-
+-      expect(() => game.requestTakeback('w')).toThrow();
+-    });
+-
+     it('takes back one halfmove when the requester moved last', () => {
+       const game = started();
+       apply(game, 1);
+```
+### `apps/server/src/game/domain/aggregate-roots/game.aggregate.ts` — изменён
+
+```diff
+@@ -29,7 +29,6 @@ export interface GameProps {
+   winner?: Winner;
+   reason?: Reason;
+   timeControl?: TimeControl;
+-  rated?: boolean;
+   lastMoveAt?: Date;
+   drawOffer?: DrawOffer;
+   lastDrawOffer?: DrawOffer;
+@@ -41,7 +40,6 @@ export interface GameProps {
+ 
+ export interface GameCreationOptions {
+   timeControl?: TimeControl;
+-  rated?: boolean;
+ }
+ 
+ export class Game extends AggregateRoot<GameProps, string> {
+@@ -82,7 +80,6 @@ export class Game extends AggregateRoot<GameProps, string> {
+       moves: [],
+       winner: null,
+       timeControl: options.timeControl,
+-      rated: options.rated ?? false,
+       lastMoveAt: isStarted ? now : undefined,
+       startedAt: isStarted ? now : undefined,
+     });
+@@ -128,10 +125,6 @@ export class Game extends AggregateRoot<GameProps, string> {
+     return this.props.timeControl;
+   }
+ 
+-  get rated(): boolean {
+-    return this.props.rated ?? false;
+-  }
+-
+   get startedAt(): Date | undefined {
+     return this.props.startedAt;
+   }
+@@ -340,9 +333,6 @@ export class Game extends AggregateRoot<GameProps, string> {
+     this.ensureInProgress();
+     this.playerByColor(color);
+ 
+-    if (this.props.rated) {
+-      throw new Error('Takeback is not allowed in a rated game');
+-    }
+     if (this.props.moves.length === 0) {
+       throw new Error('There are no moves to take back');
+     }
+```
+### `apps/server/src/game/infrastructure/prisma-game.repository.ts` — изменён
+
+```diff
+@@ -56,7 +56,6 @@ export class PrismaGameRepository implements IGameRepository {
+       winner: (record.winner as Winner) ?? null,
+       reason: (record.reason as Reason) ?? undefined,
+       timeControl: this.restoreTimeControl(record),
+-      rated: record.rated,
+       lastMoveAt: record.lastMoveAt ?? record.startedAt ?? undefined,
+       drawOffer: this.restoreDrawOffer(record.drawOfferBy, record.drawOfferPlayerMoves),
+       lastDrawOffer: this.restoreDrawOffer(
+@@ -134,7 +133,6 @@ export class PrismaGameRepository implements IGameRepository {
+       moves,
+       winner: game.winner ?? null,
+       reason: game.reason ?? null,
+-      rated: game.rated,
+       timeControlMinutes: game.timeControl?.minutes ?? null,
+       timeControlIncrementSeconds: game.timeControl?.incrementSeconds ?? null,
+       lastMoveAt: game.lastMoveAt ?? null,
+```
+### `apps/server/src/history/application/history.service.spec.ts` — изменён
+
+```diff
+@@ -15,7 +15,6 @@ function makeRecord(id: string, overrides: Partial<HistoryRecord> = {}): History
+     turn: 'w',
+     moves: [],
+     winner: 'w',
+-    rated: true,
+     timeControl: { minutes: 5, incrementSeconds: 3 },
+     startedAt: new Date('2026-11-28T12:00:00.000Z'),
+     ...overrides,
+@@ -76,7 +75,6 @@ describe('HistoryService', () => {
+     makeRecord('draw', {
+       winner: 'draw',
+       timeControl: undefined,
+-      rated: false,
+       startedAt: new Date('2026-11-26T12:00:00.000Z'),
+     }),
+   ];
+```
+### `apps/server/src/history/application/history.service.ts` — изменён
+
+```diff
+@@ -173,7 +173,6 @@ export class HistoryService {
+     if (filters.category && classifyCategory(record.timeControl) !== filters.category) {
+       return false;
+     }
+-    if (filters.rated !== undefined && record.rated !== filters.rated) return false;
+ 
+     const started = (record.startedAt ?? record.finishedAt)?.getTime();
+     if (filters.from && (!started || started < filters.from.getTime())) return false;
+```
+### `apps/server/src/history/application/history.types.ts` — изменён
+
+```diff
+@@ -9,7 +9,6 @@ export interface HistoryFilters {
+   color?: Color;
+   opponentId?: string;
+   category?: GameCategory;
+-  rated?: boolean;
+ }
+ 
+ export function viewerColor(
+```
+### `apps/server/src/history/application/pgn-import.ts` — изменён
+
+```diff
+@@ -15,7 +15,6 @@ const REASONS: Reason[] = [
+   'aborted',
+   'abandonment',
+   'administrative',
+-  'inactivity',
+   'stalemate',
+   'repetition',
+   'fifty_moves',
+@@ -178,7 +177,6 @@ function parseGame(chunk: string, number: number): HistoryRecord {
+     moves,
+     winner: parseWinner(tags.Result),
+     reason,
+-    rated: false,
+     timeControl,
+     ...(startedAt ? { startedAt, finishedAt: startedAt } : {}),
+     isImported: true,
+```
+### `apps/server/src/history/application/pgn.spec.ts` — изменён
+
+```diff
+@@ -32,7 +32,6 @@ function record(overrides: Partial<HistoryRecord> = {}): HistoryRecord {
+     ],
+     winner: 'w',
+     reason: 'checkmate',
+-    rated: true,
+     timeControl: { minutes: 5, incrementSeconds: 3 },
+     startedAt: new Date('2026-11-28T12:00:00.000Z'),
+     finishedAt: new Date('2026-11-28T12:04:00.000Z'),
+```
+### `apps/server/src/history/application/pgn.ts` — изменён
+
+```diff
+@@ -15,7 +15,6 @@ const TERMINATION: Record<string, string> = {
+   aborted: 'Aborted',
+   abandonment: 'Abandoned game',
+   administrative: 'Administrative',
+-  inactivity: 'Inactivity',
+   stalemate: 'Stalemate',
+   repetition: 'Threefold repetition',
+   fifty_moves: 'Fifty-move rule',
+```
+### `apps/server/src/history/domain/history-record.ts` — изменён
+
+```diff
+@@ -17,7 +17,6 @@ export interface HistoryRecord {
+   moves: MoveDto[];
+   winner: Winner;
+   reason?: Reason;
+-  rated: boolean;
+   timeControl?: TimeControlDto;
+   whiteTimeMs?: number;
+   blackTimeMs?: number;
+```
+### `apps/server/src/history/infrastructure/prisma-history.repository.ts` — изменён
+
+```diff
+@@ -15,7 +15,6 @@ type GameRow = {
+   moves: unknown;
+   winner: string | null;
+   reason: string | null;
+-  rated: boolean;
+   timeControlMinutes: number | null;
+   timeControlIncrementSeconds: number | null;
+   whitePlayerTimeMs: number | null;
+@@ -93,7 +92,6 @@ export class PrismaHistoryRepository implements IHistoryRepository {
+       moves: (Array.isArray(row.moves) ? row.moves : []) as MoveDto[],
+       winner: (row.winner as Winner) ?? null,
+       reason: (row.reason as Reason) ?? undefined,
+-      rated: row.rated,
+       timeControl,
+       whiteTimeMs: row.whitePlayerTimeMs ?? undefined,
+       blackTimeMs: row.blackPlayerTimeMs ?? undefined,
+@@ -119,7 +117,6 @@ export class PrismaHistoryRepository implements IHistoryRepository {
+       moves: record.moves as unknown as Prisma.InputJsonValue,
+       winner: record.winner,
+       reason: record.reason ?? null,
+-      rated: record.rated,
+       timeControlMinutes: record.timeControl?.minutes ?? null,
+       timeControlIncrementSeconds: record.timeControl?.incrementSeconds ?? null,
+       whitePlayerTimeMs: record.whiteTimeMs ?? null,
+```
+### `apps/server/src/history/presentation/dto/history-query.dto.ts` — изменён
+
+```diff
+@@ -41,9 +41,4 @@ export class HistoryQueryDto {
+   @IsOptional()
+   @IsIn(['bullet', 'blitz', 'rapid'])
+   category?: GameCategory;
+-
+-  @ApiPropertyOptional()
+-  @IsOptional()
+-  @IsIn(['true', 'false'])
+-  rated?: string;
+ }
+```
+### `apps/server/src/history/presentation/history.controller.ts` — изменён
+
+```diff
+@@ -34,7 +34,6 @@ export class HistoryController {
+       color: query.color,
+       opponentId: query.opponent,
+       category: query.category,
+-      rated: query.rated === undefined ? undefined : query.rated === 'true',
+     };
+   }
+ 
+```
+### `apps/server/src/history/presentation/history.presenter.ts` — изменён
+
+```diff
+@@ -17,7 +17,6 @@ export class HistoryPresenter {
+       blackPlayerId: record.blackPlayerId,
+       winner: record.winner,
+       reason: record.reason,
+-      rated: record.rated,
+       timeControl: record.timeControl,
+       category: classifyCategory(record.timeControl),
+       result: gameResult(record.winner, myColor),
+```
+### `apps/server/src/room/application/game-client.interface.ts` — изменён
+
+```diff
+@@ -6,7 +6,6 @@ export interface StartGameResult {
+ 
+ export interface GameClientGameOptions {
+   timeControl?: TimeControlDto;
+-  rated: boolean;
+ }
+ 
+ export interface IGameClient {
+```
+### `apps/server/src/room/application/room.service.spec.ts` — изменён
+
+```diff
+@@ -61,7 +61,7 @@ describe('RoomService', () => {
+     return { service, repository, gameClient };
+   }
+ 
+-  const creationOptions = { creatorColor: 'w' as const, rated: false, allowObservers: true };
++  const creationOptions = { creatorColor: 'w' as const, allowObservers: true };
+ 
+   it('creates a room and starts a game when the second player joins', async () => {
+     const { service, gameClient } = setup();
+```
+### `apps/server/src/room/application/room.service.ts` — изменён
+
+```diff
+@@ -124,7 +124,6 @@ export class RoomService {
+       black.value,
+       {
+         timeControl: room.timeControl,
+-        rated: room.rated,
+       },
+     );
+     this.runDomain(() => room.startRematch(GameId.create(gameId), white, black));
+@@ -150,7 +149,7 @@ export class RoomService {
+     const { gameId } = await this.gameClient.createGameWithPlayers(
+       white.value,
+       black.value,
+-      { timeControl: room.timeControl, rated: room.rated },
++      { timeControl: room.timeControl },
+     );
+     room.startGame(GameId.create(gameId));
+     return gameId;
+```
+### `apps/server/src/room/domain/aggregate-roots/room.aggregate.spec.ts` — изменён
+
+```diff
+@@ -4,7 +4,6 @@ import { Room, RoomCreationOptions, RoomId } from '@/room/domain';
+ 
+ const options = (overrides: Partial<RoomCreationOptions> = {}): RoomCreationOptions => ({
+   creatorColor: 'w',
+-  rated: false,
+   allowObservers: true,
+   ...overrides,
+ });
+```
+### `apps/server/src/room/domain/aggregate-roots/room.aggregate.ts` — изменён
+
+```diff
+@@ -21,7 +21,6 @@ import { AggregateRoot } from '@/shared/domain';
+ export interface RoomCreationOptions {
+   creatorColor: Color;
+   timeControl?: TimeControlDto;
+-  rated: boolean;
+   allowObservers: boolean;
+ }
+ 
+@@ -115,10 +114,6 @@ export class Room extends AggregateRoot<RoomProps, string> {
+     return this.props.timeControl ? { ...this.props.timeControl } : undefined;
+   }
+ 
+-  get rated(): boolean {
+-    return this.props.rated;
+-  }
+-
+   get allowObservers(): boolean {
+     return this.props.allowObservers;
+   }
+```
+### `apps/server/src/room/infrastructure/monolith-game.client.ts` — изменён
+
+```diff
+@@ -21,7 +21,6 @@ export class MonolithGameClient implements IGameClient {
+       whitePlayerId,
+       blackPlayerId,
+       {
+-        rated: options.rated,
+         timeControl: options.timeControl
+           ? TimeControl.create({
+               minutes: options.timeControl.minutes,
+```
+### `apps/server/src/room/infrastructure/prisma-room.repository.ts` — изменён
+
+```diff
+@@ -43,7 +43,6 @@ export class PrismaRoomRepository implements IRoomRepository {
+       observers: room.observers.map((observer) => observer.value),
+       timeControlMinutes: room.timeControl?.minutes ?? null,
+       timeControlIncrementSeconds: room.timeControl?.incrementSeconds ?? null,
+-      rated: room.rated,
+       allowObservers: room.allowObservers,
+       gameId: room.gameId?.value ?? null,
+       status: room.status,
+@@ -63,7 +62,6 @@ export class PrismaRoomRepository implements IRoomRepository {
+     observers: string[];
+     timeControlMinutes: number | null;
+     timeControlIncrementSeconds: number | null;
+-    rated: boolean;
+     allowObservers: boolean;
+     gameId: string | null;
+     status: string;
+@@ -87,7 +85,6 @@ export class PrismaRoomRepository implements IRoomRepository {
+       blackPlayerId: record.blackPlayerId ? UserId.create(record.blackPlayerId) : undefined,
+       observers: record.observers.map((observer) => UserId.create(observer)),
+       timeControl,
+-      rated: record.rated,
+       allowObservers: record.allowObservers,
+       gameId: record.gameId ? GameId.create(record.gameId) : undefined,
+       status: record.status as RoomStatus,
+```
+### `apps/server/src/room/presentation/dto/room.dto.ts` — изменён
+
+```diff
+@@ -32,7 +32,6 @@ export class CreateRoomDto {
+   timeControl?: TimeControlInputDto;
+ 
+   @IsBoolean()
+-  rated: boolean;
+ 
+   @IsBoolean()
+   allowObservers: boolean;
+```
+### `apps/server/src/room/presentation/room.presenter.ts` — изменён
+
+```diff
+@@ -13,7 +13,6 @@ export class RoomPresenter {
+       blackPlayerId: room.blackPlayerId?.value,
+       observers: room.observers.map((observer) => observer.value),
+       timeControl: room.timeControl,
+-      rated: room.rated,
+       allowObservers: room.allowObservers,
+       gameId: room.gameId?.value,
+       status: room.status,
+```
+### `kursach/README.md` — новый файл
+
+```diff
+@@ -0,0 +1,18 @@
++# Kursach — урезанная версия
++
++Ветка создана от `diplom`. Структура каталогов сохранена: `apps/client`, `apps/server`, `packages/shared`.
++
++## Что убрано
++
++- Рейтинговая механика целиком: поля `rated` в комнатах и партиях, чекбокс при создании комнаты, фильтр `rated` в истории, теги `Elo` не экспортируются. Все партии нерейтинговые.
++- Takeback доступен в любой партии с согласия соперника — ограничения по `rated` больше нет.
++- Код завершения `inactivity` удалён из контрактов, PGN и локалей.
++- Миграция `20261129120000_drop_rated` удаляет колонки `rated` из `rooms` и `games`.
++
++## Что осталось от `diplom`
++
++Авторизация и сессии, комнаты (вход по коду, цвет, контроль времени, наблюдатели), игровое ядро, Socket.IO-партия, история с фильтрами, просмотр, экспорт и импорт PGN, Swagger, визуальный мир «Клубный стол».
++
++## Пункты плана, которые пока не реализованы
++
++Профиль и страны, друзья, уведомления, администрирование, CLI `admin:create`/`admin:disable`, RabbitMQ, e2e и нагрузочные тесты. Они описаны в `chess-platform-plan.md` и остаются следующими этапами kursach.
+```
+### `packages/shared/src/types/chess.ts` — изменён
+
+```diff
+@@ -10,7 +10,6 @@ export type Reason =
+   | 'aborted'
+   | 'abandonment'
+   | 'administrative'
+-  | 'inactivity'
+   | DrawReason;
+ export type GameStatus = 'waiting' | 'in_progress' | 'finished';
+ export type RoomStatus = 'waiting' | 'in_game' | 'closed';
+@@ -88,7 +87,6 @@ export interface RoomDto {
+   blackPlayerId?: string;
+   observers: string[];
+   timeControl?: TimeControlDto;
+-  rated: boolean;
+   allowObservers: boolean;
+   gameId?: string;
+   status: RoomStatus;
+@@ -99,7 +97,6 @@ export interface RoomDto {
+ export interface CreateRoomDto {
+   creatorColor: Color;
+   timeControl?: TimeControlDto;
+-  rated: boolean;
+   allowObservers: boolean;
+ }
+ 
+```
+### `packages/shared/src/types/history.ts` — изменён
+
+```diff
+@@ -9,7 +9,6 @@ export interface GameHistoryItemDto {
+   blackPlayerId?: string;
+   winner: Winner;
+   reason?: Reason;
+-  rated: boolean;
+   timeControl?: TimeControlDto;
+   category?: GameCategory;
+   result: GameResult;
+```
+
 ## 2026-11-28 — Остаток этапа 3: массовый экспорт, частичный импорт, Swagger
 
 `GET /games/export` экспортирует все партии по фильтру одним PGN. Импорт теперь принимает файл с частично ошибочными партиями: хорошие сохраняются, ошибки возвращаются с номерами партии и хода. Эндпоинты истории получили Swagger-аннотации, DTO — `ApiProperty`.

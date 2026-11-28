@@ -10,7 +10,6 @@ export type Reason =
   | 'aborted'
   | 'abandonment'
   | 'administrative'
-  | 'inactivity'
   | DrawReason;
 export type GameStatus = 'waiting' | 'in_progress' | 'finished';
 export type RoomStatus = 'waiting' | 'in_game' | 'closed';
@@ -88,7 +87,6 @@ export interface RoomDto {
   blackPlayerId?: string;
   observers: string[];
   timeControl?: TimeControlDto;
-  rated: boolean;
   allowObservers: boolean;
   gameId?: string;
   status: RoomStatus;
@@ -99,7 +97,6 @@ export interface RoomDto {
 export interface CreateRoomDto {
   creatorColor: Color;
   timeControl?: TimeControlDto;
-  rated: boolean;
   allowObservers: boolean;
 }
 

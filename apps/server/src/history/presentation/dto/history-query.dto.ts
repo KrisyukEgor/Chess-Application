@@ -41,9 +41,4 @@ export class HistoryQueryDto {
   @IsOptional()
   @IsIn(['bullet', 'blitz', 'rapid'])
   category?: GameCategory;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsIn(['true', 'false'])
-  rated?: string;
 }

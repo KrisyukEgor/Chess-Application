@@ -9,7 +9,6 @@ export interface HistoryFilters {
   color?: Color;
   opponentId?: string;
   category?: GameCategory;
-  rated?: boolean;
 }
 
 export function viewerColor(

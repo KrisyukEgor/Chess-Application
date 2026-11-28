@@ -43,7 +43,6 @@ export class PrismaRoomRepository implements IRoomRepository {
       observers: room.observers.map((observer) => observer.value),
       timeControlMinutes: room.timeControl?.minutes ?? null,
       timeControlIncrementSeconds: room.timeControl?.incrementSeconds ?? null,
-      rated: room.rated,
       allowObservers: room.allowObservers,
       gameId: room.gameId?.value ?? null,
       status: room.status,
@@ -63,7 +62,6 @@ export class PrismaRoomRepository implements IRoomRepository {
     observers: string[];
     timeControlMinutes: number | null;
     timeControlIncrementSeconds: number | null;
-    rated: boolean;
     allowObservers: boolean;
     gameId: string | null;
     status: string;
@@ -87,7 +85,6 @@ export class PrismaRoomRepository implements IRoomRepository {
       blackPlayerId: record.blackPlayerId ? UserId.create(record.blackPlayerId) : undefined,
       observers: record.observers.map((observer) => UserId.create(observer)),
       timeControl,
-      rated: record.rated,
       allowObservers: record.allowObservers,
       gameId: record.gameId ? GameId.create(record.gameId) : undefined,
       status: record.status as RoomStatus,

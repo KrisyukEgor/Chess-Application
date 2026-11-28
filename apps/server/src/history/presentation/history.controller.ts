@@ -34,7 +34,6 @@ export class HistoryController {
       color: query.color,
       opponentId: query.opponent,
       category: query.category,
-      rated: query.rated === undefined ? undefined : query.rated === 'true',
     };
   }
 

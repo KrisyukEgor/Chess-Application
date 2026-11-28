@@ -81,8 +81,6 @@ export function RoomDetailPage() {
                   ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
                   : '—'}
               </dd>
-              <dt>{ru.room.rated}</dt>
-              <dd>{room.rated ? ru.room.yes : ru.room.no}</dd>
               <dt>{ru.room.observers}</dt>
               <dd>{room.observers.length}</dd>
             </dl>

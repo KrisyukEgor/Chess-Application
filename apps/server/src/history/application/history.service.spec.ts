@@ -15,7 +15,6 @@ function makeRecord(id: string, overrides: Partial<HistoryRecord> = {}): History
     turn: 'w',
     moves: [],
     winner: 'w',
-    rated: true,
     timeControl: { minutes: 5, incrementSeconds: 3 },
     startedAt: new Date('2026-11-28T12:00:00.000Z'),
     ...overrides,
@@ -76,7 +75,6 @@ describe('HistoryService', () => {
     makeRecord('draw', {
       winner: 'draw',
       timeControl: undefined,
-      rated: false,
       startedAt: new Date('2026-11-26T12:00:00.000Z'),
     }),
   ];

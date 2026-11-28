@@ -32,7 +32,6 @@ function record(overrides: Partial<HistoryRecord> = {}): HistoryRecord {
     ],
     winner: 'w',
     reason: 'checkmate',
-    rated: true,
     timeControl: { minutes: 5, incrementSeconds: 3 },
     startedAt: new Date('2026-11-28T12:00:00.000Z'),
     finishedAt: new Date('2026-11-28T12:04:00.000Z'),

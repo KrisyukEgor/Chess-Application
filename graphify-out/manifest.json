@@ -306,15 +306,15 @@
     "semantic_hash": "1fb22b471f32c49dc81d063ec7a42e97"
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1795896179.8442261,
-    "seen": 1795896253.1535199,
-    "ast_hash": "6bd777054ddd81926bcbd607d7289a3b",
+    "mtime": 1795900911.2396474,
+    "seen": 1795901088.2442138,
+    "ast_hash": "fcb22e2f8edb822350bd83195e545052",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1795896179.8442261,
-    "seen": 1795896253.1535223,
-    "ast_hash": "fc77ac7b4ae2c33161aeb314a27f849d",
+    "mtime": 1795900911.2396474,
+    "seen": 1795901088.2442167,
+    "ast_hash": "6a98db48d08dc5f2d495c04d1af47994",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -756,9 +756,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/game/application/game.service.spec.ts": {
-    "mtime": 1795774601.009781,
-    "seen": 1795774744.076909,
-    "ast_hash": "89337ffcda8e8ca76a91586a095ab6dd",
+    "mtime": 1795900806.084441,
+    "seen": 1795901088.244339,
+    "ast_hash": "4404549f8380571d4e974ad58bca2e68",
     "semantic_hash": ""
   },
   "apps/server/src/game/application/game.service.ts": {
@@ -780,16 +780,16 @@
     "semantic_hash": ""
   },
   "apps/server/src/game/domain/aggregate-roots/game.aggregate.spec.ts": {
-    "mtime": 1794674049.3910787,
-    "seen": 1795767656.9902434,
-    "ast_hash": "e15487f44dfbebdb53488a15a707c2ab",
-    "semantic_hash": "e15487f44dfbebdb53488a15a707c2ab"
+    "mtime": 1795900806.0928617,
+    "seen": 1795901088.244349,
+    "ast_hash": "687e1b6d91028f2aa3b447fb256576bc",
+    "semantic_hash": ""
   },
   "apps/server/src/game/domain/aggregate-roots/game.aggregate.ts": {
-    "mtime": 1794676199.3787303,
-    "seen": 1795767656.9902472,
-    "ast_hash": "b635f53fd75bffe7c348a413ba9bf73c",
-    "semantic_hash": "b635f53fd75bffe7c348a413ba9bf73c"
+    "mtime": 1795900795.729441,
+    "seen": 1795901088.2443516,
+    "ast_hash": "b41d53a70f2df44ef3ce0519f6ecea24",
+    "semantic_hash": ""
   },
   "apps/server/src/game/domain/aggregate-roots/index.ts": {
     "mtime": 1794567489.9732857,
@@ -900,10 +900,10 @@
     "semantic_hash": "690a7bd14671e8bc6aa82e54e5eed41f"
   },
   "apps/server/src/game/infrastructure/prisma-game.repository.ts": {
-    "mtime": 1794676222.710446,
-    "seen": 1795767656.9903204,
-    "ast_hash": "31885a43cf4dd55a7cf43feefc42d7a6",
-    "semantic_hash": "31885a43cf4dd55a7cf43feefc42d7a6"
+    "mtime": 1795900815.0734456,
+    "seen": 1795901088.24438,
+    "ast_hash": "908609fcae6c285fe11559b9ba3a5583",
+    "semantic_hash": ""
   },
   "apps/server/src/game/presentation/dto/game-ws.dto.ts": {
     "mtime": 1795773663.133662,
@@ -960,9 +960,9 @@
     "semantic_hash": "be54eb4db11036466564eb8a5dfd9eb0"
   },
   "apps/server/src/room/application/game-client.interface.ts": {
-    "mtime": 1795773532.5654113,
-    "seen": 1795773989.9056747,
-    "ast_hash": "201d31d7cb7a447763a7e7831aa1b621",
+    "mtime": 1795900766.7513556,
+    "seen": 1795901088.244451,
+    "ast_hash": "8a66cf1418d8600211a48fe54f3ad7ec",
     "semantic_hash": ""
   },
   "apps/server/src/room/application/index.ts": {
@@ -972,9 +972,9 @@
     "semantic_hash": "040a941dcb02db9227f747f3faaa075f"
   },
   "apps/server/src/room/application/room.service.ts": {
-    "mtime": 1795773806.8196063,
-    "seen": 1795773989.9056818,
-    "ast_hash": "317cc803ebe3935e08fad6fee3eb902c",
+    "mtime": 1795900766.76729,
+    "seen": 1795901088.2444577,
+    "ast_hash": "497eb9ef144587ac10295deda2b5229c",
     "semantic_hash": ""
   },
   "apps/server/src/room/domain/aggregate-roots/index.ts": {
@@ -984,9 +984,9 @@
     "semantic_hash": "11ceed647ea4df0faa8210573e5c80af"
   },
   "apps/server/src/room/domain/aggregate-roots/room.aggregate.ts": {
-    "mtime": 1795773587.939562,
-    "seen": 1795773989.905688,
-    "ast_hash": "54abc17d448178f51710ae9f565b097c",
+    "mtime": 1795900766.76729,
+    "seen": 1795901088.2444649,
+    "ast_hash": "44585dc8c3865bd0e36cd951d467698c",
     "semantic_hash": ""
   },
   "apps/server/src/room/domain/events/index.ts": {
@@ -1038,15 +1038,15 @@
     "semantic_hash": "660dc843f582154624d41a7b21b20212"
   },
   "apps/server/src/room/infrastructure/monolith-game.client.ts": {
-    "mtime": 1795773753.0487516,
-    "seen": 1795773989.9057124,
-    "ast_hash": "ff36757187212117b8f27596b40e9ebd",
+    "mtime": 1795900766.7513556,
+    "seen": 1795901088.2444818,
+    "ast_hash": "758d0b0f7193d0cf5ab7d8a128eafc55",
     "semantic_hash": ""
   },
   "apps/server/src/room/infrastructure/prisma-room.repository.ts": {
-    "mtime": 1795773605.1198835,
-    "seen": 1795773989.9057152,
-    "ast_hash": "b422e660f13ec05c28fba02ea8b791bf",
+    "mtime": 1795900775.6033747,
+    "seen": 1795901088.2444844,
+    "ast_hash": "f411da4472bd2fadad6d59ab590021d5",
     "semantic_hash": ""
   },
   "apps/server/src/room/presentation/dto/index.ts": {
@@ -1056,9 +1056,9 @@
     "semantic_hash": "e1daef351b73cfb5bc03d58efffa9cbc"
   },
   "apps/server/src/room/presentation/dto/room.dto.ts": {
-    "mtime": 1795773625.8584468,
-    "seen": 1795773989.9057195,
-    "ast_hash": "50405625a4c2d228189a297e5ce51e6a",
+    "mtime": 1795900766.7520485,
+    "seen": 1795901088.2444887,
+    "ast_hash": "78e15987707e76fff5a92d92b76a464e",
     "semantic_hash": ""
   },
   "apps/server/src/room/presentation/index.ts": {
@@ -1074,9 +1074,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/room/presentation/room.presenter.ts": {
-    "mtime": 1795773638.6601775,
-    "seen": 1795773989.9057262,
-    "ast_hash": "3c96f4dee9dd817a6abd398e44afee1e",
+    "mtime": 1795900766.7513556,
+    "seen": 1795901088.244495,
+    "ast_hash": "0a000261ef5128b10cd3adb637da0021",
     "semantic_hash": ""
   },
   "apps/server/src/room/room.module.ts": {
@@ -1242,9 +1242,9 @@
     "semantic_hash": "520dc935202f5bb319036716c1d9967b"
   },
   "packages/shared/src/types/chess.ts": {
-    "mtime": 1795905256.922092,
-    "seen": 1795895552.6705887,
-    "ast_hash": "7ce4490787fddcd10d5d23056cb7f52d",
+    "mtime": 1795900707.7664268,
+    "seen": 1795901088.2445388,
+    "ast_hash": "0d733ff8a32f514623ef008a97d36706",
     "semantic_hash": ""
   },
   "packages/shared/tsconfig.json": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795900576.1460617,
-    "seen": 1795900593.432831,
-    "ast_hash": "1d55d0cb7bc9ec6bf11f85507646f254",
+    "mtime": 1795901085.513923,
+    "seen": 1795901088.2446637,
+    "ast_hash": "29e3f5565b99d834728e4ec9177c198b",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -1542,15 +1542,15 @@
     "semantic_hash": ""
   },
   "apps/server/src/room/application/room.service.spec.ts": {
-    "mtime": 1795773806.8196063,
-    "seen": 1795773989.905679,
-    "ast_hash": "8afca67fa83a481c86a60466bab9375a",
+    "mtime": 1795900775.5926325,
+    "seen": 1795901088.2444553,
+    "ast_hash": "e5d8882122e62a1d1455b3d8ca111c9b",
     "semantic_hash": ""
   },
   "apps/server/src/room/domain/aggregate-roots/room.aggregate.spec.ts": {
-    "mtime": 1795773703.979797,
-    "seen": 1795773989.9056857,
-    "ast_hash": "2e315f10d4f7f1ba0acb6e648bbc6f3c",
+    "mtime": 1795900775.5926325,
+    "seen": 1795901088.244462,
+    "ast_hash": "02ede3b2c086fba8d4553eb90e2965a7",
     "semantic_hash": ""
   },
   "apps/server/src/room/domain/constants.ts": {
@@ -1956,9 +1956,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/create-room/ui/CreateRoomForm.tsx": {
-    "mtime": 1795895348.694695,
-    "seen": 1795895552.670219,
-    "ast_hash": "33461e75783efd81ef32288991be9ae2",
+    "mtime": 1795900883.8604567,
+    "seen": 1795901088.244128,
+    "ast_hash": "2cea03ca3e4c16cfb9f5c8b623e92d20",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/index.ts": {
@@ -1986,9 +1986,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameView.tsx": {
-    "mtime": 1795896172.6924107,
-    "seen": 1795896253.1534476,
-    "ast_hash": "7e8cac01dd339c44e31f775f3e610cdb",
+    "mtime": 1795900873.429455,
+    "seen": 1795901088.244142,
+    "ast_hash": "e604bf4380d5f7c4ffacbe5ecc74eb12",
     "semantic_hash": ""
   },
   "apps/client/src/features/join-room/index.ts": {
@@ -2034,9 +2034,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx": {
-    "mtime": 1795895236.0397625,
-    "seen": 1795895552.670325,
-    "ast_hash": "6032ac9b9d3d21f32a762cd19981f0c7",
+    "mtime": 1795900883.8468685,
+    "seen": 1795901088.2442036,
+    "ast_hash": "30fbecc1ddec6c535b199915286bb923",
     "semantic_hash": ""
   },
   "apps/client/src/pages/room/index.ts": {
@@ -2070,21 +2070,21 @@
     "semantic_hash": ""
   },
   "apps/server/src/history/application/history.service.spec.ts": {
-    "mtime": 1795900365.8190887,
-    "seen": 1795900521.4474509,
-    "ast_hash": "977a3b1cf516a52477ab0f5883b5c132",
+    "mtime": 1795900854.4737034,
+    "seen": 1795901088.2443945,
+    "ast_hash": "95755903c0dfed96ac64d8377e6ddf87",
     "semantic_hash": ""
   },
   "apps/server/src/history/application/history.service.ts": {
-    "mtime": 1795900397.8910148,
-    "seen": 1795900521.4474547,
-    "ast_hash": "b3d43ea0087c20795a5498454554cb3f",
+    "mtime": 1795900826.565907,
+    "seen": 1795901088.2443974,
+    "ast_hash": "16bd9c5336b32d8244ff1c335b050ec0",
     "semantic_hash": ""
   },
   "apps/server/src/history/application/history.types.ts": {
-    "mtime": 1795897474.2096474,
-    "seen": 1795897911.7873933,
-    "ast_hash": "149d174f58f18b2891fc310715e9e963",
+    "mtime": 1795900826.5656204,
+    "seen": 1795901088.2444,
+    "ast_hash": "75f20d78f82fa0c126d1166cfeeeb94d",
     "semantic_hash": ""
   },
   "apps/server/src/history/application/index.ts": {
@@ -2094,15 +2094,15 @@
     "semantic_hash": ""
   },
   "apps/server/src/history/application/pgn.spec.ts": {
-    "mtime": 1795897774.9625654,
-    "seen": 1795897911.7873983,
-    "ast_hash": "d15881d577c64793c6ef6c90d5fa55b3",
+    "mtime": 1795900854.4593785,
+    "seen": 1795901088.244409,
+    "ast_hash": "bdc37e68b7bd9374fecc581f5b865eb6",
     "semantic_hash": ""
   },
   "apps/server/src/history/application/pgn.ts": {
-    "mtime": 1795898414.3377912,
-    "seen": 1795898807.1741374,
-    "ast_hash": "1f5bac20a7c26f02c2dd6cf60d452a7a",
+    "mtime": 1795900854.4593785,
+    "seen": 1795901088.244412,
+    "ast_hash": "3e01088692bae19b1cca42d9eedd1a43",
     "semantic_hash": ""
   },
   "apps/server/src/history/application/user-client.interface.ts": {
@@ -2112,9 +2112,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/history/domain/history-record.ts": {
-    "mtime": 1795898265.588847,
-    "seen": 1795898807.1741412,
-    "ast_hash": "4f517768718f0eeaef0c2720612f359e",
+    "mtime": 1795900826.5653722,
+    "seen": 1795901088.2444167,
+    "ast_hash": "14c2e8a51538301f24f04f929096476e",
     "semantic_hash": ""
   },
   "apps/server/src/history/domain/history.repository.interface.ts": {
@@ -2172,15 +2172,15 @@
     "semantic_hash": ""
   },
   "apps/server/src/history/infrastructure/prisma-history.repository.ts": {
-    "mtime": 1795898802.44183,
-    "seen": 1795898807.174158,
-    "ast_hash": "87c1a341b681a5078c8da39ba5138ef7",
+    "mtime": 1795900826.5841188,
+    "seen": 1795901088.2444324,
+    "ast_hash": "9506162497fdcbeb84f77aadcc6bba33",
     "semantic_hash": ""
   },
   "apps/server/src/history/presentation/dto/history-query.dto.ts": {
-    "mtime": 1795900418.7027233,
-    "seen": 1795900521.4474876,
-    "ast_hash": "b322ba293173e6548a3c924860ca1599",
+    "mtime": 1795900844.4497795,
+    "seen": 1795901088.2444358,
+    "ast_hash": "5727285165bef2fdf9eec1267ecd38ca",
     "semantic_hash": ""
   },
   "apps/server/src/history/presentation/dto/index.ts": {
@@ -2190,15 +2190,15 @@
     "semantic_hash": ""
   },
   "apps/server/src/history/presentation/history.controller.ts": {
-    "mtime": 1795900418.7027233,
-    "seen": 1795900521.4474947,
-    "ast_hash": "1073d6360c8c0e86c95ba603c5c646c4",
+    "mtime": 1795900826.565907,
+    "seen": 1795901088.244441,
+    "ast_hash": "ceb72156679f192f2700a0e9cc1ff2da",
     "semantic_hash": ""
   },
   "apps/server/src/history/presentation/history.presenter.ts": {
-    "mtime": 1795898437.9962668,
-    "seen": 1795898807.1741703,
-    "ast_hash": "c7eb3bf976d30e4422022297e6975556",
+    "mtime": 1795900826.565907,
+    "seen": 1795901088.244444,
+    "ast_hash": "9f40fef8025a5550386079a66905c96c",
     "semantic_hash": ""
   },
   "apps/server/src/history/presentation/index.ts": {
@@ -2208,9 +2208,9 @@
     "semantic_hash": ""
   },
   "packages/shared/src/types/history.ts": {
-    "mtime": 1795900171.9162054,
-    "seen": 1795900521.4475799,
-    "ast_hash": "9bb9911e6271fcb075c9f267476cd0c7",
+    "mtime": 1795900677.6685553,
+    "seen": 1795901088.2445416,
+    "ast_hash": "be754cb7c2df28116dd80488e1561eb0",
     "semantic_hash": ""
   },
   "docs/history-backend-design.md": {
@@ -2232,9 +2232,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/history/application/pgn-import.ts": {
-    "mtime": 1795900193.0655687,
-    "seen": 1795900521.4474642,
-    "ast_hash": "f780b4c5d2151a67687733bee09fb9cc",
+    "mtime": 1795900854.4737034,
+    "seen": 1795901088.244406,
+    "ast_hash": "ed9762aa0e8a6560165e35b6c0e4e02e",
     "semantic_hash": ""
   },
   "apps/server/src/history/presentation/dto/import-pgn.dto.ts": {
@@ -2247,6 +2247,18 @@
     "mtime": 1795899904.49804,
     "seen": 1795900521.4477131,
     "ast_hash": "96a524cb7da8b786845759d5d82ec2a8",
+    "semantic_hash": ""
+  },
+  "apps/server/prisma/migrations/20261129120000_drop_rated/migration.sql": {
+    "mtime": 1795900744.6843867,
+    "seen": 1795901088.2442584,
+    "ast_hash": "ebe6241b0b7e1427b91b6bfd746676ab",
+    "semantic_hash": ""
+  },
+  "kursach/README.md": {
+    "mtime": 1795901062.5553582,
+    "seen": 1795901088.2446709,
+    "ast_hash": "0592493f46ab151c9f697b971b78d4d8",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

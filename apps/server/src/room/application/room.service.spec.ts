@@ -61,7 +61,7 @@ describe('RoomService', () => {
     return { service, repository, gameClient };
   }
 
-  const creationOptions = { creatorColor: 'w' as const, rated: false, allowObservers: true };
+  const creationOptions = { creatorColor: 'w' as const, allowObservers: true };
 
   it('creates a room and starts a game when the second player joins', async () => {
     const { service, gameClient } = setup();
