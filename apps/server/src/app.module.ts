@@ -6,6 +6,7 @@ import { AppController } from '@/app.controller';
 import { AppService } from '@/app.service';
 import { AuthModule } from '@/auth';
 import { GameModule } from '@/game';
+import { HistoryModule } from '@/history';
 import { RoomModule } from '@/room';
 import { appConfig } from '@/shared/config';
 import { SharedModule } from '@/shared/shared.module';
@@ -21,6 +22,7 @@ import { SharedModule } from '@/shared/shared.module';
     AuthModule,
     GameModule,
     RoomModule,
+    HistoryModule,
   ],
   controllers: [AppController],
   providers: [AppService],

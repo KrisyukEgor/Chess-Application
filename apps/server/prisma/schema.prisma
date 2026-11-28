@@ -117,6 +117,14 @@ model Game {
   processedMessageIds         String[]  @default([]) @map("processed_message_ids")
   startedAt                   DateTime? @map("started_at")
   finishedAt                  DateTime? @map("finished_at")
+  isImported                  Boolean   @default(false) @map("is_imported")
+  importedById                String?   @map("imported_by_id")
+  importBatchId               String?   @map("import_batch_id")
+  whiteName                   String?   @map("white_name")
+  blackName                   String?   @map("black_name")
+  initialFen                  String?   @map("initial_fen")
 
+  @@index([importedById])
+  @@index([importBatchId])
   @@map("games")
 }
