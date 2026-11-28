@@ -1,5 +1,7208 @@
 # Changes
 
+## 2026-11-28 — Остаток этапа 3: массовый экспорт, частичный импорт, Swagger
+
+`GET /games/export` экспортирует все партии по фильтру одним PGN. Импорт теперь принимает файл с частично ошибочными партиями: хорошие сохраняются, ошибки возвращаются с номерами партии и хода. Эндпоинты истории получили Swagger-аннотации, DTO — `ApiProperty`.
+
+Проверки: `pnpm --filter @chess/server test` — 143/143 (20 по истории), `typecheck`, `build`, `pnpm lint`, клиент `typecheck`/`build` — без ошибок.
+
+### `apps/server/src/history/application/history.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,197 @@
++import { NotFoundException } from '@nestjs/common';
++
++import type { HistoryRecord, IHistoryRepository } from '@/history/domain';
++
++import { HistoryService } from './history.service';
++import type { IUserClient } from './user-client.interface';
++
++function makeRecord(id: string, overrides: Partial<HistoryRecord> = {}): HistoryRecord {
++  return {
++    id,
++    whitePlayerId: 'u1',
++    blackPlayerId: 'u2',
++    fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
++    status: 'finished',
++    turn: 'w',
++    moves: [],
++    winner: 'w',
++    rated: true,
++    timeControl: { minutes: 5, incrementSeconds: 3 },
++    startedAt: new Date('2026-11-28T12:00:00.000Z'),
++    ...overrides,
++  };
++}
++
++class FakeRepository implements IHistoryRepository {
++  public readonly imported: HistoryRecord[] = [];
++  public batches = 0;
++  public importedTotal = 0;
++
++  constructor(private readonly records: HistoryRecord[]) {}
++
++  public async findByPlayer(userId: string): Promise<HistoryRecord[]> {
++    return this.records.filter(
++      (record) => record.whitePlayerId === userId || record.blackPlayerId === userId,
++    );
++  }
++
++  public async findById(id: string): Promise<HistoryRecord | null> {
++    return this.records.find((record) => record.id === id) ?? null;
++  }
++
++  public async countImported(): Promise<number> {
++    return this.importedTotal;
++  }
++
++  public async countImportedBatchesSince(): Promise<number> {
++    return this.batches;
++  }
++
++  public async saveImported(records: HistoryRecord[]): Promise<void> {
++    this.imported.push(...records);
++    this.importedTotal += records.length;
++  }
++}
++
++class FakeUsers implements IUserClient {
++  public friend = false;
++
++  public async displayNames(ids: string[]): Promise<Record<string, string>> {
++    return Object.fromEntries(ids.map((id) => [id, `name-${id}`]));
++  }
++
++  public async isFriend(): Promise<boolean> {
++    return this.friend;
++  }
++}
++
++describe('HistoryService', () => {
++  const records = [
++    makeRecord('win', { startedAt: new Date('2026-11-28T12:00:00.000Z') }),
++    makeRecord('loss', {
++      winner: 'b',
++      timeControl: { minutes: 1, incrementSeconds: 0 },
++      startedAt: new Date('2026-11-27T12:00:00.000Z'),
++    }),
++    makeRecord('draw', {
++      winner: 'draw',
++      timeControl: undefined,
++      rated: false,
++      startedAt: new Date('2026-11-26T12:00:00.000Z'),
++    }),
++  ];
++  const users = new FakeUsers();
++  const service = new HistoryService(new FakeRepository(records), users);
++
++  it('Фильтрует по категории и результату и отдаёт страницу', async () => {
++    const page = await service.list('u1', {
++      page: 1,
++      limit: 20,
++      category: 'bullet',
++      result: 'loss',
++    });
++
++    expect(page.total).toBe(1);
++    expect(page.records.map((record) => record.id)).toEqual(['loss']);
++  });
++
++  it('Не отдаёт партии другим игрокам', async () => {
++    await expect(service.detail('u3', 'win')).rejects.toBeInstanceOf(NotFoundException);
++  });
++
++  it('Пускает друга, когда подсистема друзей его подтверждает', async () => {
++    users.friend = true;
++    await expect(service.detail('u3', 'win')).resolves.toMatchObject({ id: 'win' });
++    users.friend = false;
++  });
++
++  it('Отказывает в PGN для отменённой партии', async () => {
++    const aborted = new HistoryService(
++      new FakeRepository([makeRecord('aborted', { reason: 'aborted' })]),
++      users,
++    );
++
++    await expect(aborted.exportPgn('u1', 'aborted')).rejects.toMatchObject({
++      response: { code: 'PGN_ABORTED_NOT_EXPORTABLE' },
++    });
++  });
++
++  it('Экспортирует PGN с именами игроков', async () => {
++    const pgn = await service.exportPgn('u1', 'win');
++
++    expect(pgn).toContain('[White "name-u1"]');
++    expect(pgn).toContain('[Black "name-u2"]');
++    expect(pgn).toContain('[Result "1-0"]');
++  });
++
++  const samplePgn = [
++    '[Event "Import test"]',
++    '',
++    '[White "Alice"]',
++    '[Black "Bob"]',
++    '[Result "1-0"]',
++    '[Date "2026.11.28"]',
++    '',
++    '1. f3 e5 2. g4 Qh4# 1-0',
++  ].join('\n');
++
++  it('Импортирует PGN и помечает владельца и батч', async () => {
++    const repo = new FakeRepository([]);
++    const importing = new HistoryService(repo, users);
++    const result = await importing.importPgn('u1', samplePgn);
++
++    expect(result.imported).toBe(1);
++    expect(repo.imported[0]).toMatchObject({
++      importedById: 'u1',
++      isImported: true,
++      whiteName: 'Alice',
++      winner: 'w',
++    });
++    expect(repo.imported[0].importBatchId).toBeTruthy();
++  });
++
++  it('Ограничивает пять импортов в час', async () => {
++    const repo = new FakeRepository([]);
++    repo.batches = 5;
++
++    await expect(
++      new HistoryService(repo, users).importPgn('u1', samplePgn),
++    ).rejects.toMatchObject({ response: { code: 'IMPORT_RATE_LIMIT' } });
++  });
++
++  it('Сохраняет корректные партии и возвращает ошибки по остальным', async () => {
++    const repo = new FakeRepository([]);
++    const importing = new HistoryService(repo, users);
++    const broken = samplePgn.replace('2. g4 Qh4#', '2. Zz9 Qh4#');
++    const result = await importing.importPgn('u1', `${samplePgn}\n\n${broken}`);
++
++    expect(result.imported).toBe(1);
++    expect(result.errors).toMatchObject([{ game: 2, move: 3 }]);
++  });
++
++  it('Экспортирует все доступные партии одним PGN, кроме отменённых', async () => {
++    const repo = new FakeRepository([
++      makeRecord('win'),
++      makeRecord('lost', { winner: 'b' }),
++      makeRecord('aborted', { reason: 'aborted' }),
++    ]);
++    const pgn = await new HistoryService(repo, users).exportAllPgn('u1', {
++      page: 1,
++      limit: 20,
++    });
++
++    expect(pgn).toContain('[Result "1-0"]');
++    expect(pgn).toContain('[Result "0-1"]');
++    expect(pgn).not.toContain('Aborted');
++  });
++
++  it('Не пускает друга к импортированной партии', async () => {
++    users.friend = true;
++    const repo = new FakeRepository([makeRecord('imported', { isImported: true })]);
++
++    await expect(
++      new HistoryService(repo, users).detail('u3', 'imported'),
++    ).rejects.toBeInstanceOf(NotFoundException);
++    users.friend = false;
++  });
++});
+```
+### `apps/server/src/history/application/history.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,197 @@
++import { randomUUID } from 'node:crypto';
++
++import type { GameImportResultDto } from '@chess/shared';
++import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
++
++import { classifyCategory, HistoryRecord, IHistoryRepository } from '@/history/domain';
++
++import { HISTORY_REPOSITORY, USER_CLIENT } from './constants';
++import { gameResult, HistoryFilters, viewerColor } from './history.types';
++import { toPgn } from './pgn';
++import { parsePgn, PgnImportError, type PgnImportResult } from './pgn-import';
++import type { IUserClient } from './user-client.interface';
++
++export interface HistoryPage {
++  records: HistoryRecord[];
++  total: number;
++  page: number;
++  pages: number;
++  limit: number;
++}
++
++@Injectable()
++export class HistoryService {
++  constructor(
++    @Inject(HISTORY_REPOSITORY)
++    private readonly repository: IHistoryRepository,
++    @Inject(USER_CLIENT)
++    private readonly users: IUserClient,
++  ) {}
++
++  public async list(userId: string, filters: HistoryFilters): Promise<HistoryPage> {
++    const matches = await this.matching(userId, filters);
++    const total = matches.length;
++    const pages = Math.max(1, Math.ceil(total / filters.limit));
++    const page = Math.min(Math.max(1, filters.page), pages);
++
++    return {
++      records: matches.slice((page - 1) * filters.limit, page * filters.limit),
++      total,
++      page,
++      pages,
++      limit: filters.limit,
++    };
++  }
++
++  public async detail(userId: string, id: string): Promise<HistoryRecord> {
++    return this.accessible(userId, id);
++  }
++
++  public async importPgn(userId: string, text: string): Promise<GameImportResultDto> {
++    const since = new Date(Date.now() - 60 * 60 * 1000);
++    const batches = await this.repository.countImportedBatchesSince(userId, since);
++    if (batches >= 5) {
++      throw new BadRequestException({
++        code: 'IMPORT_RATE_LIMIT',
++        message: 'Not more than 5 PGN imports per hour',
++      });
++    }
++
++    const total = await this.repository.countImported(userId);
++    let parsed: PgnImportResult;
++    try {
++      parsed = parsePgn(text);
++    } catch (error) {
++      if (error instanceof PgnImportError) {
++        throw new BadRequestException({
++          code: 'PGN_IMPORT_ERROR',
++          message: error.message,
++          game: error.game,
++        });
++      }
++      throw error;
++    }
++
++    if (total + parsed.games.length > 1000) {
++      throw new BadRequestException({
++        code: 'IMPORT_LIMIT',
++        message: 'Not more than 1000 imported games per user',
++      });
++    }
++
++    const batchId = randomUUID();
++    const records = parsed.games.map((record) => ({
++      ...record,
++      whitePlayerId: userId,
++      blackPlayerId: undefined,
++      importedById: userId,
++      importBatchId: batchId,
++    }));
++    if (records.length > 0) await this.repository.saveImported(records);
++    return {
++      imported: records.length,
++      total: total + records.length,
++      errors: parsed.errors,
++    };
++  }
++
++  public async exportPgn(userId: string, id: string): Promise<string> {
++    const record = await this.accessible(userId, id);
++    if (record.reason === 'aborted') {
++      throw new BadRequestException({
++        code: 'PGN_ABORTED_NOT_EXPORTABLE',
++        message: 'Aborted games cannot be exported to PGN',
++      });
++    }
++
++    const playerIds = [record.whitePlayerId, record.blackPlayerId].filter(
++      (id): id is string => Boolean(id),
++    );
++    return this.toPgn(record, await this.users.displayNames(playerIds));
++  }
++
++  private toPgn(record: HistoryRecord, names?: Record<string, string>): string {
++    if (record.isImported) {
++      return toPgn(
++        record,
++        {
++          white: record.whiteName ?? record.whitePlayerId,
++          black: record.blackName ?? '?',
++        },
++        record.initialFen,
++      );
++    }
++
++    return toPgn(
++      record,
++      {
++        white: names?.[record.whitePlayerId] ?? record.whitePlayerId,
++        black: record.blackPlayerId
++          ? (names?.[record.blackPlayerId] ?? record.blackPlayerId)
++          : '?',
++      },
++      record.initialFen,
++    );
++  }
++
++  public async exportAllPgn(userId: string, filters: HistoryFilters): Promise<string> {
++    const records = (await this.matching(userId, filters)).filter(
++      (record) => record.reason !== 'aborted',
++    );
++    if (records.length === 0) return '';
++
++    const playerIds = new Set<string>();
++    for (const record of records) {
++      playerIds.add(record.whitePlayerId);
++      if (record.blackPlayerId) playerIds.add(record.blackPlayerId);
++    }
++    const names = await this.users.displayNames([...playerIds]);
++    return records.map((record) => this.toPgn(record, names)).join('\n\n');
++  }
++
++  private async matching(userId: string, filters: HistoryFilters): Promise<HistoryRecord[]> {
++    const all = await this.repository.findByPlayer(userId);
++    const matches = all.filter((record) => this.matches(record, userId, filters));
++    matches.sort(
++      (a, b) => (b.startedAt?.getTime() ?? 0) - (a.startedAt?.getTime() ?? 0),
++    );
++    return matches;
++  }
++
++  private matches(record: HistoryRecord, userId: string, filters: HistoryFilters): boolean {
++    const myColor = viewerColor(record.whitePlayerId, record.blackPlayerId, userId);
++    if (!myColor) return false;
++    if (filters.result && gameResult(record.winner, myColor) !== filters.result) return false;
++    if (filters.color && myColor !== filters.color) return false;
++    if (
++      filters.opponentId &&
++      record.whitePlayerId !== filters.opponentId &&
++      record.blackPlayerId !== filters.opponentId
++    ) {
++      return false;
++    }
++    if (filters.category && classifyCategory(record.timeControl) !== filters.category) {
++      return false;
++    }
++    if (filters.rated !== undefined && record.rated !== filters.rated) return false;
++
++    const started = (record.startedAt ?? record.finishedAt)?.getTime();
++    if (filters.from && (!started || started < filters.from.getTime())) return false;
++    if (filters.to && (!started || started > filters.to.getTime())) return false;
++    return true;
++  }
++
++  private async accessible(userId: string, id: string): Promise<HistoryRecord> {
++    const record = await this.repository.findById(id);
++    if (!record) throw new NotFoundException(`Game not found: ${id}`);
++
++    if (viewerColor(record.whitePlayerId, record.blackPlayerId, userId)) return record;
++    // Импорт виден только владельцу, друзьям он не отдаётся по ТЗ.
++    if (record.isImported) {
++      throw new NotFoundException(`Game not found: ${id}`);
++    }
++    // Друзья появятся в этапе 4; до этого историю видит только владелец.
++    if (await this.users.isFriend(userId, record.whitePlayerId)) return record;
++    throw new NotFoundException(`Game not found: ${id}`);
++  }
++}
+```
+### `apps/server/src/history/application/pgn-import.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,64 @@
++import { parsePgn, PgnImportError } from './pgn-import';
++
++const game = [
++  '[Event "Club"]',
++  '',
++  '[White "Alice"]',
++  '[Black "Bob"]',
++  '[Result "1-0"]',
++  '[Date "2026.11.28"]',
++  '[TimeControl "300+3"]',
++  '',
++  '1. f3 {[%clk 0:04:59]} e5 {[%clk 0:04:58]} 2. g4 Qh4# 1-0',
++].join('\n');
++
++describe('parsePgn', () => {
++  it('Разбирает партию, имена, контроль времени и комментарии clk', () => {
++    const [record] = parsePgn(game).games;
++
++    expect(record.whiteName).toBe('Alice');
++    expect(record.blackName).toBe('Bob');
++    expect(record.timeControl).toEqual({ minutes: 5, incrementSeconds: 3 });
++    expect(record.winner).toBe('w');
++    expect(record.reason).toBe('checkmate');
++    expect(record.moves[0].whiteTimeMs).toBe(299_000);
++    expect(record.moves[1].blackTimeMs).toBe(298_000);
++    expect(record.initialFen).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
++  });
++
++  it('Разбирает несколько партий из одного текста', () => {
++    expect(parsePgn(`${game}\n\n${game}`).games).toHaveLength(2);
++  });
++
++  it('Отклоняет Variant кроме Standard', () => {
++    const result = parsePgn(
++      game.replace('[Event "Club"]', '[Event "Club"]\n[Variant "Chess960"]'),
++    );
++
++    expect(result.games).toHaveLength(0);
++    expect(result.errors[0].message).toContain('Chess960');
++  });
++
++  it('Сообщает номер партии и хода при неверном SAN', () => {
++    const broken = game.replace('2. g4 Qh4#', '2. Zz9 Qh4#');
++    const result = parsePgn(broken);
++
++    expect(result.games).toHaveLength(0);
++    expect(result.errors).toMatchObject([{ game: 1, move: 3 }]);
++  });
++
++  it('Принимает хорошие партии из файла с ошибкой', () => {
++    const broken = game.replace('2. g4 Qh4#', '2. Zz9 Qh4#');
++    const result = parsePgn(`${game}\n\n${broken}\n\n${game}`);
++
++    expect(result.games).toHaveLength(2);
++    expect(result.errors).toMatchObject([{ game: 2, move: 3 }]);
++  });
++
++  it('Ограничивает размер и число партий', () => {
++    expect(() => parsePgn('x'.repeat(5 * 1024 * 1024 + 1))).toThrow(PgnImportError);
++    expect(() => parsePgn(Array.from({ length: 101 }, () => game).join('\n\n'))).toThrow(
++      PgnImportError,
++    );
++  });
++});
+```
+### `apps/server/src/history/application/pgn-import.ts` — новый файл
+
+```diff
+@@ -0,0 +1,217 @@
++import { randomUUID } from 'node:crypto';
++
++import type { Color, MoveDto, Reason, Winner } from '@chess/shared';
++import { Chess } from 'chess.js';
++
++import type { HistoryRecord } from '@/history/domain';
++
++const MAX_BYTES = 5 * 1024 * 1024;
++const MAX_GAMES = 100;
++const REASONS: Reason[] = [
++  'checkmate',
++  'resignation',
++  'timeout',
++  'draw_agreement',
++  'aborted',
++  'abandonment',
++  'administrative',
++  'inactivity',
++  'stalemate',
++  'repetition',
++  'fifty_moves',
++  'insufficient_material',
++];
++
++export interface PgnImportIssue {
++  game: number;
++  move?: number;
++  message: string;
++}
++
++export interface PgnImportResult {
++  games: HistoryRecord[];
++  errors: PgnImportIssue[];
++}
++
++export class PgnImportError extends Error {
++  constructor(
++    message: string,
++    public readonly game: number,
++    public readonly move?: number,
++  ) {
++    super(message);
++    this.name = 'PgnImportError';
++  }
++}
++
++function splitGames(text: string): string[] {
++  const games: string[] = [];
++  let current: string[] = [];
++
++  for (const line of text.split(/\r?\n/)) {
++    if (/^\[Event\s/.test(line) && current.some((item) => item.trim())) {
++      games.push(current.join('\n'));
++      current = [];
++    }
++    current.push(line);
++  }
++  if (current.some((item) => item.trim())) games.push(current.join('\n'));
++  return games;
++}
++
++function parseTags(chunk: string): Record<string, string> {
++  const tags: Record<string, string> = {};
++  for (const match of chunk.matchAll(/^\[(\w+)\s+"([^"]*)"\]\s*$/gm)) {
++    tags[match[1]] = match[2];
++  }
++  return tags;
++}
++
++function parseClock(comment: string | undefined): number | undefined {
++  const match = comment?.match(/\[%clk\s+(\d+):(\d{2}):(\d{2})\]/);
++  if (!match) return undefined;
++  return (
++    (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000
++  );
++}
++
++function parseWinner(result: string | undefined): Winner {
++  if (result === '1-0') return 'w';
++  if (result === '0-1') return 'b';
++  if (result === '1/2-1/2') return 'draw';
++  return null;
++}
++
++function parseDate(value: string | undefined): Date | undefined {
++  const match = value?.match(/^(\d{4})\.(\d{2})\.(\d{2})$/);
++  if (!match) return undefined;
++  const date = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00.000Z`);
++  return Number.isNaN(date.getTime()) ? undefined : date;
++}
++
++function parseGame(chunk: string, number: number): HistoryRecord {
++  const tags = parseTags(chunk);
++  if (Object.keys(tags).length === 0) {
++    throw new PgnImportError('No PGN tags found', number);
++  }
++  if (tags.Variant && tags.Variant !== 'Standard') {
++    throw new PgnImportError(`Unsupported variant: ${tags.Variant}`, number);
++  }
++
++  let chess: Chess;
++  try {
++    chess = new Chess(tags.FEN ?? new Chess().fen());
++  } catch {
++    throw new PgnImportError('Invalid FEN tag', number);
++  }
++  const initialFen = chess.fen();
++
++  const body = chunk
++    .split(/\r?\n/)
++    .filter((line) => !line.startsWith('['))
++    .join(' ');
++  const tokens = body.match(/\{[^}]*\}|\([^)]*\)|\$\d+|\d+\.+|\S+/g) ?? [];
++  const moves: MoveDto[] = [];
++
++  for (let index = 0; index < tokens.length; index += 1) {
++    const token = tokens[index];
++    if (
++      token.startsWith('{') ||
++      token.startsWith('(') ||
++      token.startsWith('$') ||
++      /^\d+\.+$/.test(token) ||
++      /^(1-0|0-1|1\/2-1\/2|\*)$/.test(token)
++    ) {
++      continue;
++    }
++
++    const halfmove = moves.length + 1;
++    let move;
++    try {
++      move = chess.move(token);
++    } catch {
++      throw new PgnImportError(`Invalid SAN "${token}"`, number, halfmove);
++    }
++    if (!move) {
++      throw new PgnImportError(`Invalid SAN "${token}"`, number, halfmove);
++    }
++
++    const clock = parseClock(tokens[index + 1]);
++    moves.push({
++      halfmove,
++      from: move.from,
++      to: move.to,
++      ...(move.promotion ? { promotion: move.promotion as MoveDto['promotion'] } : {}),
++      san: move.san,
++      uci: move.lan,
++      fenAfter: chess.fen(),
++      ...(move.color === 'w' ? { whiteTimeMs: clock } : { blackTimeMs: clock }),
++    });
++  }
++
++  const [seconds = '', increment = ''] = (tags.TimeControl ?? '').split('+');
++  const totalSeconds = Number(seconds);
++  const incrementSeconds = Number(increment || 0);
++  const timeControl =
++    Number.isInteger(totalSeconds) && totalSeconds > 0 && Number.isInteger(incrementSeconds)
++      ? {
++          minutes: Math.max(1, Math.min(180, Math.round(totalSeconds / 60))),
++          incrementSeconds: Math.max(0, Math.min(60, incrementSeconds)),
++        }
++      : undefined;
++
++  const code = tags.TerminationCode as Reason | undefined;
++  const reason: Reason | undefined = code && REASONS.includes(code)
++    ? code
++    : moves.at(-1)?.san.endsWith('#')
++      ? 'checkmate'
++      : undefined;
++  const startedAt = parseDate(tags.Date);
++
++  return {
++    id: randomUUID(),
++    whitePlayerId: tags.White || '?',
++    blackPlayerId: tags.Black || undefined,
++    fen: chess.fen(),
++    status: 'finished',
++    turn: chess.turn() as Color,
++    moves,
++    winner: parseWinner(tags.Result),
++    reason,
++    rated: false,
++    timeControl,
++    ...(startedAt ? { startedAt, finishedAt: startedAt } : {}),
++    isImported: true,
++    whiteName: tags.White || undefined,
++    blackName: tags.Black || undefined,
++    initialFen,
++  };
++}
++
++export function parsePgn(text: string): PgnImportResult {
++  if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
++    throw new PgnImportError('PGN exceeds 5 MB', 0);
++  }
++  const chunks = splitGames(text);
++  if (chunks.length > MAX_GAMES) {
++    throw new PgnImportError('PGN exceeds 100 games', 0);
++  }
++
++  const result: PgnImportResult = { games: [], errors: [] };
++  chunks.forEach((chunk, index) => {
++    try {
++      result.games.push(parseGame(chunk, index + 1));
++    } catch (error) {
++      if (error instanceof PgnImportError) {
++        result.errors.push({
++          game: error.game,
++          ...(error.move ? { move: error.move } : {}),
++          message: error.message,
++        });
++        return;
++      }
++      throw error;
++    }
++  });
++  return result;
++}
+```
+### `apps/server/src/history/presentation/dto/history-query.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,49 @@
++import type { Color, GameCategory, GameResult } from '@chess/shared';
++import { ApiPropertyOptional } from '@nestjs/swagger';
++import { Type } from 'class-transformer';
++import { IsDateString, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
++
++export class HistoryQueryDto {
++  @ApiPropertyOptional({ minimum: 1, default: 1 })
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(1)
++  @Max(1000)
++  page?: number;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsIn(['win', 'loss', 'draw'])
++  result?: GameResult;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsDateString()
++  from?: string;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsDateString()
++  to?: string;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsIn(['w', 'b'])
++  color?: Color;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsString()
++  opponent?: string;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsIn(['bullet', 'blitz', 'rapid'])
++  category?: GameCategory;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsIn(['true', 'false'])
++  rated?: string;
++}
+```
+### `apps/server/src/history/presentation/dto/import-pgn.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,9 @@
++import { ApiProperty } from '@nestjs/swagger';
++import { IsString, MaxLength } from 'class-validator';
++
++export class ImportPgnDto {
++  @ApiProperty({ description: 'PGN-текст до 5 МБ' })
++  @IsString()
++  @MaxLength(5 * 1024 * 1024)
++  pgn!: string;
++}
+```
+### `apps/server/src/history/presentation/history.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,102 @@
++import type { GameHistoryPageDto, GameImportResultDto } from '@chess/shared';
++import { Body, Controller, Get, Header, Param, Post, Query } from '@nestjs/common';
++import {
++  ApiBadRequestResponse,
++  ApiBearerAuth,
++  ApiNotFoundResponse,
++  ApiOkResponse,
++  ApiOperation,
++  ApiProduces,
++  ApiQuery,
++  ApiTags,
++} from '@nestjs/swagger';
++
++import { CurrentUser, UseAuth } from '@/auth';
++import { HistoryFilters,HistoryService } from '@/history/application';
++
++import { HistoryQueryDto, ImportPgnDto } from './dto';
++import { HistoryPresenter } from './history.presenter';
++
++@ApiTags('history')
++@ApiBearerAuth()
++@UseAuth()
++@Controller('games')
++export class HistoryController {
++  constructor(private readonly history: HistoryService) {}
++
++  private filters(query: HistoryQueryDto): HistoryFilters {
++    return {
++      page: query.page ?? 1,
++      limit: 20,
++      result: query.result,
++      from: query.from ? new Date(query.from) : undefined,
++      to: query.to ? new Date(query.to) : undefined,
++      color: query.color,
++      opponentId: query.opponent,
++      category: query.category,
++      rated: query.rated === undefined ? undefined : query.rated === 'true',
++    };
++  }
++
++  @Get()
++  @ApiOperation({ summary: 'Список своих партий, 20 на страницу' })
++  @ApiQuery({ name: 'page', required: false, type: Number })
++  @ApiQuery({ name: 'result', required: false, enum: ['win', 'loss', 'draw'] })
++  @ApiQuery({ name: 'category', required: false, enum: ['bullet', 'blitz', 'rapid'] })
++  @ApiQuery({ name: 'color', required: false, enum: ['w', 'b'] })
++  @ApiOkResponse({ description: 'Страница истории партий' })
++  public async list(
++    @CurrentUser('sub') userId: string,
++    @Query() query: HistoryQueryDto,
++  ): Promise<GameHistoryPageDto> {
++    const page = await this.history.list(userId, this.filters(query));
++
++    return {
++      items: page.records.map((record) => HistoryPresenter.toItem(record, userId)),
++      total: page.total,
++      page: page.page,
++      pages: page.pages,
++      limit: page.limit,
++    };
++  }
++
++  @Get('export')
++  @ApiOperation({ summary: 'Экспорт всех партий по фильтру в один PGN' })
++  @ApiProduces('text/plain')
++  @Header('Content-Type', 'text/plain; charset=utf-8')
++  public exportAll(
++    @CurrentUser('sub') userId: string,
++    @Query() query: HistoryQueryDto,
++  ): Promise<string> {
++    return this.history.exportAllPgn(userId, this.filters(query));
++  }
++
++  @Post('import')
++  @ApiOperation({ summary: 'Импорт PGN из текста: до 5 МБ и 100 партий' })
++  @ApiBadRequestResponse({ description: 'Нарушен лимит или неверный PGN' })
++  @ApiOkResponse({ description: 'Число принятых партий и ошибки по партиям' })
++  public import(
++    @CurrentUser('sub') userId: string,
++    @Body() body: ImportPgnDto,
++  ): Promise<GameImportResultDto> {
++    return this.history.importPgn(userId, body.pgn);
++  }
++
++  @Get(':id/pgn')
++  @ApiOperation({ summary: 'Экспорт одной партии в PGN' })
++  @ApiProduces('text/plain')
++  @ApiNotFoundResponse({ description: 'Партия не найдена или не доступна' })
++  @ApiBadRequestResponse({ description: 'Отменённая партия не экспортируется' })
++  @Header('Content-Type', 'text/plain; charset=utf-8')
++  public exportPgn(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<string> {
++    return this.history.exportPgn(userId, id);
++  }
++
++  @Get(':id')
++  @ApiOperation({ summary: 'Полный просмотр партии с ходами и часами' })
++  @ApiNotFoundResponse({ description: 'Партия не найдена или не доступна' })
++  public async detail(@CurrentUser('sub') userId: string, @Param('id') id: string) {
++    const record = await this.history.detail(userId, id);
++    return HistoryPresenter.toDetail(record, userId);
++  }
++}
+```
+### `docs/history-backend-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,63 @@
++# История партий и PGN — backend (этап 3, первый срез)
++
++Согласовано 28 ноября 2026 года. Цель: отдать клиенту список своих партий, полный просмотр партии и PGN одной партии. Импорт и массовый экспорт в срез не входят.
++
++## Границы
++
++- Входит: Prisma-чтение `games`, категория по контролю времени, `GET /api/v1/games`, `GET /api/v1/games/:id`, `GET /api/v1/games/:id/pgn`.
++- Не входит: импорт файлов и текста, экспорт по фильтру/всем, рейтинги до/после, бот, поля импорта, публичные профили, друзья.
++- Схема БД не меняется: рейтингов и бота ещё нет, выдумывать значения запрещено.
++
++## Архитектура
++
++Новый модуль `history` в слоях `domain / application / infrastructure / presentation`, зарегистрированный в `AppModule` рядом с `game` и `room`.
++
++- `domain`: чистая классификация категории и интерфейс read-only репозитория; Prisma и Nest не импортируются.
++- `application`: `HistoryService` (фильтры, пагинация, проверка доступа, вызов сериализатора), port `IUserClient` для имён игроков и проверки друзей, сериализатор PGN.
++- `infrastructure`: `PrismaHistoryRepository` читает таблицу `games` без внешних ключей; `MonolithUserClient` читает `users` и пока считает всех недрузьями.
++- `presentation`: DTO запроса с `class-validator`, presenter ответов, контроллер под `UseAuth`; `userId` только из токена.
++
++## Данные
++
++- Категория из контроля времени: `T = minutes * 60 + incrementSeconds * 40`; `T < 180` — bullet, `T < 600` — blitz, иначе rapid. Без контроля времени — rapid не назначается, категория `null`.
++- Результат относительно зрителя: `win` / `loss` / `draw`; определяется из `winner` и цвета зрителя.
++- Фильтры: результат, даты `from`/`to` по `startedAt`, цвет зрителя, id соперника, категория, рейтинговость. Сортировка — по дате начала, новые первыми. Страница фиксирована в 20 партий.
++- `shortcut`: фильтрация и пагинация выполняются в памяти сервиса; перевести на SQL-предикаты при росте истории.
++
++## Доступ
++
++- Владелец (белые или чёрные) видит партию и PGN.
++- Друг может просматривать историю, кроме импортированных партий; импорт в этом срезе не существует.
++- `IUserClient.isFriend(viewerId, ownerId)` пока возвращает `false` — подсистема друзей появится в этапе 4. Чужая партия — `404`, а не `403`, чтобы не раскрывать существование.
++
++## Ошибки
++
++- Невалидные параметры запроса — `400` через `ValidationPipe`.
++- Партия не найдена или не доступна — `NotFoundException`.
++- Экспорт отменённой партии (`reason === 'aborted'`) — `BadRequestException` с кодом `PGN_ABORTED_NOT_EXPORTABLE`.
++- Доменные ошибки на границе превращаются в HTTP-исключения; сырой 500 не отдаётся.
++
++## PGN
++
++Теги: `Event`, `Site`, `Date`, `Round`, `White`, `Black`, `Result`, `TimeControl`, `Termination`, `TerminationCode`. Тег `Elo` не пишется, пока рейтингов нет. Стартовая позиция восстанавливается откатом ходов от финального FEN; если она не стандартная, добавляются `SetUp` и `FEN`. Каждый ход сопровождается комментарием `{[%clk h:mm:ss]}` с остатком времени ходившего игрока. Стартовая FEN в базе не хранится: она восстанавливается проигрыванием ходов от стандартной позиции; если восстановить нельзя, теги `SetUp`/`FEN` не пишутся, а не выдумываются.
++
++## Импорт PGN (второй срез)
++
++Добавлены поля `isImported`, `importedById`, `importBatchId`, `whiteName`, `blackName`, `initialFen`: без них нельзя отличить импорт, ограничить доступ владельцем, посчитать батчи и напечатать корректные теги.
++
++- `POST /api/v1/games/import` принимает текст PGN до 5 МБ (файл клиент читает и шлёт тем же текстом).
++- Лимиты: 100 партий за вызов, 5 батчей в час, 1000 импортированных партий на игрока.
++- Ошибка указывает номер партии и номер хода; `Variant` кроме Standard отклоняется.
++- Частичный приём: ошибочная партия не отменяет остальные — корректные сохраняются, ошибки возвращаются в ответе с номерами партии и хода.
++
++## Массовый экспорт и Swagger
++
++`GET /games/export` отдаёт один PGN для всех партий, прошедших фильтры; отменённые пропускаются. Эндпоинты истории помечены аннотациями Swagger (`ApiTags`, `ApiBearerAuth`, `ApiOperation`, ответы и produces), DTO запросов несут `ApiProperty`. `/api/docs` и `/api/docs-json` поднимаются в `main.ts`.
++- Импорт виден только владельцу, не идёт в рейтинг и статистику; `initialFen` тоже используется экспортом PGN.
++
++## Тесты
++
++- Классификатор категории на границах 180 и 600 секунд.
++- Сериализатор PGN: теги, результат, комментарии времени, нестандартная стартовая позиция, отмена.
++- Сервис: фильтры, пагинация, доступ владельца/друга/чужих, `404` и отмена.
++- Проверки: `pnpm --filter @chess/server test`, `pnpm lint`, `pnpm --filter @chess/server build`.
+```
+### `packages/shared/src/types/history.ts` — новый файл
+
+```diff
+@@ -0,0 +1,48 @@
++import type { Color, GameStateDto, Reason, TimeControlDto, Winner } from './chess';
++
++export type GameCategory = 'bullet' | 'blitz' | 'rapid';
++export type GameResult = 'win' | 'loss' | 'draw';
++
++export interface GameHistoryItemDto {
++  id: string;
++  whitePlayerId: string;
++  blackPlayerId?: string;
++  winner: Winner;
++  reason?: Reason;
++  rated: boolean;
++  timeControl?: TimeControlDto;
++  category?: GameCategory;
++  result: GameResult;
++  myColor: Color;
++  whiteName?: string;
++  blackName?: string;
++  isImported: boolean;
++  initialFen?: string;
++  plies: number;
++  startedAt?: string;
++  finishedAt?: string;
++}
++
++export interface GameHistoryDetailDto extends GameHistoryItemDto {
++  state: GameStateDto;
++}
++
++export interface PgnImportIssueDto {
++  game: number;
++  move?: number;
++  message: string;
++}
++
++export interface GameImportResultDto {
++  imported: number;
++  total: number;
++  errors: PgnImportIssueDto[];
++}
++
++export interface GameHistoryPageDto {
++  items: GameHistoryItemDto[];
++  total: number;
++  page: number;
++  pages: number;
++  limit: number;
++}
+```
+
+## 2026-11-28 — Импорт PGN на backend (этап 3, второй срез)
+
+Добавлен `POST /api/v1/games/import`: текст PGN до 5 МБ, до 100 партий за вызов, до 5 импортов в час и 1000 партий на игрока. Импорт виден только владельцу, не идёт в рейтинг и статистику; стартовая FEN и имена из тегов сохраняются и переиспользуются экспортом. Ошибка указывает номер партии и номер хода.
+
+Проверки: `pnpm --filter @chess/server test` — 140/140 (17 тестов history), `prisma validate`, `typecheck`, `build`, `pnpm lint`, клиентский `typecheck` — без ошибок.
+
+### `apps/server/prisma/migrations/20261128130000_pgn_import/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++-- PGN import metadata
++ALTER TABLE "games"
++  ADD COLUMN "is_imported" BOOLEAN NOT NULL DEFAULT false,
++  ADD COLUMN "imported_by_id" TEXT,
++  ADD COLUMN "import_batch_id" TEXT,
++  ADD COLUMN "white_name" TEXT,
++  ADD COLUMN "black_name" TEXT,
++  ADD COLUMN "initial_fen" TEXT;
++
++CREATE INDEX "games_imported_by_id_idx" ON "games"("imported_by_id");
++CREATE INDEX "games_import_batch_id_idx" ON "games"("import_batch_id");
+```
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -117,6 +117,14 @@ model Game {
+   processedMessageIds         String[]  @default([]) @map("processed_message_ids")
+   startedAt                   DateTime? @map("started_at")
+   finishedAt                  DateTime? @map("finished_at")
++  isImported                  Boolean   @default(false) @map("is_imported")
++  importedById                String?   @map("imported_by_id")
++  importBatchId               String?   @map("import_batch_id")
++  whiteName                   String?   @map("white_name")
++  blackName                   String?   @map("black_name")
++  initialFen                  String?   @map("initial_fen")
+ 
++  @@index([importedById])
++  @@index([importBatchId])
+   @@map("games")
+ }
+```
+### `apps/server/src/history/application/history.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,171 @@
++import { NotFoundException } from '@nestjs/common';
++
++import type { HistoryRecord, IHistoryRepository } from '@/history/domain';
++
++import { HistoryService } from './history.service';
++import type { IUserClient } from './user-client.interface';
++
++function makeRecord(id: string, overrides: Partial<HistoryRecord> = {}): HistoryRecord {
++  return {
++    id,
++    whitePlayerId: 'u1',
++    blackPlayerId: 'u2',
++    fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
++    status: 'finished',
++    turn: 'w',
++    moves: [],
++    winner: 'w',
++    rated: true,
++    timeControl: { minutes: 5, incrementSeconds: 3 },
++    startedAt: new Date('2026-11-28T12:00:00.000Z'),
++    ...overrides,
++  };
++}
++
++class FakeRepository implements IHistoryRepository {
++  public readonly imported: HistoryRecord[] = [];
++  public batches = 0;
++  public importedTotal = 0;
++
++  constructor(private readonly records: HistoryRecord[]) {}
++
++  public async findByPlayer(userId: string): Promise<HistoryRecord[]> {
++    return this.records.filter(
++      (record) => record.whitePlayerId === userId || record.blackPlayerId === userId,
++    );
++  }
++
++  public async findById(id: string): Promise<HistoryRecord | null> {
++    return this.records.find((record) => record.id === id) ?? null;
++  }
++
++  public async countImported(): Promise<number> {
++    return this.importedTotal;
++  }
++
++  public async countImportedBatchesSince(): Promise<number> {
++    return this.batches;
++  }
++
++  public async saveImported(records: HistoryRecord[]): Promise<void> {
++    this.imported.push(...records);
++    this.importedTotal += records.length;
++  }
++}
++
++class FakeUsers implements IUserClient {
++  public friend = false;
++
++  public async displayNames(ids: string[]): Promise<Record<string, string>> {
++    return Object.fromEntries(ids.map((id) => [id, `name-${id}`]));
++  }
++
++  public async isFriend(): Promise<boolean> {
++    return this.friend;
++  }
++}
++
++describe('HistoryService', () => {
++  const records = [
++    makeRecord('win', { startedAt: new Date('2026-11-28T12:00:00.000Z') }),
++    makeRecord('loss', {
++      winner: 'b',
++      timeControl: { minutes: 1, incrementSeconds: 0 },
++      startedAt: new Date('2026-11-27T12:00:00.000Z'),
++    }),
++    makeRecord('draw', {
++      winner: 'draw',
++      timeControl: undefined,
++      rated: false,
++      startedAt: new Date('2026-11-26T12:00:00.000Z'),
++    }),
++  ];
++  const users = new FakeUsers();
++  const service = new HistoryService(new FakeRepository(records), users);
++
++  it('Фильтрует по категории и результату и отдаёт страницу', async () => {
++    const page = await service.list('u1', {
++      page: 1,
++      limit: 20,
++      category: 'bullet',
++      result: 'loss',
++    });
++
++    expect(page.total).toBe(1);
++    expect(page.records.map((record) => record.id)).toEqual(['loss']);
++  });
++
++  it('Не отдаёт партии другим игрокам', async () => {
++    await expect(service.detail('u3', 'win')).rejects.toBeInstanceOf(NotFoundException);
++  });
++
++  it('Пускает друга, когда подсистема друзей его подтверждает', async () => {
++    users.friend = true;
++    await expect(service.detail('u3', 'win')).resolves.toMatchObject({ id: 'win' });
++    users.friend = false;
++  });
++
++  it('Отказывает в PGN для отменённой партии', async () => {
++    const aborted = new HistoryService(
++      new FakeRepository([makeRecord('aborted', { reason: 'aborted' })]),
++      users,
++    );
++
++    await expect(aborted.exportPgn('u1', 'aborted')).rejects.toMatchObject({
++      response: { code: 'PGN_ABORTED_NOT_EXPORTABLE' },
++    });
++  });
++
++  it('Экспортирует PGN с именами игроков', async () => {
++    const pgn = await service.exportPgn('u1', 'win');
++
++    expect(pgn).toContain('[White "name-u1"]');
++    expect(pgn).toContain('[Black "name-u2"]');
++    expect(pgn).toContain('[Result "1-0"]');
++  });
++
++  const samplePgn = [
++    '[Event "Import test"]',
++    '',
++    '[White "Alice"]',
++    '[Black "Bob"]',
++    '[Result "1-0"]',
++    '[Date "2026.11.28"]',
++    '',
++    '1. f3 e5 2. g4 Qh4# 1-0',
++  ].join('\n');
++
++  it('Импортирует PGN и помечает владельца и батч', async () => {
++    const repo = new FakeRepository([]);
++    const importing = new HistoryService(repo, users);
++    const result = await importing.importPgn('u1', samplePgn);
++
++    expect(result.imported).toBe(1);
++    expect(repo.imported[0]).toMatchObject({
++      importedById: 'u1',
++      isImported: true,
++      whiteName: 'Alice',
++      winner: 'w',
++    });
++    expect(repo.imported[0].importBatchId).toBeTruthy();
++  });
++
++  it('Ограничивает пять импортов в час', async () => {
++    const repo = new FakeRepository([]);
++    repo.batches = 5;
++
++    await expect(
++      new HistoryService(repo, users).importPgn('u1', samplePgn),
++    ).rejects.toMatchObject({ response: { code: 'IMPORT_RATE_LIMIT' } });
++  });
++
++  it('Не пускает друга к импортированной партии', async () => {
++    users.friend = true;
++    const repo = new FakeRepository([makeRecord('imported', { isImported: true })]);
++
++    await expect(
++      new HistoryService(repo, users).detail('u3', 'imported'),
++    ).rejects.toBeInstanceOf(NotFoundException);
++    users.friend = false;
++  });
++});
+```
+### `apps/server/src/history/application/history.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,173 @@
++import { randomUUID } from 'node:crypto';
++
++import type { GameImportResultDto } from '@chess/shared';
++import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
++
++import { classifyCategory, HistoryRecord, IHistoryRepository } from '@/history/domain';
++
++import { HISTORY_REPOSITORY, USER_CLIENT } from './constants';
++import { gameResult, HistoryFilters, viewerColor } from './history.types';
++import { toPgn } from './pgn';
++import { parsePgn, PgnImportError } from './pgn-import';
++import type { IUserClient } from './user-client.interface';
++
++export interface HistoryPage {
++  records: HistoryRecord[];
++  total: number;
++  page: number;
++  pages: number;
++  limit: number;
++}
++
++@Injectable()
++export class HistoryService {
++  constructor(
++    @Inject(HISTORY_REPOSITORY)
++    private readonly repository: IHistoryRepository,
++    @Inject(USER_CLIENT)
++    private readonly users: IUserClient,
++  ) {}
++
++  public async list(userId: string, filters: HistoryFilters): Promise<HistoryPage> {
++    const all = await this.repository.findByPlayer(userId);
++    const matches = all.filter((record) => this.matches(record, userId, filters));
++    matches.sort(
++      (a, b) => (b.startedAt?.getTime() ?? 0) - (a.startedAt?.getTime() ?? 0),
++    );
++
++    const total = matches.length;
++    const pages = Math.max(1, Math.ceil(total / filters.limit));
++    const page = Math.min(Math.max(1, filters.page), pages);
++
++    return {
++      records: matches.slice((page - 1) * filters.limit, page * filters.limit),
++      total,
++      page,
++      pages,
++      limit: filters.limit,
++    };
++  }
++
++  public async detail(userId: string, id: string): Promise<HistoryRecord> {
++    return this.accessible(userId, id);
++  }
++
++  public async importPgn(userId: string, text: string): Promise<GameImportResultDto> {
++    const since = new Date(Date.now() - 60 * 60 * 1000);
++    const batches = await this.repository.countImportedBatchesSince(userId, since);
++    if (batches >= 5) {
++      throw new BadRequestException({
++        code: 'IMPORT_RATE_LIMIT',
++        message: 'Not more than 5 PGN imports per hour',
++      });
++    }
++
++    const total = await this.repository.countImported(userId);
++    let parsed: HistoryRecord[];
++    try {
++      parsed = parsePgn(text);
++    } catch (error) {
++      if (error instanceof PgnImportError) {
++        const place = `Game ${error.game}${error.move ? `, move ${error.move}` : ''}`;
++        throw new BadRequestException({
++          code: 'PGN_IMPORT_ERROR',
++          message: `${place}: ${error.message}`,
++          game: error.game,
++          move: error.move,
++        });
++      }
++      throw error;
++    }
++
++    if (total + parsed.length > 1000) {
++      throw new BadRequestException({
++        code: 'IMPORT_LIMIT',
++        message: 'Not more than 1000 imported games per user',
++      });
++    }
++
++    const batchId = randomUUID();
++    const records = parsed.map((record) => ({
++      ...record,
++      whitePlayerId: userId,
++      blackPlayerId: undefined,
++      importedById: userId,
++      importBatchId: batchId,
++    }));
++    await this.repository.saveImported(records);
++    return { imported: records.length, total: total + records.length };
++  }
++
++  public async exportPgn(userId: string, id: string): Promise<string> {
++    const record = await this.accessible(userId, id);
++    if (record.reason === 'aborted') {
++      throw new BadRequestException({
++        code: 'PGN_ABORTED_NOT_EXPORTABLE',
++        message: 'Aborted games cannot be exported to PGN',
++      });
++    }
++
++    if (record.isImported) {
++      return toPgn(
++        record,
++        {
++          white: record.whiteName ?? record.whitePlayerId,
++          black: record.blackName ?? '?',
++        },
++        record.initialFen,
++      );
++    }
++
++    const playerIds = [record.whitePlayerId, record.blackPlayerId].filter(
++      (id): id is string => Boolean(id),
++    );
++    const names = await this.users.displayNames(playerIds);
++    return toPgn(
++      record,
++      {
++        white: names[record.whitePlayerId] ?? record.whitePlayerId,
++        black: record.blackPlayerId
++          ? (names[record.blackPlayerId] ?? record.blackPlayerId)
++          : '?',
++      },
++      record.initialFen,
++    );
++  }
++
++  private matches(record: HistoryRecord, userId: string, filters: HistoryFilters): boolean {
++    const myColor = viewerColor(record.whitePlayerId, record.blackPlayerId, userId);
++    if (!myColor) return false;
++    if (filters.result && gameResult(record.winner, myColor) !== filters.result) return false;
++    if (filters.color && myColor !== filters.color) return false;
++    if (
++      filters.opponentId &&
++      record.whitePlayerId !== filters.opponentId &&
++      record.blackPlayerId !== filters.opponentId
++    ) {
++      return false;
++    }
++    if (filters.category && classifyCategory(record.timeControl) !== filters.category) {
++      return false;
++    }
++    if (filters.rated !== undefined && record.rated !== filters.rated) return false;
++
++    const started = (record.startedAt ?? record.finishedAt)?.getTime();
++    if (filters.from && (!started || started < filters.from.getTime())) return false;
++    if (filters.to && (!started || started > filters.to.getTime())) return false;
++    return true;
++  }
++
++  private async accessible(userId: string, id: string): Promise<HistoryRecord> {
++    const record = await this.repository.findById(id);
++    if (!record) throw new NotFoundException(`Game not found: ${id}`);
++
++    if (viewerColor(record.whitePlayerId, record.blackPlayerId, userId)) return record;
++    // Импорт виден только владельцу, друзьям он не отдаётся по ТЗ.
++    if (record.isImported) {
++      throw new NotFoundException(`Game not found: ${id}`);
++    }
++    // Друзья появятся в этапе 4; до этого историю видит только владелец.
++    if (await this.users.isFriend(userId, record.whitePlayerId)) return record;
++    throw new NotFoundException(`Game not found: ${id}`);
++  }
++}
+```
+### `apps/server/src/history/application/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,6 @@
++export * from './constants';
++export * from './history.service';
++export * from './history.types';
++export * from './pgn';
++export * from './pgn-import';
++export * from './user-client.interface';
+```
+### `apps/server/src/history/application/pgn-import.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,58 @@
++import { parsePgn, PgnImportError } from './pgn-import';
++
++const game = [
++  '[Event "Club"]',
++  '',
++  '[White "Alice"]',
++  '[Black "Bob"]',
++  '[Result "1-0"]',
++  '[Date "2026.11.28"]',
++  '[TimeControl "300+3"]',
++  '',
++  '1. f3 {[%clk 0:04:59]} e5 {[%clk 0:04:58]} 2. g4 Qh4# 1-0',
++].join('\n');
++
++describe('parsePgn', () => {
++  it('Разбирает партию, имена, контроль времени и комментарии clk', () => {
++    const [record] = parsePgn(game);
++
++    expect(record.whiteName).toBe('Alice');
++    expect(record.blackName).toBe('Bob');
++    expect(record.timeControl).toEqual({ minutes: 5, incrementSeconds: 3 });
++    expect(record.winner).toBe('w');
++    expect(record.reason).toBe('checkmate');
++    expect(record.moves[0].whiteTimeMs).toBe(299_000);
++    expect(record.moves[1].blackTimeMs).toBe(298_000);
++    expect(record.initialFen).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
++  });
++
++  it('Разбирает несколько партий из одного текста', () => {
++    expect(parsePgn(`${game}\n\n${game}`)).toHaveLength(2);
++  });
++
++  it('Отклоняет Variant кроме Standard', () => {
++    expect(() => parsePgn(game.replace('[Event "Club"]', '[Event "Club"]\n[Variant "Chess960"]'))).toThrow(
++      PgnImportError,
++    );
++  });
++
++  it('Сообщает номер партии и хода при неверном SAN', () => {
++    const broken = game.replace('2. g4 Qh4#', '2. Zz9 Qh4#');
++
++    try {
++      parsePgn(broken);
++      throw new Error('expected PgnImportError');
++    } catch (error) {
++      expect(error).toBeInstanceOf(PgnImportError);
++      expect((error as PgnImportError).game).toBe(1);
++      expect((error as PgnImportError).move).toBe(3);
++    }
++  });
++
++  it('Ограничивает размер и число партий', () => {
++    expect(() => parsePgn('x'.repeat(5 * 1024 * 1024 + 1))).toThrow(PgnImportError);
++    expect(() => parsePgn(Array.from({ length: 101 }, () => game).join('\n\n'))).toThrow(
++      PgnImportError,
++    );
++  });
++});
+```
+### `apps/server/src/history/application/pgn-import.ts` — новый файл
+
+```diff
+@@ -0,0 +1,189 @@
++import { randomUUID } from 'node:crypto';
++
++import type { Color, MoveDto, Reason, Winner } from '@chess/shared';
++import { Chess } from 'chess.js';
++
++import type { HistoryRecord } from '@/history/domain';
++
++const MAX_BYTES = 5 * 1024 * 1024;
++const MAX_GAMES = 100;
++const REASONS: Reason[] = [
++  'checkmate',
++  'resignation',
++  'timeout',
++  'draw_agreement',
++  'aborted',
++  'abandonment',
++  'administrative',
++  'inactivity',
++  'stalemate',
++  'repetition',
++  'fifty_moves',
++  'insufficient_material',
++];
++
++export class PgnImportError extends Error {
++  constructor(
++    message: string,
++    public readonly game: number,
++    public readonly move?: number,
++  ) {
++    super(message);
++    this.name = 'PgnImportError';
++  }
++}
++
++function splitGames(text: string): string[] {
++  const games: string[] = [];
++  let current: string[] = [];
++
++  for (const line of text.split(/\r?\n/)) {
++    if (/^\[Event\s/.test(line) && current.some((item) => item.trim())) {
++      games.push(current.join('\n'));
++      current = [];
++    }
++    current.push(line);
++  }
++  if (current.some((item) => item.trim())) games.push(current.join('\n'));
++  return games;
++}
++
++function parseTags(chunk: string): Record<string, string> {
++  const tags: Record<string, string> = {};
++  for (const match of chunk.matchAll(/^\[(\w+)\s+"([^"]*)"\]\s*$/gm)) {
++    tags[match[1]] = match[2];
++  }
++  return tags;
++}
++
++function parseClock(comment: string | undefined): number | undefined {
++  const match = comment?.match(/\[%clk\s+(\d+):(\d{2}):(\d{2})\]/);
++  if (!match) return undefined;
++  return (
++    (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * 1000
++  );
++}
++
++function parseWinner(result: string | undefined): Winner {
++  if (result === '1-0') return 'w';
++  if (result === '0-1') return 'b';
++  if (result === '1/2-1/2') return 'draw';
++  return null;
++}
++
++function parseDate(value: string | undefined): Date | undefined {
++  const match = value?.match(/^(\d{4})\.(\d{2})\.(\d{2})$/);
++  if (!match) return undefined;
++  const date = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00.000Z`);
++  return Number.isNaN(date.getTime()) ? undefined : date;
++}
++
++function parseGame(chunk: string, number: number): HistoryRecord {
++  const tags = parseTags(chunk);
++  if (Object.keys(tags).length === 0) {
++    throw new PgnImportError('No PGN tags found', number);
++  }
++  if (tags.Variant && tags.Variant !== 'Standard') {
++    throw new PgnImportError(`Unsupported variant: ${tags.Variant}`, number);
++  }
++
++  let chess: Chess;
++  try {
++    chess = new Chess(tags.FEN ?? new Chess().fen());
++  } catch {
++    throw new PgnImportError('Invalid FEN tag', number);
++  }
++  const initialFen = chess.fen();
++
++  const body = chunk
++    .split(/\r?\n/)
++    .filter((line) => !line.startsWith('['))
++    .join(' ');
++  const tokens = body.match(/\{[^}]*\}|\([^)]*\)|\$\d+|\d+\.+|\S+/g) ?? [];
++  const moves: MoveDto[] = [];
++
++  for (let index = 0; index < tokens.length; index += 1) {
++    const token = tokens[index];
++    if (
++      token.startsWith('{') ||
++      token.startsWith('(') ||
++      token.startsWith('$') ||
++      /^\d+\.+$/.test(token) ||
++      /^(1-0|0-1|1\/2-1\/2|\*)$/.test(token)
++    ) {
++      continue;
++    }
++
++    const halfmove = moves.length + 1;
++    let move;
++    try {
++      move = chess.move(token);
++    } catch {
++      throw new PgnImportError(`Invalid SAN "${token}"`, number, halfmove);
++    }
++    if (!move) {
++      throw new PgnImportError(`Invalid SAN "${token}"`, number, halfmove);
++    }
++
++    const clock = parseClock(tokens[index + 1]);
++    moves.push({
++      halfmove,
++      from: move.from,
++      to: move.to,
++      ...(move.promotion ? { promotion: move.promotion as MoveDto['promotion'] } : {}),
++      san: move.san,
++      uci: move.lan,
++      fenAfter: chess.fen(),
++      ...(move.color === 'w' ? { whiteTimeMs: clock } : { blackTimeMs: clock }),
++    });
++  }
++
++  const [seconds = '', increment = ''] = (tags.TimeControl ?? '').split('+');
++  const totalSeconds = Number(seconds);
++  const incrementSeconds = Number(increment || 0);
++  const timeControl =
++    Number.isInteger(totalSeconds) && totalSeconds > 0 && Number.isInteger(incrementSeconds)
++      ? {
++          minutes: Math.max(1, Math.min(180, Math.round(totalSeconds / 60))),
++          incrementSeconds: Math.max(0, Math.min(60, incrementSeconds)),
++        }
++      : undefined;
++
++  const code = tags.TerminationCode as Reason | undefined;
++  const reason: Reason | undefined = code && REASONS.includes(code)
++    ? code
++    : moves.at(-1)?.san.endsWith('#')
++      ? 'checkmate'
++      : undefined;
++  const startedAt = parseDate(tags.Date);
++
++  return {
++    id: randomUUID(),
++    whitePlayerId: tags.White || '?',
++    blackPlayerId: tags.Black || undefined,
++    fen: chess.fen(),
++    status: 'finished',
++    turn: chess.turn() as Color,
++    moves,
++    winner: parseWinner(tags.Result),
++    reason,
++    rated: false,
++    timeControl,
++    ...(startedAt ? { startedAt, finishedAt: startedAt } : {}),
++    isImported: true,
++    whiteName: tags.White || undefined,
++    blackName: tags.Black || undefined,
++    initialFen,
++  };
++}
++
++export function parsePgn(text: string): HistoryRecord[] {
++  if (Buffer.byteLength(text, 'utf8') > MAX_BYTES) {
++    throw new PgnImportError('PGN exceeds 5 MB', 0);
++  }
++  const chunks = splitGames(text);
++  if (chunks.length > MAX_GAMES) {
++    throw new PgnImportError('PGN exceeds 100 games', 0);
++  }
++  return chunks.map((chunk, index) => parseGame(chunk, index + 1));
++}
+```
+### `apps/server/src/history/application/pgn.ts` — новый файл
+
+```diff
+@@ -0,0 +1,115 @@
++import { Chess } from 'chess.js';
++
++import type { HistoryRecord } from '@/history/domain';
++
++export interface PgnNames {
++  white: string;
++  black: string;
++}
++
++const TERMINATION: Record<string, string> = {
++  checkmate: 'Checkmate',
++  resignation: 'Resignation',
++  timeout: 'Time forfeiture',
++  draw_agreement: 'Draw by agreement',
++  aborted: 'Aborted',
++  abandonment: 'Abandoned game',
++  administrative: 'Administrative',
++  inactivity: 'Inactivity',
++  stalemate: 'Stalemate',
++  repetition: 'Threefold repetition',
++  fifty_moves: 'Fifty-move rule',
++  insufficient_material: 'Insufficient material',
++};
++
++function escapeTag(value: string): string {
++  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
++}
++
++function formatClock(ms: number | undefined): string {
++  const total = Math.max(0, Math.ceil((ms ?? 0) / 1000));
++  const hours = Math.floor(total / 3600);
++  const minutes = Math.floor((total % 3600) / 60);
++  const seconds = total % 60;
++  const pad = (value: number) => String(value).padStart(2, '0');
++  return `${hours}:${pad(minutes)}:${pad(seconds)}`;
++}
++
++function resultTag(record: HistoryRecord): string {
++  if (record.winner === 'w') return '1-0';
++  if (record.winner === 'b') return '0-1';
++  if (record.winner === 'draw') return '1/2-1/2';
++  return '*';
++}
++
++function wrapMovetext(tokens: string[]): string[] {
++  const lines: string[] = [];
++  let line = '';
++  for (const token of tokens) {
++    if (line.length + token.length + 1 > 80 && line) {
++      lines.push(line.trimEnd());
++      line = '';
++    }
++    line += `${token} `;
++  }
++  if (line.trim()) lines.push(line.trimEnd());
++  return lines;
++}
++
++export function toPgn(record: HistoryRecord, names: PgnNames, initialFen?: string): string {
++  const date = (record.startedAt ?? record.finishedAt ?? new Date())
++    .toISOString()
++    .slice(0, 10)
++    .replace(/-/g, '.');
++  const tags = [
++    '[Event "Chess Application"]',
++    '[Site "Chess Application"]',
++    `[Date "${date}"]`,
++    '[Round "1"]',
++    `[White "${escapeTag(names.white)}"]`,
++    `[Black "${escapeTag(names.black)}"]`,
++    `[Result "${resultTag(record)}"]`,
++  ];
++
++  if (record.timeControl) {
++    tags.push(
++      `[TimeControl "${record.timeControl.minutes * 60}+${record.timeControl.incrementSeconds}"]`,
++    );
++  }
++  if (record.reason) {
++    tags.push(
++      `[Termination "${escapeTag(TERMINATION[record.reason] ?? record.reason)}"]`,
++      `[TerminationCode "${record.reason}"]`,
++    );
++  }
++
++  // shortcut: для партий без сохранённой стартовой FEN восстанавливаем её
++  // проигрыванием ходов от стандартной позиции; если нельзя — не выдумываем.
++  let startFen = initialFen;
++  if (!startFen) {
++    const replay = new Chess();
++    startFen = replay.fen();
++    for (const move of record.moves) {
++      try {
++        replay.move({ from: move.from, to: move.to, promotion: move.promotion });
++      } catch {
++        startFen = undefined;
++        break;
++      }
++    }
++    if (startFen && replay.fen() !== record.fen) startFen = undefined;
++  }
++  if (startFen && startFen !== new Chess().fen()) {
++    tags.push('[SetUp "1"]', `[FEN "${startFen}"]`);
++  }
++
++  const tokens: string[] = [];
++  record.moves.forEach((move, index) => {
++    if (index % 2 === 0) tokens.push(`${Math.floor(index / 2) + 1}.`);
++    tokens.push(move.san);
++    const clock = index % 2 === 0 ? move.whiteTimeMs : move.blackTimeMs;
++    if (clock !== undefined) tokens.push(`{[%clk ${formatClock(clock)}]}`);
++  });
++
++  return [...tags, '', ...wrapMovetext(tokens), ''].join('\n');
++}
+```
+### `apps/server/src/history/domain/history-record.ts` — новый файл
+
+```diff
+@@ -0,0 +1,32 @@
++import type {
++  Color,
++  GameStatus,
++  MoveDto,
++  Reason,
++  TimeControlDto,
++  Winner,
++} from '@chess/shared';
++
++export interface HistoryRecord {
++  id: string;
++  whitePlayerId: string;
++  blackPlayerId?: string;
++  fen: string;
++  status: GameStatus;
++  turn: Color;
++  moves: MoveDto[];
++  winner: Winner;
++  reason?: Reason;
++  rated: boolean;
++  timeControl?: TimeControlDto;
++  whiteTimeMs?: number;
++  blackTimeMs?: number;
++  startedAt?: Date;
++  finishedAt?: Date;
++  isImported?: boolean;
++  importedById?: string;
++  importBatchId?: string;
++  whiteName?: string;
++  blackName?: string;
++  initialFen?: string;
++}
+```
+### `apps/server/src/history/domain/history.repository.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,9 @@
++import type { HistoryRecord } from './history-record';
++
++export interface IHistoryRepository {
++  findByPlayer(userId: string): Promise<HistoryRecord[]>;
++  findById(id: string): Promise<HistoryRecord | null>;
++  countImported(userId: string): Promise<number>;
++  countImportedBatchesSince(userId: string, since: Date): Promise<number>;
++  saveImported(records: HistoryRecord[]): Promise<void>;
++}
+```
+### `apps/server/src/history/infrastructure/prisma-history.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,137 @@
++import { Color, GameStatus, MoveDto, Reason, TimeControlDto, Winner } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import { HistoryRecord, IHistoryRepository } from '@/history/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type GameRow = {
++  id: string;
++  whitePlayerId: string;
++  blackPlayerId: string | null;
++  fen: string;
++  status: string;
++  turn: string;
++  moves: unknown;
++  winner: string | null;
++  reason: string | null;
++  rated: boolean;
++  timeControlMinutes: number | null;
++  timeControlIncrementSeconds: number | null;
++  whitePlayerTimeMs: number | null;
++  blackPlayerTimeMs: number | null;
++  startedAt: Date | null;
++  finishedAt: Date | null;
++  isImported: boolean;
++  importedById: string | null;
++  importBatchId: string | null;
++  whiteName: string | null;
++  blackName: string | null;
++  initialFen: string | null;
++};
++
++@Injectable()
++export class PrismaHistoryRepository implements IHistoryRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findByPlayer(userId: string): Promise<HistoryRecord[]> {
++    const rows = await this.prisma.game.findMany({
++      where: {
++        OR: [
++          { whitePlayerId: userId },
++          { blackPlayerId: userId },
++          { importedById: userId, isImported: true },
++        ],
++      },
++      orderBy: { startedAt: 'desc' },
++    });
++    return rows.map((row) => this.toRecord(row as GameRow));
++  }
++
++  public async findById(id: string): Promise<HistoryRecord | null> {
++    const row = await this.prisma.game.findUnique({ where: { id } });
++    return row ? this.toRecord(row as GameRow) : null;
++  }
++
++  public async countImported(userId: string): Promise<number> {
++    return this.prisma.game.count({ where: { importedById: userId, isImported: true } });
++  }
++
++  public async countImportedBatchesSince(userId: string, since: Date): Promise<number> {
++    const batches = await this.prisma.game.groupBy({
++      by: ['importBatchId'],
++      where: {
++        importedById: userId,
++        isImported: true,
++        importBatchId: { not: null },
++        startedAt: { gte: since },
++      },
++    });
++    return batches.length;
++  }
++
++  public async saveImported(records: HistoryRecord[]): Promise<void> {
++    await this.prisma.game.createMany({ data: records.map((record) => this.toData(record)) });
++  }
++
++  private toRecord(row: GameRow): HistoryRecord {
++    const timeControl: TimeControlDto | undefined =
++      row.timeControlMinutes !== null && row.timeControlIncrementSeconds !== null
++        ? {
++            minutes: row.timeControlMinutes,
++            incrementSeconds: row.timeControlIncrementSeconds,
++          }
++        : undefined;
++
++    return {
++      id: row.id,
++      whitePlayerId: row.whitePlayerId,
++      blackPlayerId: row.blackPlayerId ?? undefined,
++      fen: row.fen,
++      status: row.status as GameStatus,
++      turn: row.turn as Color,
++      moves: (Array.isArray(row.moves) ? row.moves : []) as MoveDto[],
++      winner: (row.winner as Winner) ?? null,
++      reason: (row.reason as Reason) ?? undefined,
++      rated: row.rated,
++      timeControl,
++      whiteTimeMs: row.whitePlayerTimeMs ?? undefined,
++      blackTimeMs: row.blackPlayerTimeMs ?? undefined,
++      startedAt: row.startedAt ?? undefined,
++      finishedAt: row.finishedAt ?? undefined,
++      isImported: row.isImported,
++      importedById: row.importedById ?? undefined,
++      importBatchId: row.importBatchId ?? undefined,
++      whiteName: row.whiteName ?? undefined,
++      blackName: row.blackName ?? undefined,
++      initialFen: row.initialFen ?? undefined,
++    };
++  }
++
++  private toData(record: HistoryRecord) {
++    return {
++      id: record.id,
++      whitePlayerId: record.whitePlayerId,
++      blackPlayerId: record.blackPlayerId ?? null,
++      fen: record.fen,
++      status: record.status,
++      turn: record.turn,
++      moves: record.moves as unknown as Prisma.InputJsonValue,
++      winner: record.winner,
++      reason: record.reason ?? null,
++      rated: record.rated,
++      timeControlMinutes: record.timeControl?.minutes ?? null,
++      timeControlIncrementSeconds: record.timeControl?.incrementSeconds ?? null,
++      whitePlayerTimeMs: record.whiteTimeMs ?? null,
++      blackPlayerTimeMs: record.blackTimeMs ?? null,
++      startedAt: record.startedAt ?? null,
++      finishedAt: record.finishedAt ?? null,
++      isImported: record.isImported ?? false,
++      importedById: record.importedById ?? null,
++      importBatchId: record.importBatchId ?? null,
++      whiteName: record.whiteName ?? null,
++      blackName: record.blackName ?? null,
++      initialFen: record.initialFen ?? null,
++    };
++  }
++}
+```
+### `apps/server/src/history/presentation/dto/import-pgn.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,7 @@
++import { IsString, MaxLength } from 'class-validator';
++
++export class ImportPgnDto {
++  @IsString()
++  @MaxLength(5 * 1024 * 1024)
++  pgn!: string;
++}
+```
+### `apps/server/src/history/presentation/dto/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './history-query.dto';
++export * from './import-pgn.dto';
+```
+### `apps/server/src/history/presentation/history.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,63 @@
++import type { GameHistoryPageDto, GameImportResultDto } from '@chess/shared';
++import { Body, Controller, Get, Header, Param, Post, Query } from '@nestjs/common';
++
++import { CurrentUser, UseAuth } from '@/auth';
++import { HistoryService } from '@/history/application';
++
++import { HistoryQueryDto, ImportPgnDto } from './dto';
++import { HistoryPresenter } from './history.presenter';
++
++@UseAuth()
++@Controller('games')
++export class HistoryController {
++  constructor(private readonly history: HistoryService) {}
++
++  @Get()
++  public async list(
++    @CurrentUser('sub') userId: string,
++    @Query() query: HistoryQueryDto,
++  ): Promise<GameHistoryPageDto> {
++    const page = await this.history.list(userId, {
++      page: query.page ?? 1,
++      limit: 20,
++      result: query.result,
++      from: query.from ? new Date(query.from) : undefined,
++      to: query.to ? new Date(query.to) : undefined,
++      color: query.color,
++      opponentId: query.opponent,
++      category: query.category,
++      rated: query.rated === undefined ? undefined : query.rated === 'true',
++    });
++
++    return {
++      items: page.records.map((record) => HistoryPresenter.toItem(record, userId)),
++      total: page.total,
++      page: page.page,
++      pages: page.pages,
++      limit: page.limit,
++    };
++  }
++
++  @Post('import')
++  public import(
++    @CurrentUser('sub') userId: string,
++    @Body() body: ImportPgnDto,
++  ): Promise<GameImportResultDto> {
++    return this.history.importPgn(userId, body.pgn);
++  }
++
++  @Get(':id/pgn')
++  @Header('Content-Type', 'text/plain; charset=utf-8')
++  public exportPgn(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<string> {
++    return this.history.exportPgn(userId, id);
++  }
++
++  @Get(':id')
++  public async detail(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ) {
++    const record = await this.history.detail(userId, id);
++    return HistoryPresenter.toDetail(record, userId);
++  }
++}
+```
+### `apps/server/src/history/presentation/history.presenter.ts` — новый файл
+
+```diff
+@@ -0,0 +1,60 @@
++import type {
++  GameHistoryDetailDto,
++  GameHistoryItemDto,
++  GameStateDto,
++} from '@chess/shared';
++import { Chess } from 'chess.js';
++
++import { gameResult, viewerColor } from '@/history/application';
++import { classifyCategory, HistoryRecord } from '@/history/domain';
++
++export class HistoryPresenter {
++  public static toItem(record: HistoryRecord, viewerId: string): GameHistoryItemDto {
++    const myColor = viewerColor(record.whitePlayerId, record.blackPlayerId, viewerId) ?? 'w';
++    return {
++      id: record.id,
++      whitePlayerId: record.whitePlayerId,
++      blackPlayerId: record.blackPlayerId,
++      winner: record.winner,
++      reason: record.reason,
++      rated: record.rated,
++      timeControl: record.timeControl,
++      category: classifyCategory(record.timeControl),
++      result: gameResult(record.winner, myColor),
++      myColor,
++      whiteName: record.whiteName,
++      blackName: record.blackName,
++      isImported: record.isImported ?? false,
++      initialFen: record.initialFen,
++      plies: record.moves.length,
++      startedAt: record.startedAt?.toISOString(),
++      finishedAt: record.finishedAt?.toISOString(),
++    };
++  }
++
++  public static toDetail(record: HistoryRecord, viewerId: string): GameHistoryDetailDto {
++    return {
++      ...this.toItem(record, viewerId),
++      state: this.toState(record),
++    };
++  }
++
++  private static toState(record: HistoryRecord): GameStateDto {
++    const chess = new Chess(record.fen);
++    return {
++      id: record.id,
++      fen: record.fen,
++      turn: record.turn,
++      status: record.status,
++      isCheck: chess.isCheck(),
++      isCheckmate: chess.isCheckmate(),
++      isDraw: chess.isDraw(),
++      winner: record.winner,
++      reason: record.reason,
++      moves: record.moves,
++      whiteTimeMs: record.whiteTimeMs,
++      blackTimeMs: record.blackTimeMs,
++      serverTime: (record.finishedAt ?? new Date()).toISOString(),
++    };
++  }
++}
+```
+### `docs/history-backend-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,58 @@
++# История партий и PGN — backend (этап 3, первый срез)
++
++Согласовано 28 ноября 2026 года. Цель: отдать клиенту список своих партий, полный просмотр партии и PGN одной партии. Импорт и массовый экспорт в срез не входят.
++
++## Границы
++
++- Входит: Prisma-чтение `games`, категория по контролю времени, `GET /api/v1/games`, `GET /api/v1/games/:id`, `GET /api/v1/games/:id/pgn`.
++- Не входит: импорт файлов и текста, экспорт по фильтру/всем, рейтинги до/после, бот, поля импорта, публичные профили, друзья.
++- Схема БД не меняется: рейтингов и бота ещё нет, выдумывать значения запрещено.
++
++## Архитектура
++
++Новый модуль `history` в слоях `domain / application / infrastructure / presentation`, зарегистрированный в `AppModule` рядом с `game` и `room`.
++
++- `domain`: чистая классификация категории и интерфейс read-only репозитория; Prisma и Nest не импортируются.
++- `application`: `HistoryService` (фильтры, пагинация, проверка доступа, вызов сериализатора), port `IUserClient` для имён игроков и проверки друзей, сериализатор PGN.
++- `infrastructure`: `PrismaHistoryRepository` читает таблицу `games` без внешних ключей; `MonolithUserClient` читает `users` и пока считает всех недрузьями.
++- `presentation`: DTO запроса с `class-validator`, presenter ответов, контроллер под `UseAuth`; `userId` только из токена.
++
++## Данные
++
++- Категория из контроля времени: `T = minutes * 60 + incrementSeconds * 40`; `T < 180` — bullet, `T < 600` — blitz, иначе rapid. Без контроля времени — rapid не назначается, категория `null`.
++- Результат относительно зрителя: `win` / `loss` / `draw`; определяется из `winner` и цвета зрителя.
++- Фильтры: результат, даты `from`/`to` по `startedAt`, цвет зрителя, id соперника, категория, рейтинговость. Сортировка — по дате начала, новые первыми. Страница фиксирована в 20 партий.
++- `shortcut`: фильтрация и пагинация выполняются в памяти сервиса; перевести на SQL-предикаты при росте истории.
++
++## Доступ
++
++- Владелец (белые или чёрные) видит партию и PGN.
++- Друг может просматривать историю, кроме импортированных партий; импорт в этом срезе не существует.
++- `IUserClient.isFriend(viewerId, ownerId)` пока возвращает `false` — подсистема друзей появится в этапе 4. Чужая партия — `404`, а не `403`, чтобы не раскрывать существование.
++
++## Ошибки
++
++- Невалидные параметры запроса — `400` через `ValidationPipe`.
++- Партия не найдена или не доступна — `NotFoundException`.
++- Экспорт отменённой партии (`reason === 'aborted'`) — `BadRequestException` с кодом `PGN_ABORTED_NOT_EXPORTABLE`.
++- Доменные ошибки на границе превращаются в HTTP-исключения; сырой 500 не отдаётся.
++
++## PGN
++
++Теги: `Event`, `Site`, `Date`, `Round`, `White`, `Black`, `Result`, `TimeControl`, `Termination`, `TerminationCode`. Тег `Elo` не пишется, пока рейтингов нет. Стартовая позиция восстанавливается откатом ходов от финального FEN; если она не стандартная, добавляются `SetUp` и `FEN`. Каждый ход сопровождается комментарием `{[%clk h:mm:ss]}` с остатком времени ходившего игрока. Стартовая FEN в базе не хранится: она восстанавливается проигрыванием ходов от стандартной позиции; если восстановить нельзя, теги `SetUp`/`FEN` не пишутся, а не выдумываются.
++
++## Импорт PGN (второй срез)
++
++Добавлены поля `isImported`, `importedById`, `importBatchId`, `whiteName`, `blackName`, `initialFen`: без них нельзя отличить импорт, ограничить доступ владельцем, посчитать батчи и напечатать корректные теги.
++
++- `POST /api/v1/games/import` принимает текст PGN до 5 МБ (файл клиент читает и шлёт тем же текстом).
++- Лимиты: 100 партий за вызов, 5 батчей в час, 1000 импортированных партий на игрока.
++- Ошибка указывает номер партии и номер хода; `Variant` кроме Standard отклоняется.
++- Импорт виден только владельцу, не идёт в рейтинг и статистику; `initialFen` тоже используется экспортом PGN.
++
++## Тесты
++
++- Классификатор категории на границах 180 и 600 секунд.
++- Сериализатор PGN: теги, результат, комментарии времени, нестандартная стартовая позиция, отмена.
++- Сервис: фильтры, пагинация, доступ владельца/друга/чужих, `404` и отмена.
++- Проверки: `pnpm --filter @chess/server test`, `pnpm lint`, `pnpm --filter @chess/server build`.
+```
+### `packages/shared/src/types/history.ts` — новый файл
+
+```diff
+@@ -0,0 +1,41 @@
++import type { Color, GameStateDto, Reason, TimeControlDto, Winner } from './chess';
++
++export type GameCategory = 'bullet' | 'blitz' | 'rapid';
++export type GameResult = 'win' | 'loss' | 'draw';
++
++export interface GameHistoryItemDto {
++  id: string;
++  whitePlayerId: string;
++  blackPlayerId?: string;
++  winner: Winner;
++  reason?: Reason;
++  rated: boolean;
++  timeControl?: TimeControlDto;
++  category?: GameCategory;
++  result: GameResult;
++  myColor: Color;
++  whiteName?: string;
++  blackName?: string;
++  isImported: boolean;
++  initialFen?: string;
++  plies: number;
++  startedAt?: string;
++  finishedAt?: string;
++}
++
++export interface GameHistoryDetailDto extends GameHistoryItemDto {
++  state: GameStateDto;
++}
++
++export interface GameImportResultDto {
++  imported: number;
++  total: number;
++}
++
++export interface GameHistoryPageDto {
++  items: GameHistoryItemDto[];
++  total: number;
++  page: number;
++  pages: number;
++  limit: number;
++}
+```
+
+## 2026-11-28 — История партий и PGN на backend (этап 3, первый срез)
+
+Новый модуль `history`: список своих партий по 20 на страницу с фильтрами, полный просмотр партии и экспорт PGN одной партии. Схема БД не менялась; категория считается из контроля времени, друзья пока не пускаются (подсистема появится в этапе 4). Дизайн зафиксирован в `docs/history-backend-design.md`.
+
+Проверки: `pnpm --filter @chess/server test` — 132/132 (новых 9), `typecheck`, `build`, `pnpm lint` — без ошибок; клиентские `typecheck` и `build` после новых типов `@chess/shared` — без ошибок. Структура `apps/server/src/history` сверена: слои, баррели, каталоги до 7 файлов.
+
+### `apps/server/src/app.module.ts` — изменён
+
+```diff
+@@ -6,6 +6,7 @@ import { AppController } from '@/app.controller';
+ import { AppService } from '@/app.service';
+ import { AuthModule } from '@/auth';
+ import { GameModule } from '@/game';
++import { HistoryModule } from '@/history';
+ import { RoomModule } from '@/room';
+ import { appConfig } from '@/shared/config';
+ import { SharedModule } from '@/shared/shared.module';
+@@ -21,6 +22,7 @@ import { SharedModule } from '@/shared/shared.module';
+     AuthModule,
+     GameModule,
+     RoomModule,
++    HistoryModule,
+   ],
+   controllers: [AppController],
+   providers: [AppService],
+```
+### `apps/server/src/history/application/constants.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export const HISTORY_REPOSITORY = Symbol('HISTORY_REPOSITORY');
++export const USER_CLIENT = Symbol('USER_CLIENT');
+```
+### `apps/server/src/history/application/history.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,109 @@
++import { NotFoundException } from '@nestjs/common';
++
++import type { HistoryRecord, IHistoryRepository } from '@/history/domain';
++
++import { HistoryService } from './history.service';
++import type { IUserClient } from './user-client.interface';
++
++function makeRecord(id: string, overrides: Partial<HistoryRecord> = {}): HistoryRecord {
++  return {
++    id,
++    whitePlayerId: 'u1',
++    blackPlayerId: 'u2',
++    fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
++    status: 'finished',
++    turn: 'w',
++    moves: [],
++    winner: 'w',
++    rated: true,
++    timeControl: { minutes: 5, incrementSeconds: 3 },
++    startedAt: new Date('2026-11-28T12:00:00.000Z'),
++    ...overrides,
++  };
++}
++
++class FakeRepository implements IHistoryRepository {
++  constructor(private readonly records: HistoryRecord[]) {}
++
++  public async findByPlayer(userId: string): Promise<HistoryRecord[]> {
++    return this.records.filter(
++      (record) => record.whitePlayerId === userId || record.blackPlayerId === userId,
++    );
++  }
++
++  public async findById(id: string): Promise<HistoryRecord | null> {
++    return this.records.find((record) => record.id === id) ?? null;
++  }
++}
++
++class FakeUsers implements IUserClient {
++  public friend = false;
++
++  public async displayNames(ids: string[]): Promise<Record<string, string>> {
++    return Object.fromEntries(ids.map((id) => [id, `name-${id}`]));
++  }
++
++  public async isFriend(): Promise<boolean> {
++    return this.friend;
++  }
++}
++
++describe('HistoryService', () => {
++  const records = [
++    makeRecord('win', { startedAt: new Date('2026-11-28T12:00:00.000Z') }),
++    makeRecord('loss', {
++      winner: 'b',
++      timeControl: { minutes: 1, incrementSeconds: 0 },
++      startedAt: new Date('2026-11-27T12:00:00.000Z'),
++    }),
++    makeRecord('draw', {
++      winner: 'draw',
++      timeControl: undefined,
++      rated: false,
++      startedAt: new Date('2026-11-26T12:00:00.000Z'),
++    }),
++  ];
++  const users = new FakeUsers();
++  const service = new HistoryService(new FakeRepository(records), users);
++
++  it('Фильтрует по категории и результату и отдаёт страницу', async () => {
++    const page = await service.list('u1', {
++      page: 1,
++      limit: 20,
++      category: 'bullet',
++      result: 'loss',
++    });
++
++    expect(page.total).toBe(1);
++    expect(page.records.map((record) => record.id)).toEqual(['loss']);
++  });
++
++  it('Не отдаёт партии другим игрокам', async () => {
++    await expect(service.detail('u3', 'win')).rejects.toBeInstanceOf(NotFoundException);
++  });
++
++  it('Пускает друга, когда подсистема друзей его подтверждает', async () => {
++    users.friend = true;
++    await expect(service.detail('u3', 'win')).resolves.toMatchObject({ id: 'win' });
++    users.friend = false;
++  });
++
++  it('Отказывает в PGN для отменённой партии', async () => {
++    const aborted = new HistoryService(
++      new FakeRepository([makeRecord('aborted', { reason: 'aborted' })]),
++      users,
++    );
++
++    await expect(aborted.exportPgn('u1', 'aborted')).rejects.toMatchObject({
++      response: { code: 'PGN_ABORTED_NOT_EXPORTABLE' },
++    });
++  });
++
++  it('Экспортирует PGN с именами игроков', async () => {
++    const pgn = await service.exportPgn('u1', 'win');
++
++    expect(pgn).toContain('[White "name-u1"]');
++    expect(pgn).toContain('[Black "name-u2"]');
++    expect(pgn).toContain('[Result "1-0"]');
++  });
++});
+```
+### `apps/server/src/history/application/history.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,104 @@
++import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
++
++import { classifyCategory, HistoryRecord, IHistoryRepository } from '@/history/domain';
++
++import { HISTORY_REPOSITORY, USER_CLIENT } from './constants';
++import { gameResult, HistoryFilters, viewerColor } from './history.types';
++import { toPgn } from './pgn';
++import type { IUserClient } from './user-client.interface';
++
++export interface HistoryPage {
++  records: HistoryRecord[];
++  total: number;
++  page: number;
++  pages: number;
++  limit: number;
++}
++
++@Injectable()
++export class HistoryService {
++  constructor(
++    @Inject(HISTORY_REPOSITORY)
++    private readonly repository: IHistoryRepository,
++    @Inject(USER_CLIENT)
++    private readonly users: IUserClient,
++  ) {}
++
++  public async list(userId: string, filters: HistoryFilters): Promise<HistoryPage> {
++    const all = await this.repository.findByPlayer(userId);
++    const matches = all.filter((record) => this.matches(record, userId, filters));
++    matches.sort(
++      (a, b) => (b.startedAt?.getTime() ?? 0) - (a.startedAt?.getTime() ?? 0),
++    );
++
++    const total = matches.length;
++    const pages = Math.max(1, Math.ceil(total / filters.limit));
++    const page = Math.min(Math.max(1, filters.page), pages);
++
++    return {
++      records: matches.slice((page - 1) * filters.limit, page * filters.limit),
++      total,
++      page,
++      pages,
++      limit: filters.limit,
++    };
++  }
++
++  public async detail(userId: string, id: string): Promise<HistoryRecord> {
++    return this.accessible(userId, id);
++  }
++
++  public async exportPgn(userId: string, id: string): Promise<string> {
++    const record = await this.accessible(userId, id);
++    if (record.reason === 'aborted') {
++      throw new BadRequestException({
++        code: 'PGN_ABORTED_NOT_EXPORTABLE',
++        message: 'Aborted games cannot be exported to PGN',
++      });
++    }
++
++    const playerIds = [record.whitePlayerId, record.blackPlayerId].filter(
++      (id): id is string => Boolean(id),
++    );
++    const names = await this.users.displayNames(playerIds);
++    return toPgn(record, {
++      white: names[record.whitePlayerId] ?? record.whitePlayerId,
++      black: record.blackPlayerId
++        ? (names[record.blackPlayerId] ?? record.blackPlayerId)
++        : '?',
++    });
++  }
++
++  private matches(record: HistoryRecord, userId: string, filters: HistoryFilters): boolean {
++    const myColor = viewerColor(record.whitePlayerId, record.blackPlayerId, userId);
++    if (!myColor) return false;
++    if (filters.result && gameResult(record.winner, myColor) !== filters.result) return false;
++    if (filters.color && myColor !== filters.color) return false;
++    if (
++      filters.opponentId &&
++      record.whitePlayerId !== filters.opponentId &&
++      record.blackPlayerId !== filters.opponentId
++    ) {
++      return false;
++    }
++    if (filters.category && classifyCategory(record.timeControl) !== filters.category) {
++      return false;
++    }
++    if (filters.rated !== undefined && record.rated !== filters.rated) return false;
++
++    const started = (record.startedAt ?? record.finishedAt)?.getTime();
++    if (filters.from && (!started || started < filters.from.getTime())) return false;
++    if (filters.to && (!started || started > filters.to.getTime())) return false;
++    return true;
++  }
++
++  private async accessible(userId: string, id: string): Promise<HistoryRecord> {
++    const record = await this.repository.findById(id);
++    if (!record) throw new NotFoundException(`Game not found: ${id}`);
++
++    if (viewerColor(record.whitePlayerId, record.blackPlayerId, userId)) return record;
++    // Друзья появятся в этапе 4; до этого историю видит только владелец.
++    if (await this.users.isFriend(userId, record.whitePlayerId)) return record;
++    throw new NotFoundException(`Game not found: ${id}`);
++  }
++}
+```
+### `apps/server/src/history/application/history.types.ts` — новый файл
+
+```diff
+@@ -0,0 +1,29 @@
++import type { Color, GameCategory, GameResult } from '@chess/shared';
++
++export interface HistoryFilters {
++  page: number;
++  limit: number;
++  result?: GameResult;
++  from?: Date;
++  to?: Date;
++  color?: Color;
++  opponentId?: string;
++  category?: GameCategory;
++  rated?: boolean;
++}
++
++export function viewerColor(
++  whitePlayerId: string,
++  blackPlayerId: string | undefined,
++  viewerId: string,
++): Color | undefined {
++  if (whitePlayerId === viewerId) return 'w';
++  if (blackPlayerId === viewerId) return 'b';
++  return undefined;
++}
++
++export function gameResult(winner: string | null, myColor: Color): GameResult {
++  if (winner === 'draw') return 'draw';
++  if (!winner) return 'loss';
++  return winner === myColor ? 'win' : 'loss';
++}
+```
+### `apps/server/src/history/application/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,5 @@
++export * from './constants';
++export * from './history.service';
++export * from './history.types';
++export * from './pgn';
++export * from './user-client.interface';
+```
+### `apps/server/src/history/application/pgn.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,66 @@
++import type { HistoryRecord } from '@/history/domain';
++
++import { toPgn } from './pgn';
++
++function record(overrides: Partial<HistoryRecord> = {}): HistoryRecord {
++  return {
++    id: 'game-1',
++    whitePlayerId: 'u1',
++    blackPlayerId: 'u2',
++    fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 3 2',
++    status: 'finished',
++    turn: 'b',
++    moves: [
++      {
++        halfmove: 1,
++        from: 'e2',
++        to: 'e4',
++        san: 'e4',
++        uci: 'e2e4',
++        fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
++        whiteTimeMs: 297_000,
++      },
++      {
++        halfmove: 2,
++        from: 'e7',
++        to: 'e5',
++        san: 'e5',
++        uci: 'e7e5',
++        fenAfter: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2',
++        blackTimeMs: 177_000,
++      },
++    ],
++    winner: 'w',
++    reason: 'checkmate',
++    rated: true,
++    timeControl: { minutes: 5, incrementSeconds: 3 },
++    startedAt: new Date('2026-11-28T12:00:00.000Z'),
++    finishedAt: new Date('2026-11-28T12:04:00.000Z'),
++    ...overrides,
++  };
++}
++
++describe('toPgn', () => {
++  it('Пишет теги, результат и остаток времени в комментариях', () => {
++    const pgn = toPgn(record(), { white: 'Alice', black: 'Bob' });
++
++    expect(pgn).toContain('[White "Alice"]');
++    expect(pgn).toContain('[Black "Bob"]');
++    expect(pgn).toContain('[Date "2026.11.28"]');
++    expect(pgn).toContain('[Result "1-0"]');
++    expect(pgn).toContain('[TimeControl "300+3"]');
++    expect(pgn).toContain('[TerminationCode "checkmate"]');
++    expect(pgn).toContain('1. e4 {[%clk 0:04:57]} e5 {[%clk 0:02:57]}');
++    expect(pgn).not.toContain('[SetUp');
++  });
++
++  it('Не выдумывает SetUp/FEN, если стартовая позиция неизвестна', () => {
++    const pgn = toPgn(
++      record({ fen: '8/8/8/8/8/8/8/K6k w - - 0 1', moves: [], reason: undefined }),
++      { white: 'Alice', black: 'Bob' },
++    );
++
++    expect(pgn).not.toContain('[SetUp');
++    expect(pgn).not.toContain('[FEN');
++  });
++});
+```
+### `apps/server/src/history/application/pgn.ts` — новый файл
+
+```diff
+@@ -0,0 +1,112 @@
++import { Chess } from 'chess.js';
++
++import type { HistoryRecord } from '@/history/domain';
++
++export interface PgnNames {
++  white: string;
++  black: string;
++}
++
++const TERMINATION: Record<string, string> = {
++  checkmate: 'Checkmate',
++  resignation: 'Resignation',
++  timeout: 'Time forfeiture',
++  draw_agreement: 'Draw by agreement',
++  aborted: 'Aborted',
++  abandonment: 'Abandoned game',
++  administrative: 'Administrative',
++  inactivity: 'Inactivity',
++  stalemate: 'Stalemate',
++  repetition: 'Threefold repetition',
++  fifty_moves: 'Fifty-move rule',
++  insufficient_material: 'Insufficient material',
++};
++
++function escapeTag(value: string): string {
++  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
++}
++
++function formatClock(ms: number | undefined): string {
++  const total = Math.max(0, Math.ceil((ms ?? 0) / 1000));
++  const hours = Math.floor(total / 3600);
++  const minutes = Math.floor((total % 3600) / 60);
++  const seconds = total % 60;
++  const pad = (value: number) => String(value).padStart(2, '0');
++  return `${hours}:${pad(minutes)}:${pad(seconds)}`;
++}
++
++function resultTag(record: HistoryRecord): string {
++  if (record.winner === 'w') return '1-0';
++  if (record.winner === 'b') return '0-1';
++  if (record.winner === 'draw') return '1/2-1/2';
++  return '*';
++}
++
++function wrapMovetext(tokens: string[]): string[] {
++  const lines: string[] = [];
++  let line = '';
++  for (const token of tokens) {
++    if (line.length + token.length + 1 > 80 && line) {
++      lines.push(line.trimEnd());
++      line = '';
++    }
++    line += `${token} `;
++  }
++  if (line.trim()) lines.push(line.trimEnd());
++  return lines;
++}
++
++export function toPgn(record: HistoryRecord, names: PgnNames): string {
++  const date = (record.startedAt ?? record.finishedAt ?? new Date())
++    .toISOString()
++    .slice(0, 10)
++    .replace(/-/g, '.');
++  const tags = [
++    '[Event "Chess Application"]',
++    '[Site "Chess Application"]',
++    `[Date "${date}"]`,
++    '[Round "1"]',
++    `[White "${escapeTag(names.white)}"]`,
++    `[Black "${escapeTag(names.black)}"]`,
++    `[Result "${resultTag(record)}"]`,
++  ];
++
++  if (record.timeControl) {
++    tags.push(
++      `[TimeControl "${record.timeControl.minutes * 60}+${record.timeControl.incrementSeconds}"]`,
++    );
++  }
++  if (record.reason) {
++    tags.push(
++      `[Termination "${escapeTag(TERMINATION[record.reason] ?? record.reason)}"]`,
++      `[TerminationCode "${record.reason}"]`,
++    );
++  }
++
++  // shortcut: стартовая FEN не хранится; восстанавливаем её проигрыванием ходов
++  // от стандартной позиции и не пишем SetUp/FEN, если сделать это нельзя.
++  const replay = new Chess();
++  let startFen: string | undefined = replay.fen();
++  for (const move of record.moves) {
++    try {
++      replay.move({ from: move.from, to: move.to, promotion: move.promotion });
++    } catch {
++      startFen = undefined;
++      break;
++    }
++  }
++  if (startFen && replay.fen() !== record.fen) startFen = undefined;
++  if (startFen && startFen !== new Chess().fen()) {
++    tags.push('[SetUp "1"]', `[FEN "${startFen}"]`);
++  }
++
++  const tokens: string[] = [];
++  record.moves.forEach((move, index) => {
++    if (index % 2 === 0) tokens.push(`${Math.floor(index / 2) + 1}.`);
++    tokens.push(move.san);
++    const clock = index % 2 === 0 ? move.whiteTimeMs : move.blackTimeMs;
++    if (clock !== undefined) tokens.push(`{[%clk ${formatClock(clock)}]}`);
++  });
++
++  return [...tags, '', ...wrapMovetext(tokens), ''].join('\n');
++}
+```
+### `apps/server/src/history/application/user-client.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,4 @@
++export interface IUserClient {
++  displayNames(userIds: string[]): Promise<Record<string, string>>;
++  isFriend(viewerId: string, ownerId: string): Promise<boolean>;
++}
+```
+### `apps/server/src/history/domain/history-record.ts` — новый файл
+
+```diff
+@@ -0,0 +1,26 @@
++import type {
++  Color,
++  GameStatus,
++  MoveDto,
++  Reason,
++  TimeControlDto,
++  Winner,
++} from '@chess/shared';
++
++export interface HistoryRecord {
++  id: string;
++  whitePlayerId: string;
++  blackPlayerId?: string;
++  fen: string;
++  status: GameStatus;
++  turn: Color;
++  moves: MoveDto[];
++  winner: Winner;
++  reason?: Reason;
++  rated: boolean;
++  timeControl?: TimeControlDto;
++  whiteTimeMs?: number;
++  blackTimeMs?: number;
++  startedAt?: Date;
++  finishedAt?: Date;
++}
+```
+### `apps/server/src/history/domain/history.repository.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,6 @@
++import type { HistoryRecord } from './history-record';
++
++export interface IHistoryRepository {
++  findByPlayer(userId: string): Promise<HistoryRecord[]>;
++  findById(id: string): Promise<HistoryRecord | null>;
++}
+```
+### `apps/server/src/history/domain/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './history.repository.interface';
++export * from './history-record';
++export * from './value-objects';
+```
+### `apps/server/src/history/domain/value-objects/game-category.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,17 @@
++import { classifyCategory } from './game-category';
++
++describe('classifyCategory', () => {
++  it('Возвращает undefined без контроля времени', () => {
++    expect(classifyCategory()).toBeUndefined();
++  });
++
++  it('Разделяет категории на границах 180 и 600 секунд', () => {
++    expect(classifyCategory({ minutes: 1, incrementSeconds: 0 })).toBe('bullet');
++    expect(classifyCategory({ minutes: 2, incrementSeconds: 1 })).toBe('bullet');
++    expect(classifyCategory({ minutes: 1, incrementSeconds: 3 })).toBe('blitz');
++    expect(classifyCategory({ minutes: 3, incrementSeconds: 0 })).toBe('blitz');
++    expect(classifyCategory({ minutes: 9, incrementSeconds: 1 })).toBe('blitz');
++    expect(classifyCategory({ minutes: 9, incrementSeconds: 2 })).toBe('rapid');
++    expect(classifyCategory({ minutes: 10, incrementSeconds: 0 })).toBe('rapid');
++  });
++});
+```
+### `apps/server/src/history/domain/value-objects/game-category.ts` — новый файл
+
+```diff
+@@ -0,0 +1,10 @@
++import type { GameCategory, TimeControlDto } from '@chess/shared';
++
++export function classifyCategory(timeControl?: TimeControlDto): GameCategory | undefined {
++  if (!timeControl) return undefined;
++
++  const seconds = timeControl.minutes * 60 + timeControl.incrementSeconds * 40;
++  if (seconds < 180) return 'bullet';
++  if (seconds < 600) return 'blitz';
++  return 'rapid';
++}
+```
+### `apps/server/src/history/domain/value-objects/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './game-category';
+```
+### `apps/server/src/history/history.module.ts` — новый файл
+
+```diff
+@@ -0,0 +1,20 @@
++import { Module } from '@nestjs/common';
++
++import {
++  HISTORY_REPOSITORY,
++  HistoryService,
++  USER_CLIENT,
++} from '@/history/application';
++import { MonolithUserClient, PrismaHistoryRepository } from '@/history/infrastructure';
++import { HistoryController } from '@/history/presentation';
++
++@Module({
++  controllers: [HistoryController],
++  providers: [
++    HistoryService,
++    { provide: HISTORY_REPOSITORY, useClass: PrismaHistoryRepository },
++    { provide: USER_CLIENT, useClass: MonolithUserClient },
++  ],
++  exports: [HistoryService],
++})
++export class HistoryModule {}
+```
+### `apps/server/src/history/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './history.module';
+```
+### `apps/server/src/history/infrastructure/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './monolith-user.client';
++export * from './prisma-history.repository';
+```
+### `apps/server/src/history/infrastructure/monolith-user.client.ts` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++import { Injectable } from '@nestjs/common';
++
++import type { IUserClient } from '@/history/application';
++import { PrismaService } from '@/shared/infrastructure';
++
++@Injectable()
++export class MonolithUserClient implements IUserClient {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async displayNames(userIds: string[]): Promise<Record<string, string>> {
++    const users = await this.prisma.user.findMany({
++      where: { id: { in: userIds } },
++      select: { id: true, username: true },
++    });
++    return Object.fromEntries(users.map((user) => [user.id, user.username]));
++  }
++
++  public async isFriend(): Promise<boolean> {
++    // shortcut: друзей ещё нет (этап 4); пока историю видит только владелец.
++    return false;
++  }
++}
+```
+### `apps/server/src/history/infrastructure/prisma-history.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,68 @@
++import { Color, GameStatus, MoveDto, Reason, TimeControlDto, Winner } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import { HistoryRecord, IHistoryRepository } from '@/history/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++@Injectable()
++export class PrismaHistoryRepository implements IHistoryRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findByPlayer(userId: string): Promise<HistoryRecord[]> {
++    const rows = await this.prisma.game.findMany({
++      where: { OR: [{ whitePlayerId: userId }, { blackPlayerId: userId }] },
++      orderBy: { startedAt: 'desc' },
++    });
++    return rows.map((row) => this.toRecord(row));
++  }
++
++  public async findById(id: string): Promise<HistoryRecord | null> {
++    const row = await this.prisma.game.findUnique({ where: { id } });
++    return row ? this.toRecord(row) : null;
++  }
++
++  private toRecord(row: {
++    id: string;
++    whitePlayerId: string;
++    blackPlayerId: string | null;
++    fen: string;
++    status: string;
++    turn: string;
++    moves: unknown;
++    winner: string | null;
++    reason: string | null;
++    rated: boolean;
++    timeControlMinutes: number | null;
++    timeControlIncrementSeconds: number | null;
++    whitePlayerTimeMs: number | null;
++    blackPlayerTimeMs: number | null;
++    startedAt: Date | null;
++    finishedAt: Date | null;
++  }): HistoryRecord {
++    const timeControl: TimeControlDto | undefined =
++      row.timeControlMinutes !== null && row.timeControlIncrementSeconds !== null
++        ? {
++            minutes: row.timeControlMinutes,
++            incrementSeconds: row.timeControlIncrementSeconds,
++          }
++        : undefined;
++
++    return {
++      id: row.id,
++      whitePlayerId: row.whitePlayerId,
++      blackPlayerId: row.blackPlayerId ?? undefined,
++      fen: row.fen,
++      status: row.status as GameStatus,
++      turn: row.turn as Color,
++      moves: (Array.isArray(row.moves) ? row.moves : []) as MoveDto[],
++      winner: (row.winner as Winner) ?? null,
++      reason: (row.reason as Reason) ?? undefined,
++      rated: row.rated,
++      timeControl,
++      whiteTimeMs: row.whitePlayerTimeMs ?? undefined,
++      blackTimeMs: row.blackPlayerTimeMs ?? undefined,
++      startedAt: row.startedAt ?? undefined,
++      finishedAt: row.finishedAt ?? undefined,
++    };
++  }
++}
+```
+### `apps/server/src/history/presentation/dto/history-query.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,40 @@
++import type { Color, GameCategory, GameResult } from '@chess/shared';
++import { Type } from 'class-transformer';
++import { IsDateString, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
++
++export class HistoryQueryDto {
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(1)
++  @Max(1000)
++  page?: number;
++
++  @IsOptional()
++  @IsIn(['win', 'loss', 'draw'])
++  result?: GameResult;
++
++  @IsOptional()
++  @IsDateString()
++  from?: string;
++
++  @IsOptional()
++  @IsDateString()
++  to?: string;
++
++  @IsOptional()
++  @IsIn(['w', 'b'])
++  color?: Color;
++
++  @IsOptional()
++  @IsString()
++  opponent?: string;
++
++  @IsOptional()
++  @IsIn(['bullet', 'blitz', 'rapid'])
++  category?: GameCategory;
++
++  @IsOptional()
++  @IsIn(['true', 'false'])
++  rated?: string;
++}
+```
+### `apps/server/src/history/presentation/dto/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './history-query.dto';
+```
+### `apps/server/src/history/presentation/history.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,55 @@
++import type { GameHistoryPageDto } from '@chess/shared';
++import { Controller, Get, Header, Param, Query } from '@nestjs/common';
++
++import { CurrentUser, UseAuth } from '@/auth';
++import { HistoryService } from '@/history/application';
++
++import { HistoryQueryDto } from './dto';
++import { HistoryPresenter } from './history.presenter';
++
++@UseAuth()
++@Controller('games')
++export class HistoryController {
++  constructor(private readonly history: HistoryService) {}
++
++  @Get()
++  public async list(
++    @CurrentUser('sub') userId: string,
++    @Query() query: HistoryQueryDto,
++  ): Promise<GameHistoryPageDto> {
++    const page = await this.history.list(userId, {
++      page: query.page ?? 1,
++      limit: 20,
++      result: query.result,
++      from: query.from ? new Date(query.from) : undefined,
++      to: query.to ? new Date(query.to) : undefined,
++      color: query.color,
++      opponentId: query.opponent,
++      category: query.category,
++      rated: query.rated === undefined ? undefined : query.rated === 'true',
++    });
++
++    return {
++      items: page.records.map((record) => HistoryPresenter.toItem(record, userId)),
++      total: page.total,
++      page: page.page,
++      pages: page.pages,
++      limit: page.limit,
++    };
++  }
++
++  @Get(':id/pgn')
++  @Header('Content-Type', 'text/plain; charset=utf-8')
++  public exportPgn(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<string> {
++    return this.history.exportPgn(userId, id);
++  }
++
++  @Get(':id')
++  public async detail(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ) {
++    const record = await this.history.detail(userId, id);
++    return HistoryPresenter.toDetail(record, userId);
++  }
++}
+```
+### `apps/server/src/history/presentation/history.presenter.ts` — новый файл
+
+```diff
+@@ -0,0 +1,56 @@
++import type {
++  GameHistoryDetailDto,
++  GameHistoryItemDto,
++  GameStateDto,
++} from '@chess/shared';
++import { Chess } from 'chess.js';
++
++import { gameResult, viewerColor } from '@/history/application';
++import { classifyCategory, HistoryRecord } from '@/history/domain';
++
++export class HistoryPresenter {
++  public static toItem(record: HistoryRecord, viewerId: string): GameHistoryItemDto {
++    const myColor = viewerColor(record.whitePlayerId, record.blackPlayerId, viewerId) ?? 'w';
++    return {
++      id: record.id,
++      whitePlayerId: record.whitePlayerId,
++      blackPlayerId: record.blackPlayerId,
++      winner: record.winner,
++      reason: record.reason,
++      rated: record.rated,
++      timeControl: record.timeControl,
++      category: classifyCategory(record.timeControl),
++      result: gameResult(record.winner, myColor),
++      myColor,
++      plies: record.moves.length,
++      startedAt: record.startedAt?.toISOString(),
++      finishedAt: record.finishedAt?.toISOString(),
++    };
++  }
++
++  public static toDetail(record: HistoryRecord, viewerId: string): GameHistoryDetailDto {
++    return {
++      ...this.toItem(record, viewerId),
++      state: this.toState(record),
++    };
++  }
++
++  private static toState(record: HistoryRecord): GameStateDto {
++    const chess = new Chess(record.fen);
++    return {
++      id: record.id,
++      fen: record.fen,
++      turn: record.turn,
++      status: record.status,
++      isCheck: chess.isCheck(),
++      isCheckmate: chess.isCheckmate(),
++      isDraw: chess.isDraw(),
++      winner: record.winner,
++      reason: record.reason,
++      moves: record.moves,
++      whiteTimeMs: record.whiteTimeMs,
++      blackTimeMs: record.blackTimeMs,
++      serverTime: (record.finishedAt ?? new Date()).toISOString(),
++    };
++  }
++}
+```
+### `apps/server/src/history/presentation/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './dto';
++export * from './history.controller';
++export * from './history.presenter';
+```
+### `docs/history-backend-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,49 @@
++# История партий и PGN — backend (этап 3, первый срез)
++
++Согласовано 28 ноября 2026 года. Цель: отдать клиенту список своих партий, полный просмотр партии и PGN одной партии. Импорт и массовый экспорт в срез не входят.
++
++## Границы
++
++- Входит: Prisma-чтение `games`, категория по контролю времени, `GET /api/v1/games`, `GET /api/v1/games/:id`, `GET /api/v1/games/:id/pgn`.
++- Не входит: импорт файлов и текста, экспорт по фильтру/всем, рейтинги до/после, бот, поля импорта, публичные профили, друзья.
++- Схема БД не меняется: рейтингов и бота ещё нет, выдумывать значения запрещено.
++
++## Архитектура
++
++Новый модуль `history` в слоях `domain / application / infrastructure / presentation`, зарегистрированный в `AppModule` рядом с `game` и `room`.
++
++- `domain`: чистая классификация категории и интерфейс read-only репозитория; Prisma и Nest не импортируются.
++- `application`: `HistoryService` (фильтры, пагинация, проверка доступа, вызов сериализатора), port `IUserClient` для имён игроков и проверки друзей, сериализатор PGN.
++- `infrastructure`: `PrismaHistoryRepository` читает таблицу `games` без внешних ключей; `MonolithUserClient` читает `users` и пока считает всех недрузьями.
++- `presentation`: DTO запроса с `class-validator`, presenter ответов, контроллер под `UseAuth`; `userId` только из токена.
++
++## Данные
++
++- Категория из контроля времени: `T = minutes * 60 + incrementSeconds * 40`; `T < 180` — bullet, `T < 600` — blitz, иначе rapid. Без контроля времени — rapid не назначается, категория `null`.
++- Результат относительно зрителя: `win` / `loss` / `draw`; определяется из `winner` и цвета зрителя.
++- Фильтры: результат, даты `from`/`to` по `startedAt`, цвет зрителя, id соперника, категория, рейтинговость. Сортировка — по дате начала, новые первыми. Страница фиксирована в 20 партий.
++- `shortcut`: фильтрация и пагинация выполняются в памяти сервиса; перевести на SQL-предикаты при росте истории.
++
++## Доступ
++
++- Владелец (белые или чёрные) видит партию и PGN.
++- Друг может просматривать историю, кроме импортированных партий; импорт в этом срезе не существует.
++- `IUserClient.isFriend(viewerId, ownerId)` пока возвращает `false` — подсистема друзей появится в этапе 4. Чужая партия — `404`, а не `403`, чтобы не раскрывать существование.
++
++## Ошибки
++
++- Невалидные параметры запроса — `400` через `ValidationPipe`.
++- Партия не найдена или не доступна — `NotFoundException`.
++- Экспорт отменённой партии (`reason === 'aborted'`) — `BadRequestException` с кодом `PGN_ABORTED_NOT_EXPORTABLE`.
++- Доменные ошибки на границе превращаются в HTTP-исключения; сырой 500 не отдаётся.
++
++## PGN
++
++Теги: `Event`, `Site`, `Date`, `Round`, `White`, `Black`, `Result`, `TimeControl`, `Termination`, `TerminationCode`. Тег `Elo` не пишется, пока рейтингов нет. Стартовая позиция восстанавливается откатом ходов от финального FEN; если она не стандартная, добавляются `SetUp` и `FEN`. Каждый ход сопровождается комментарием `{[%clk h:mm:ss]}` с остатком времени ходившего игрока. Стартовая FEN в базе не хранится: она восстанавливается проигрыванием ходов от стандартной позиции; если восстановить нельзя, теги `SetUp`/`FEN` не пишутся, а не выдумываются.
++
++## Тесты
++
++- Классификатор категории на границах 180 и 600 секунд.
++- Сериализатор PGN: теги, результат, комментарии времени, нестандартная стартовая позиция, отмена.
++- Сервис: фильтры, пагинация, доступ владельца/друга/чужих, `404` и отмена.
++- Проверки: `pnpm --filter @chess/server test`, `pnpm lint`, `pnpm --filter @chess/server build`.
+```
+### `packages/shared/src/index.ts` — изменён
+
+```diff
+@@ -1,3 +1,4 @@
+ export * from './events';
+ export * from './types/auth';
+ export * from './types/chess';
++export * from './types/history';
+```
+### `packages/shared/src/types/history.ts` — новый файл
+
+```diff
+@@ -0,0 +1,32 @@
++import type { Color, GameStateDto, Reason, TimeControlDto, Winner } from './chess';
++
++export type GameCategory = 'bullet' | 'blitz' | 'rapid';
++export type GameResult = 'win' | 'loss' | 'draw';
++
++export interface GameHistoryItemDto {
++  id: string;
++  whitePlayerId: string;
++  blackPlayerId?: string;
++  winner: Winner;
++  reason?: Reason;
++  rated: boolean;
++  timeControl?: TimeControlDto;
++  category?: GameCategory;
++  result: GameResult;
++  myColor: Color;
++  plies: number;
++  startedAt?: string;
++  finishedAt?: string;
++}
++
++export interface GameHistoryDetailDto extends GameHistoryItemDto {
++  state: GameStateDto;
++}
++
++export interface GameHistoryPageDto {
++  items: GameHistoryItemDto[];
++  total: number;
++  page: number;
++  pages: number;
++  limit: number;
++}
+```
+
+## 2026-11-28 — Явная обратная связь о недоступном ходе
+
+Легальные цели по-прежнему отмечены латунью; при клике или перетаскивании на недоступную клетку она красно обводится крестиком, в панели появляется «Этот ход недоступен», а нелегальный drop больше не отправляется на сервер.
+
+Проверки: `pnpm --filter @chess/client test` — 4/4, `typecheck`, `build`, `pnpm lint` — без ошибок; состояние проверено скриншотом на 1440×900 и 390×844.
+
+### `apps/client/src/features/game/model/board.ts` — новый файл
+
+```diff
+@@ -0,0 +1,79 @@
++import type { Color, GameStateDto, Piece, PieceType, Square } from '@chess/shared';
++import { Chess } from 'chess.js';
++
++const FILES = 'abcdefgh';
++
++export const PIECE_GLYPH: Record<Color, Record<PieceType, string>> = {
++  w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
++  b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
++};
++
++export function parseBoard(fen: string): Array<Piece | null> {
++  const [placement] = fen.split(' ');
++  const squares: Array<Piece | null> = [];
++
++  for (const row of placement.split('/')) {
++    for (const char of row) {
++      if (/\d/.test(char)) {
++        for (let empty = 0; empty < Number(char); empty += 1) squares.push(null);
++      } else {
++        squares.push({
++          color: char === char.toUpperCase() ? 'w' : 'b',
++          type: char.toLowerCase() as PieceType,
++        });
++      }
++    }
++  }
++
++  return squares;
++}
++
++export function squareName(index: number, flipped: boolean): Square {
++  const row = Math.floor(index / 8);
++  const column = index % 8;
++  const rank = flipped ? row + 1 : 8 - row;
++  const file = FILES[flipped ? 7 - column : column];
++  return `${file}${rank}` as Square;
++}
++
++export function pieceAt(fen: string, square: Square): Piece | null {
++  const file = FILES.indexOf(square[0]);
++  const rank = Number(square[1]);
++  return parseBoard(fen)[(8 - rank) * 8 + file] ?? null;
++}
++
++export function legalTargets(fen: string, from: Square): Square[] {
++  return new Chess(fen)
++    .moves({ square: from, verbose: true })
++    .map((move) => move.to as Square);
++}
++
++export function isLegalMove(fen: string, from: Square, to: Square): boolean {
++  return new Chess(fen)
++    .moves({ square: from, verbose: true })
++    .some((move) => move.to === to);
++}
++
++export function kingSquare(fen: string, color: Color): Square | null {
++  const index = parseBoard(fen).findIndex(
++    (piece) => piece?.type === 'k' && piece.color === color,
++  );
++  return index < 0 ? null : squareName(index, false);
++}
++
++export function formatClock(ms: number | undefined): string {
++  if (ms === undefined) return '—';
++  const seconds = Math.max(0, Math.ceil(ms / 1000));
++  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
++}
++
++// Клиент показывает часы, но не принимает решения о просрочке — сервер авторитетен.
++export function remainingMs(state: GameStateDto, color: Color, now: number): number | undefined {
++  const base = color === 'w' ? state.whiteTimeMs : state.blackTimeMs;
++  if (base === undefined) return undefined;
++  if (state.status !== 'in_progress' || state.turn !== color) return base;
++
++  const anchor = Date.parse(state.serverTime);
++  const elapsed = Number.isFinite(anchor) ? Math.max(0, now - anchor) : 0;
++  return Math.max(0, base - elapsed);
++}
+```
+### `apps/client/src/features/game/model/board.test.ts` — новый файл
+
+```diff
+@@ -0,0 +1,53 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import type { GameStateDto } from '@chess/shared';
++
++import {
++  formatClock,
++  isLegalMove,
++  legalTargets,
++  parseBoard,
++  remainingMs,
++  squareName,
++} from './board.ts';
++
++const INITIAL = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++
++test('FEN разбирается в 64 клетки и точные фигуры', () => {
++  const board = parseBoard(INITIAL);
++  assert.equal(board.length, 64);
++  assert.deepEqual(board[4], { color: 'b', type: 'k' });
++  assert.deepEqual(board[0], { color: 'b', type: 'r' });
++  assert.deepEqual(board[60], { color: 'w', type: 'k' });
++  assert.deepEqual(board[8], { color: 'b', type: 'p' });
++});
++
++test('координаты переворачиваются вместе с доской', () => {
++  assert.equal(squareName(0, false), 'a8');
++  assert.equal(squareName(0, true), 'h1');
++  assert.equal(squareName(63, true), 'a8');
++});
++
++test('доступные ходы считаются из FEN', () => {
++  assert.deepEqual(legalTargets(INITIAL, 'e2').sort(), ['e3', 'e4']);
++  assert.equal(isLegalMove(INITIAL, 'e2', 'e4'), true);
++  assert.equal(isLegalMove(INITIAL, 'e2', 'e5'), false);
++});
++
++test('часы идут только у стороны, которая сейчас думает', () => {
++  const state = {
++    fen: INITIAL,
++    turn: 'w',
++    status: 'in_progress',
++    whiteTimeMs: 300_000,
++    blackTimeMs: 180_000,
++    serverTime: '2026-11-28T12:00:00.000Z',
++  } as GameStateDto;
++  const now = Date.parse(state.serverTime) + 1_000;
++
++  assert.equal(remainingMs(state, 'w', now), 299_000);
++  assert.equal(remainingMs(state, 'b', now), 180_000);
++  assert.equal(formatClock(59_500), '1:00');
++  assert.equal(formatClock(undefined), '—');
++});
+```
+### `apps/client/src/features/game/ui/Board.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,78 @@
++import type { Color, Square } from '@chess/shared';
++
++import { parseBoard, PIECE_GLYPH, squareName } from '@/features/game/model/board';
++import { ru } from '@/shared/i18n';
++
++interface BoardProps {
++  fen: string;
++  myColor: Color | null;
++  flipped: boolean;
++  selected: Square | null;
++  targets: Square[];
++  illegalSquare: Square | null;
++  lastMove?: { from: Square; to: Square };
++  checkSquare: Square | null;
++  onSquareClick: (square: Square) => void;
++  onDrop: (from: Square, to: Square) => void;
++}
++
++export function Board({
++  fen,
++  myColor,
++  flipped,
++  selected,
++  targets,
++  illegalSquare,
++  lastMove,
++  checkSquare,
++  onSquareClick,
++  onDrop,
++}: BoardProps) {
++  const pieces = parseBoard(fen);
++
++  return (
++    <div className="match-board" aria-label={ru.game.boardLabel}>
++      {pieces.map((piece, index) => {
++        const square = squareName(index, flipped);
++        const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
++        const className = [
++          'square',
++          light ? 'square--light' : 'square--dark',
++          selected === square ? 'square--selected' : '',
++          targets.includes(square) ? 'square--target' : '',
++          illegalSquare === square ? 'square--illegal' : '',
++          lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
++          checkSquare === square ? 'square--check' : '',
++        ]
++          .filter(Boolean)
++          .join(' ');
++
++        return (
++          <button
++            key={square}
++            type="button"
++            className={className}
++            aria-label={square}
++            onClick={() => onSquareClick(square)}
++            onDragOver={(event) => event.preventDefault()}
++            onDrop={(event) => {
++              event.preventDefault();
++              const from = event.dataTransfer.getData('text/plain') as Square;
++              if (from) onDrop(from, square);
++            }}
++          >
++            {piece && (
++              <span
++                className={`piece piece--${piece.color}`}
++                draggable={piece.color === myColor}
++                onDragStart={(event) => event.dataTransfer.setData('text/plain', square)}
++              >
++                {PIECE_GLYPH[piece.color][piece.type]}
++              </span>
++            )}
++          </button>
++        );
++      })}
++    </div>
++  );
++}
+```
+### `apps/client/src/features/game/ui/GameView.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,343 @@
++import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
++import { WS_EVENTS } from '@chess/shared';
++import { useEffect, useMemo, useState } from 'react';
++
++import {
++  formatClock,
++  isLegalMove,
++  kingSquare,
++  legalTargets,
++  PIECE_GLYPH,
++  pieceAt,
++  remainingMs,
++} from '@/features/game/model/board';
++import { ru } from '@/shared/i18n';
++
++import { Board } from './Board';
++
++type PromotionPiece = 'q' | 'r' | 'b' | 'n';
++type Promotion = { from: Square; to: Square };
++
++interface GameViewProps {
++  state: GameStateDto;
++  room: RoomDto;
++  userId?: string;
++  connected: boolean;
++  error: string | null;
++  clearError: () => void;
++  send: (event: string, payload: unknown) => void;
++}
++
++const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
++
++export function GameView({
++  state,
++  room,
++  userId,
++  connected,
++  error,
++  clearError,
++  send,
++}: GameViewProps) {
++  const myColor: Color | null =
++    userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
++  const [selected, setSelected] = useState<Square | null>(null);
++  const [flipped, setFlipped] = useState(myColor === 'b');
++  const [promotion, setPromotion] = useState<Promotion | null>(null);
++  const [illegal, setIllegal] = useState<Square | null>(null);
++  const [now, setNow] = useState(() => Date.now());
++
++  useEffect(() => {
++    const timer = window.setInterval(() => setNow(Date.now()), 200);
++    return () => window.clearInterval(timer);
++  }, []);
++
++  useEffect(() => {
++    if (!illegal) return;
++    const timer = window.setTimeout(() => setIllegal(null), 700);
++    return () => window.clearTimeout(timer);
++  }, [illegal]);
++
++  useEffect(() => {
++    setSelected(null);
++    setPromotion(null);
++    setIllegal(null);
++  }, [state.fen]);
++
++  const targets = useMemo(
++    () => (selected ? legalTargets(state.fen, selected) : []),
++    [state.fen, selected],
++  );
++  const canMove = state.status === 'in_progress' && myColor === state.turn && connected;
++
++  const sendMove = (from: Square, to: Square, piece?: PromotionPiece) => {
++    send(WS_EVENTS.GAME.MOVE, {
++      gameId: state.id,
++      move: { from, to, ...(piece ? { promotion: piece } : {}) },
++      messageId: crypto.randomUUID(),
++      halfmove: state.moves.length + 1,
++      fenBefore: state.fen,
++    });
++  };
++
++  const handleSquare = (square: Square) => {
++    if (!canMove) {
++      setSelected(null);
++      return;
++    }
++    if (selected && targets.includes(square)) {
++      const piece = pieceAt(state.fen, selected);
++      if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
++        setPromotion({ from: selected, to: square });
++      } else {
++        sendMove(selected, square);
++        setSelected(null);
++      }
++      return;
++    }
++    if (selected) {
++      const target = pieceAt(state.fen, square);
++      if (target?.color !== myColor) {
++        setIllegal(square);
++        return;
++      }
++    }
++    const piece = pieceAt(state.fen, square);
++    setSelected(piece?.color === myColor ? square : null);
++  };
++
++  const handleDrop = (from: Square, to: Square) => {
++    if (!canMove) return;
++    const piece = pieceAt(state.fen, from);
++    if (piece?.color !== myColor) return;
++    setSelected(null);
++    if (!isLegalMove(state.fen, from, to)) {
++      setIllegal(to);
++      return;
++    }
++    if (piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
++      setPromotion({ from, to });
++      return;
++    }
++    sendMove(from, to);
++  };
++
++  const act = (event: string) => send(event, { gameId: state.id });
++  const checkSquare =
++    state.isCheck && state.status === 'in_progress'
++      ? kingSquare(state.fen, state.turn)
++      : null;
++  const lastMove = state.moves.at(-1);
++  const canAct = connected && state.status === 'in_progress';
++  const drawByMe = Boolean(state.drawOffer && state.drawOffer.by === myColor);
++  const drawByThem = Boolean(state.drawOffer && !drawByMe);
++  const takebackByMe = Boolean(
++    state.takebackRequest && state.takebackRequest.by === myColor,
++  );
++  const takebackByThem = Boolean(state.takebackRequest && !takebackByMe);
++
++  const result =
++    state.status === 'finished'
++      ? state.winner === 'draw'
++        ? ru.game.draw
++        : state.winner
++          ? `${ru.game.winner}: ${state.winner === 'w' ? ru.room.white : ru.room.black}`
++          : ru.game.result
++      : state.isCheck
++        ? ru.game.check
++        : '';
++
++  return (
++    <div className="match-card match-card--live">
++      <div className="match-board-column">
++        <div className="clocks">
++          {(['w', 'b'] as const).map((color) => (
++            <div
++              key={color}
++              className={`clock clock--${color}${
++                state.turn === color && state.status === 'in_progress'
++                  ? ' clock--active'
++                  : ''
++              }`}
++            >
++              <span className="clock__swatch" />
++              <span className="clock__name">
++                {color === myColor
++                  ? ru.game.you
++                  : color === 'w'
++                    ? ru.room.white
++                    : ru.room.black}
++              </span>
++              <span className="clock__time">
++                {formatClock(remainingMs(state, color, now))}
++              </span>
++            </div>
++          ))}
++        </div>
++
++        <Board
++          fen={state.fen}
++          myColor={myColor}
++          flipped={flipped}
++          selected={selected}
++          targets={targets}
++          illegalSquare={illegal}
++          lastMove={lastMove}
++          checkSquare={checkSquare}
++          onSquareClick={handleSquare}
++          onDrop={handleDrop}
++        />
++        {!connected && <p className="room-hint">{ru.game.connecting}</p>}
++      </div>
++
++      <div className="match-panel">
++        <div className="match-panel__head">
++          <h2 className="panel__title">{ru.room.title}</h2>
++          <span className="match-code">{room.code}</span>
++        </div>
++
++        {illegal && (
++          <p className="notice notice--illegal" role="status">
++            {ru.game.illegalMove}
++          </p>
++        )}
++        {result && <p className="notice notice--result">{result}</p>}
++        {state.reason && state.status === 'finished' && (
++          <p className="room-hint">{ru.game.reason[state.reason]}</p>
++        )}
++
++        {drawByMe && <p className="notice notice--held">{ru.game.drawPendingMine}</p>}
++        {drawByThem && (
++          <div className="notice notice--held">
++            <p>{ru.game.drawPendingTheirs}</p>
++            <div className="actions">
++              <button
++                className="button"
++                type="button"
++                onClick={() => act(WS_EVENTS.GAME.DRAW_ACCEPT)}
++              >
++                {ru.game.drawAccept}
++              </button>
++              <button
++                className="button button--ghost"
++                type="button"
++                onClick={() => act(WS_EVENTS.GAME.DRAW_DECLINE)}
++              >
++                {ru.game.drawDecline}
++              </button>
++            </div>
++          </div>
++        )}
++        {takebackByMe && (
++          <p className="notice notice--held">{ru.game.takebackPendingMine}</p>
++        )}
++        {takebackByThem && (
++          <div className="notice notice--held">
++            <p>{ru.game.takebackPendingTheirs}</p>
++            <div className="actions">
++              <button
++                className="button"
++                type="button"
++                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_ACCEPT)}
++              >
++                {ru.game.takebackAccept}
++              </button>
++              <button
++                className="button button--ghost"
++                type="button"
++                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_DECLINE)}
++              >
++                {ru.game.takebackDecline}
++              </button>
++            </div>
++          </div>
++        )}
++
++        {promotion && (
++          <div className="promotion">
++            <p className="field__label">{ru.game.promotion}</p>
++            <div className="promotion__choices">
++              {PROMOTIONS.map((piece) => (
++                <button
++                  key={piece}
++                  className="promotion__piece"
++                  type="button"
++                  onClick={() => {
++                    sendMove(promotion.from, promotion.to, piece);
++                    setPromotion(null);
++                  }}
++                >
++                  <span>{PIECE_GLYPH[myColor ?? 'w'][piece]}</span>
++                  <span className="promotion__name">{ru.game.pieces[piece]}</span>
++                </button>
++              ))}
++            </div>
++          </div>
++        )}
++
++        <div className="moves-block">
++          <h3 className="field__label">{ru.game.moves}</h3>
++          {state.moves.length === 0 ? (
++            <p className="room-hint">{ru.game.noMoves}</p>
++          ) : (
++            <ol className="moves">
++              {Array.from({ length: Math.ceil(state.moves.length / 2) }, (_, index) => (
++                <li key={index}>
++                  <span className="moves__num">{index + 1}.</span>{' '}
++                  {state.moves[index * 2]?.san ?? ''} {state.moves[index * 2 + 1]?.san ?? ''}
++                </li>
++              ))}
++            </ol>
++          )}
++        </div>
++
++        {canAct && (
++          <div className="actions">
++            <button
++              className="button button--ghost"
++              type="button"
++              disabled={Boolean(state.drawOffer)}
++              onClick={() => act(WS_EVENTS.GAME.DRAW_OFFER)}
++            >
++              {ru.game.drawOffer}
++            </button>
++            {!room.rated && (
++              <button
++                className="button button--ghost"
++                type="button"
++                disabled={Boolean(state.takebackRequest)}
++                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
++              >
++                {ru.game.takeback}
++              </button>
++            )}
++            <button
++              className="button button--danger"
++              type="button"
++              onClick={() => act(WS_EVENTS.GAME.RESIGN)}
++            >
++              {ru.game.resign}
++            </button>
++          </div>
++        )}
++
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={() => setFlipped((value) => !value)}
++        >
++          {ru.game.flip}
++        </button>
++
++        {error && (
++          <p className="alert alert--error" role="alert">
++            {error}{' '}
++            <button className="alert__close" type="button" onClick={clearError}>
++              ×
++            </button>
++          </p>
++        )}
++      </div>
++    </div>
++  );
++}
+```
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -1,5 +1,5 @@
+ export const ru = {
+-  appName: 'Chess Platform',
++  appName: 'Chess Application',
+   common: {
+     loading: 'Загрузка…',
+     backToLogin: 'Ко входу',
+@@ -66,6 +66,7 @@ export const ru = {
+     verified: 'Почта подтверждена',
+     logout: 'Выйти',
+     logoutAll: 'Выйти везде',
++    play: 'Играть',
+   },
+   sessions: {
+     title: 'Активные сессии',
+@@ -74,6 +75,76 @@ export const ru = {
+     empty: 'Других активных сессий нет.',
+     unknownDevice: 'Неизвестное устройство',
+   },
++  room: {
++    title: 'Комната',
++    hubTitle: 'За столом',
++    hubSubtitle: 'Создайте партию или войдите по коду',
++    create: 'Создать комнату',
++    joinByCode: 'Войти по коду',
++    code: 'Код комнаты',
++    color: 'Ваш цвет',
++    white: 'Белые',
++    black: 'Чёрные',
++    time: 'Контроль времени',
++    minutes: 'Минуты',
++    increment: 'Прибавка, сек',
++    rated: 'Рейтинговая',
++    observers: 'Наблюдатели',
++    joinAsWhite: 'Сесть за белых',
++    joinAsBlack: 'Сесть за чёрных',
++    joinAsObserver: 'Наблюдать',
++    waiting: 'Ожидаем соперника',
++    waitingHint: 'Передайте код — соперник войдёт по ссылке',
++    leave: 'Покинуть комнату',
++    cancel: 'Отменить комнату',
++    rematchRequest: 'Предложить реванш',
++    rematchAccept: 'Принять реванш',
++    notFound: 'Комната не найдена',
++    back: 'К комнатам',
++    yes: 'Да',
++    no: 'Нет',
++  },
++  game: {
++    boardLabel: 'Шахматная доска',
++    you: 'Вы',
++    seated: 'За столом',
++    connecting: 'Подключение к партии…',
++    check: 'Шах',
++    illegalMove: 'Этот ход недоступен',
++    moves: 'Ходы',
++    noMoves: 'Ходов пока нет',
++    flip: 'Перевернуть доску',
++    promotion: 'Превращение',
++    resign: 'Сдаться',
++    drawOffer: 'Предложить ничью',
++    takeback: 'Просить отмену хода',
++    drawAccept: 'Принять ничью',
++    drawDecline: 'Отклонить',
++    takebackAccept: 'Вернуть ход',
++    takebackDecline: 'Отклонить',
++    drawPendingMine: 'Ваше предложение ничьи ждёт ответа',
++    drawPendingTheirs: 'Соперник предлагает ничью',
++    takebackPendingMine: 'Запрос отмены хода отправлен',
++    takebackPendingTheirs: 'Соперник просит отменить ход',
++    result: 'Партия завершена',
++    winner: 'Победитель',
++    draw: 'Ничья',
++    pieces: { q: 'Ферзь', r: 'Ладья', b: 'Слон', n: 'Конь' },
++    reason: {
++      checkmate: 'Мат',
++      resignation: 'Сдача',
++      timeout: 'Просрочка времени',
++      draw_agreement: 'Ничья по соглашению',
++      aborted: 'Партия отменена',
++      abandonment: 'Уход игрока',
++      administrative: 'Решение администрации',
++      inactivity: 'Неактивность',
++      stalemate: 'Пат',
++      repetition: 'Троекратное повторение',
++      fifty_moves: 'Правило 50 ходов',
++      insufficient_material: 'Недостаточно материала',
++    },
++  },
+   privacy: {
+     title: 'Политика конфиденциальности',
+     updated: 'Редакция от 13 ноября 2026 года',
+```
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -1,7 +1,7 @@
+ import type { Messages } from './ru';
+ 
+ export const en = {
+-  appName: 'Chess Platform',
++  appName: 'Chess Application',
+   common: {
+     loading: 'Loading…',
+     backToLogin: 'Back to sign in',
+@@ -68,6 +68,7 @@ export const en = {
+     verified: 'Email confirmed',
+     logout: 'Sign out',
+     logoutAll: 'Sign out everywhere',
++    play: 'Play',
+   },
+   sessions: {
+     title: 'Active sessions',
+@@ -76,6 +77,76 @@ export const en = {
+     empty: 'No other active sessions.',
+     unknownDevice: 'Unknown device',
+   },
++  room: {
++    title: 'Room',
++    hubTitle: 'At the table',
++    hubSubtitle: 'Create a game or join by code',
++    create: 'Create a room',
++    joinByCode: 'Join by code',
++    code: 'Room code',
++    color: 'Your color',
++    white: 'White',
++    black: 'Black',
++    time: 'Time control',
++    minutes: 'Minutes',
++    increment: 'Increment, sec',
++    rated: 'Rated',
++    observers: 'Observers',
++    joinAsWhite: 'Take white',
++    joinAsBlack: 'Take black',
++    joinAsObserver: 'Watch',
++    waiting: 'Waiting for an opponent',
++    waitingHint: 'Share the code — your opponent joins by link',
++    leave: 'Leave room',
++    cancel: 'Cancel room',
++    rematchRequest: 'Offer rematch',
++    rematchAccept: 'Accept rematch',
++    notFound: 'Room not found',
++    back: 'Back to rooms',
++    yes: 'Yes',
++    no: 'No',
++  },
++  game: {
++    boardLabel: 'Chess board',
++    you: 'You',
++    seated: 'Seated',
++    connecting: 'Connecting to the game…',
++    check: 'Check',
++    illegalMove: 'That move is not available',
++    moves: 'Moves',
++    noMoves: 'No moves yet',
++    flip: 'Flip board',
++    promotion: 'Promotion',
++    resign: 'Resign',
++    drawOffer: 'Offer draw',
++    takeback: 'Request takeback',
++    drawAccept: 'Accept draw',
++    drawDecline: 'Decline',
++    takebackAccept: 'Take back',
++    takebackDecline: 'Decline',
++    drawPendingMine: 'Your draw offer is waiting for a reply',
++    drawPendingTheirs: 'Opponent offers a draw',
++    takebackPendingMine: 'Takeback request sent',
++    takebackPendingTheirs: 'Opponent requests a takeback',
++    result: 'Game over',
++    winner: 'Winner',
++    draw: 'Draw',
++    pieces: { q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight' },
++    reason: {
++      checkmate: 'Checkmate',
++      resignation: 'Resignation',
++      timeout: 'Time out',
++      draw_agreement: 'Draw by agreement',
++      aborted: 'Game aborted',
++      abandonment: 'Player left',
++      administrative: 'Administrative decision',
++      inactivity: 'Inactivity',
++      stalemate: 'Stalemate',
++      repetition: 'Threefold repetition',
++      fifty_moves: 'Fifty-move rule',
++      insufficient_material: 'Insufficient material',
++    },
++  },
+   privacy: {
+     title: 'Privacy policy',
+     updated: 'Version of November 13, 2026',
+```
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -1,16 +1,23 @@
+ :root {
+-  --bg: #f4f6fb;
+-  --surface: #ffffff;
+-  --text: #14213d;
+-  --muted: #5b6478;
+-  --border: #d8deea;
+-  --primary: #2563eb;
+-  --primary-text: #ffffff;
+-  --danger: #b42318;
+-  --danger-bg: #fef3f2;
+-  --success: #067647;
+-  --success-bg: #ecfdf3;
+-  --shadow: 0 18px 40px rgba(20, 33, 61, 0.08);
++  --bg: #ece5d7;
++  --surface: #fbf8f0;
++  --surface-alt: #e3d9c4;
++  --text: #232920;
++  --muted: #626954;
++  --border: #cfc3ab;
++  --primary: #205b49;
++  --primary-text: #f8f4e8;
++  --accent: #a97b3c;
++  --accent-soft: #f2e5c8;
++  --danger: #a13a2f;
++  --danger-bg: #f6e2dd;
++  --success: #2f6b4f;
++  --success-bg: #e3efe2;
++  --board-light: #e9ddc2;
++  --board-dark: #4c7b60;
++  --wood: #8a603c;
++  --wood-dark: #674329;
++  --shadow: 0 14px 30px rgba(52, 41, 23, 0.16);
+   color-scheme: light;
+   font-family:
+     Inter,
+@@ -27,23 +34,32 @@
+ }
+ 
+ :root[data-theme='dark'] {
+-  --bg: #0f172a;
+-  --surface: #1a2438;
+-  --text: #e6ecf8;
+-  --muted: #98a4bb;
+-  --border: #2c3850;
+-  --primary: #7cb0ff;
+-  --primary-text: #08111f;
+-  --danger: #fda29b;
+-  --danger-bg: #3b1a1a;
+-  --success: #75e0a7;
+-  --success-bg: #10291f;
+-  --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
++  --bg: #151a17;
++  --surface: #202720;
++  --surface-alt: #2a332b;
++  --text: #ece9da;
++  --muted: #a9b0a0;
++  --border: #3d473d;
++  --primary: #5fa585;
++  --primary-text: #0e1712;
++  --accent: #d1a45e;
++  --accent-soft: #3b3223;
++  --danger: #f0a79c;
++  --danger-bg: #3b1f1c;
++  --success: #7fd3a4;
++  --success-bg: #1e3327;
++  --board-light: #cfc2a2;
++  --board-dark: #35614b;
++  --wood: #7a5336;
++  --wood-dark: #53351f;
++  --shadow: 0 14px 32px rgba(0, 0, 0, 0.4);
+   color-scheme: dark;
+ }
+ 
+ * {
+   box-sizing: border-box;
++  scrollbar-width: thin;
++  scrollbar-color: var(--accent) transparent;
+ }
+ 
+ body {
+@@ -58,6 +74,11 @@ body {
+   min-height: 100vh;
+ }
+ 
++::selection {
++  background: var(--accent-soft);
++  color: var(--text);
++}
++
+ a {
+   color: var(--primary);
+   text-decoration: none;
+@@ -69,16 +90,29 @@ a:hover {
+ 
+ h1,
+ h2,
++h3,
+ p,
+ dl,
+-dd {
++dd,
++ol {
+   margin: 0;
+ }
+ 
++input,
++select {
++  caret-color: var(--primary);
++}
++
++:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
+ .brand {
+   font-weight: 700;
+   font-size: 1rem;
+-  letter-spacing: 0.02em;
++  letter-spacing: 0.01em;
++  color: var(--primary);
+ }
+ 
+ .public-layout {
+@@ -127,6 +161,12 @@ dd {
+   gap: 6px;
+ }
+ 
++.field-row {
++  display: grid;
++  grid-template-columns: 1fr 1fr;
++  gap: 12px;
++}
++
+ .field__label {
+   font-size: 0.875rem;
+   color: var(--muted);
+@@ -138,13 +178,19 @@ dd {
+   font: inherit;
+   font-size: 1rem;
+   color: var(--text);
+-  background: var(--bg);
++  background: var(--surface);
+   border: 1px solid var(--border);
+   border-radius: 10px;
+ }
+ 
++.field__input--code {
++  letter-spacing: 0.18em;
++  text-transform: uppercase;
++  font-variant-numeric: tabular-nums;
++}
++
+ .field__input:focus {
+-  outline: 2px solid var(--primary);
++  outline: 2px solid var(--accent);
+   outline-offset: 1px;
+ }
+ 
+@@ -175,24 +221,36 @@ dd {
+   font-weight: 600;
+   color: var(--primary-text);
+   background: var(--primary);
+-  border: none;
++  border: 1px solid var(--primary);
+   border-radius: 10px;
+   cursor: pointer;
+ }
+ 
+ .button:hover:not(:disabled) {
+-  filter: brightness(1.06);
++  filter: brightness(1.08);
+ }
+ 
+ .button:disabled {
+-  opacity: 0.6;
++  opacity: 0.55;
+   cursor: default;
+ }
+ 
+ .button--ghost {
+   color: var(--text);
+   background: transparent;
+-  border: 1px solid var(--border);
++  border-color: var(--border);
++}
++
++.button--danger {
++  color: var(--surface);
++  background: var(--danger);
++  border-color: var(--danger);
++}
++
++.button--small {
++  justify-self: start;
++  padding: 8px 12px;
++  font-size: 0.85rem;
+ }
+ 
+ .alert {
+@@ -214,6 +272,16 @@ dd {
+   border-color: var(--success);
+ }
+ 
++.alert__close {
++  margin-left: 6px;
++  padding: 0;
++  font: inherit;
++  color: inherit;
++  background: none;
++  border: 0;
++  cursor: pointer;
++}
++
+ .auth-links {
+   display: flex;
+   flex-direction: column;
+@@ -280,6 +348,30 @@ dd {
+   padding: 24px 16px 48px;
+ }
+ 
++.page--wide {
++  max-width: 1120px;
++}
++
++.page-title {
++  font-size: 1.6rem;
++  line-height: 1.2;
++}
++
++.hub-heading,
++.match-heading {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 8px 16px;
++}
++
++.hub-subtitle,
++.room-hint {
++  font-size: 0.9rem;
++  color: var(--muted);
++}
++
+ .panel {
+   display: grid;
+   gap: 16px;
+@@ -355,6 +447,308 @@ dd {
+   color: var(--muted);
+ }
+ 
++/* Table world: the room card stays in place and becomes the game panel. */
++.match-card {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) 340px;
++  align-items: start;
++  gap: 24px;
++  width: 100%;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.match-card--setup {
++  grid-template-columns: 1fr 1fr;
++}
++
++.match-card--live {
++  animation: deal 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
++}
++
++@keyframes deal {
++  from {
++    transform: translateY(6px);
++    opacity: 0.94;
++  }
++  to {
++    transform: none;
++    opacity: 1;
++  }
++}
++
++.match-board-column {
++  display: grid;
++  gap: 12px;
++  min-width: 0;
++}
++
++.match-panel {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  min-width: 0;
++}
++
++.match-panel__head {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++.match-code {
++  font-variant-numeric: tabular-nums;
++  font-weight: 700;
++  letter-spacing: 0.14em;
++  color: var(--accent);
++}
++
++.match-heading .match-code {
++  font-size: 1.1rem;
++}
++
++.match-footer {
++  display: grid;
++  gap: 12px;
++}
++
++.match-board,
++.board-preview {
++  width: min(100%, 560px);
++  aspect-ratio: 1;
++  display: grid;
++  grid-template-columns: repeat(8, 1fr);
++  border: 10px solid var(--wood);
++  border-radius: 6px;
++  box-shadow: inset 0 0 0 2px var(--wood-dark);
++  overflow: hidden;
++}
++
++.square {
++  position: relative;
++  display: grid;
++  place-items: center;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  font: inherit;
++  appearance: none;
++}
++
++.square--light {
++  background: var(--board-light);
++}
++
++.square--dark {
++  background: var(--board-dark);
++}
++
++.match-board .square {
++  cursor: pointer;
++}
++
++.square--last::before,
++.square--check::before {
++  content: '';
++  position: absolute;
++  inset: 0;
++  pointer-events: none;
++}
++
++.square--last::before {
++  background: var(--accent);
++  opacity: 0.18;
++}
++
++.square--check::before {
++  background: var(--danger);
++  opacity: 0.34;
++}
++
++.square--selected {
++  box-shadow: inset 0 0 0 4px var(--accent);
++}
++
++.square--illegal {
++  box-shadow: inset 0 0 0 3px var(--danger);
++}
++
++.square--illegal::after {
++  content: '×';
++  position: absolute;
++  inset: 0;
++  display: grid;
++  place-items: center;
++  color: var(--danger);
++  font-size: 1.4rem;
++  font-weight: 700;
++  pointer-events: none;
++}
++
++.square--target::after {
++  content: '';
++  width: 22%;
++  aspect-ratio: 1;
++  border-radius: 50%;
++  background: var(--accent);
++  opacity: 0.8;
++  pointer-events: none;
++}
++
++.piece {
++  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', Georgia, serif;
++  font-size: clamp(22px, 5.2vw, 46px);
++  line-height: 1;
++  user-select: none;
++}
++
++.piece--w {
++  color: #f7f2e6;
++  -webkit-text-stroke: 1px #5b4931;
++  text-shadow: 0 2px 2px rgba(36, 28, 18, 0.35);
++}
++
++.piece--b {
++  color: #22271f;
++  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
++}
++
++.clocks {
++  display: grid;
++  grid-template-columns: 1fr 1fr;
++  gap: 8px;
++  width: min(100%, 560px);
++}
++
++.clock {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  padding: 8px 12px;
++  font-size: 0.9rem;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.clock--active {
++  border-color: var(--accent);
++  box-shadow: inset 0 0 0 1px var(--accent);
++}
++
++.clock__swatch {
++  width: 12px;
++  height: 12px;
++  border: 1px solid var(--border);
++  border-radius: 50%;
++  background: var(--board-light);
++}
++
++.clock--b .clock__swatch {
++  background: var(--board-dark);
++}
++
++.clock__time {
++  margin-left: auto;
++  font-size: 1.1rem;
++  font-weight: 700;
++  font-variant-numeric: tabular-nums;
++}
++
++.notice {
++  display: grid;
++  gap: 10px;
++  padding: 12px;
++  font-size: 0.9rem;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.notice--held {
++  color: var(--text);
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.notice--illegal {
++  color: var(--danger);
++  background: var(--danger-bg);
++  border-color: var(--danger);
++}
++
++.notice--result {
++  font-weight: 600;
++  background: var(--surface-alt);
++}
++
++.moves-block {
++  display: grid;
++  gap: 8px;
++}
++
++.moves {
++  max-height: 180px;
++  overflow: auto;
++  margin: 0;
++  padding: 12px;
++  list-style: none;
++  font-size: 0.9rem;
++  font-variant-numeric: tabular-nums;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.moves__num {
++  margin-right: 6px;
++  color: var(--muted);
++}
++
++.promotion {
++  display: grid;
++  gap: 8px;
++}
++
++.promotion__choices {
++  display: grid;
++  grid-template-columns: repeat(4, 1fr);
++  gap: 8px;
++}
++
++.promotion__piece {
++  display: grid;
++  gap: 4px;
++  place-items: center;
++  padding: 8px;
++  font-size: 1.8rem;
++  color: var(--text);
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.promotion__name {
++  font-size: 0.72rem;
++  color: var(--muted);
++}
++
++.room-actions {
++  display: grid;
++  gap: 12px;
++}
++
++@media (max-width: 900px) {
++  .match-card,
++  .match-card--setup {
++    grid-template-columns: 1fr;
++  }
++}
++
+ @media (max-width: 520px) {
+   .header {
+     padding: 12px 16px;
+@@ -364,7 +758,19 @@ dd {
+     padding: 24px 20px;
+   }
+ 
+-  .panel {
++  .panel,
++  .match-card {
+     padding: 20px 16px;
+   }
++
++  .match-board,
++  .board-preview,
++  .clocks {
++    width: 100%;
++  }
++
++  .match-board,
++  .board-preview {
++    border-width: 6px;
++  }
+ }
+```
+
+## 2026-11-28 — DESIGN.md под собранный мир «Клубный стол»
+
+Обновлены секции и токены дизайн-системы по факту реализации; добавлен sidecar для live-панели. Старые правила «без текстур и градиентов» заменены правилами клубного мира.
+
+### `DESIGN.md` — изменён
+
+```diff
+@@ -1,42 +1,60 @@
+ ---
+ name: Chess Application
+-description: Светлая и тёмная веб-интерфейс шахматной платформы: комнаты, партии, аутентификация.
++description: Тёплый «клубный стол» — сукно, дерево и латунь для комнат, партий и аутентификации.
+ colors:
+-  bg: "#f4f6fb"
+-  surface: "#ffffff"
+-  text: "#14213d"
+-  muted: "#5b6478"
+-  border: "#d8deea"
+-  primary: "#2563eb"
+-  primary-text: "#ffffff"
+-  danger: "#b42318"
+-  danger-bg: "#fef3f2"
+-  success: "#067647"
+-  success-bg: "#ecfdf3"
+-  bg-dark: "#0f172a"
+-  surface-dark: "#1a2438"
+-  text-dark: "#e6ecf8"
+-  muted-dark: "#98a4bb"
+-  border-dark: "#2c3850"
+-  primary-dark: "#7cb0ff"
++  bg: "#ece5d7"
++  surface: "#fbf8f0"
++  surface-alt: "#e3d9c4"
++  text: "#232920"
++  muted: "#626954"
++  border: "#cfc3ab"
++  primary: "#205b49"
++  primary-text: "#f8f4e8"
++  accent: "#a97b3c"
++  accent-soft: "#f2e5c8"
++  board-light: "#e9ddc2"
++  board-dark: "#4c7b60"
++  wood: "#8a603c"
++  wood-dark: "#674329"
++  danger: "#a13a2f"
++  danger-bg: "#f6e2dd"
++  success: "#2f6b4f"
++  success-bg: "#e3efe2"
++  bg-dark: "#151a17"
++  surface-dark: "#202720"
++  surface-alt-dark: "#2a332b"
++  text-dark: "#ece9da"
++  muted-dark: "#a9b0a0"
++  border-dark: "#3d473d"
++  primary-dark: "#5fa585"
++  accent-dark: "#d1a45e"
++  accent-soft-dark: "#3b3223"
++  board-light-dark: "#cfc2a2"
++  board-dark-dark: "#35614b"
++  wood-dark-theme: "#7a5336"
+ typography:
+   body:
+-    fontFamily: "Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
++    fontFamily: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+     fontSize: "1rem"
+     lineHeight: 1.5
+   brand:
+     fontWeight: 700
+     fontSize: "1rem"
+-    letterSpacing: "0.02em"
+-  card-title:
+-    fontSize: "1.5rem"
++    letterSpacing: "0.01em"
++  page-title:
++    fontSize: "1.6rem"
++    lineHeight: 1.2
+   panel-title:
+     fontSize: "1.15rem"
++  clock:
++    fontSize: "1.1rem"
++    fontWeight: 700
+ rounded:
+   sm: "10px"
+-  md: "14px"
++  md: "12px"
+   lg: "16px"
+   pill: "999px"
++  board: "6px"
+ spacing:
+   xs: "6px"
+   sm: "8px"
+@@ -53,45 +71,111 @@ components:
+   button-ghost:
+     backgroundColor: "transparent"
+     textColor: "{colors.text}"
+-    border: "1px solid {colors.border}"
+     rounded: "{rounded.sm}"
++    padding: "11px 16px"
++  button-danger:
++    backgroundColor: "{colors.danger}"
++    textColor: "{colors.surface}"
++    rounded: "{rounded.sm}"
++    padding: "11px 16px"
+   card:
+     backgroundColor: "{colors.surface}"
+-    border: "1px solid {colors.border}"
+     rounded: "{rounded.lg}"
+     padding: "{spacing.xl}"
+-    boxShadow: "0 18px 40px rgba(20, 33, 61, 0.08)"
++  board:
++    backgroundColor: "{colors.board-dark}"
++    rounded: "{rounded.board}"
++  notice-held:
++    backgroundColor: "{colors.accent-soft}"
++    textColor: "{colors.text}"
++    rounded: "{rounded.sm}"
++    padding: "{spacing.md}"
+ ---
+ 
+ ## Overview
+ 
+-Интерфейс строится из двух оболочек: публичной (`PublicLayout`) для аутентификации и приватной (`PrivateLayout`) для игровых экранов. Визуальный язык — спокойный, на тонких границах и панелях, без декоративных градиентов.
++**Creative North Star: «Клубный стол»**
++
++Интерфейс — не витрина и не спортивный терминал, а стол в шахматном клубе: тёплая бумага, зелёное сукно под фигурами, деревянная рамка и латунные метки. Публичные экраны остаются центрированными и спокойными; приватные строятся вокруг карты матча. Комната и живая партия занимают одно и то же место: карточка ожидания разворачивается в доску с панелью хода, без перехода на другой маршрут.
++
++Плотность намеренно двухуровневая: доска и часы дышат, список ходов и состояние партии — плотные и табулярные. Латунь — не декор ради декора, а язык состояния: активные часы, выбранная клетка, последний ход, висящее предложение ничьи или отмены. Тёмная тема переопределяется через `:root[data-theme='dark']`; выбор хранится в localStorage и учитывает `prefers-color-scheme`. Интерфейс локализован (RU/EN).
++
++**Key Characteristics:**
++
++- Сукно — только фон доски; интерфейс остаётся бумажным.
++- Латунь обозначает состояние и активный выбор, а не украшение.
++- Цифры времени и кода комнаты — табулярные, читаются с первого взгляда.
+ 
+ ## Colors
+ 
+-Основная пара — `primary` на `surface`; ошибки и успех имеют собственный тёмный текст и светлый фон. В тёмной теме цвета переопределяются через `:root[data-theme='dark']`; тема выбирается из localStorage или `prefers-color-scheme`.
++Основная пара — глубокий клубный зелёный на кремовой бумаге; латунь держит состояния, красный — ошибки и угрозу королю, зелёный — успех.
++
++### Primary
++
++- **Клубный зелёный** (`{colors.primary}`): основные кнопки, бренд, активные ссылки; в тёмной теме светлеет (`{colors.primary-dark}`).
++- **Латунь** (`{colors.accent}`): код комнаты, активные часы, выбранная клетка, подсвеченное ожидающее действие; фон бланка — `{colors.accent-soft}`.
++
++### Neutral
++
++- **Бумага** (`{colors.surface}`), **стянутый фон стола** (`{colors.bg}`), **папка** (`{colors.surface-alt}`): три уровня одной тёплой нейтральной гаммы.
++- **Чернила** (`{colors.text}`) и **карандаш** (`{colors.muted}`): текст и вторичные подписи; на цветном фоне вторичный текст берётся из того же оттенка, а не серым.
++- **Сукно** (`{colors.board-dark}`) и **светлая клетка** (`{colors.board-light}`): только доска; **дерево** (`{colors.wood}`) — её рамка.
++
++**The Suicide-Free Surface Rule.** Текстура сукна и дерева не выходит за пределы доски: кнопки, поля и панели остаются бумажными.
+ 
+ ## Typography
+ 
+-Одно семейство шрифтов на весь интерфейс. Иерархия строится размером и весом, а не сменой гарнитуры. Подписи полей и вторичный текст используют `muted`.
++**Display / Body Font:** Inter с системным fallback — один шрифт на весь интерфейс. Иерархия строится размером, весом и межстрочным интервалом, а не сменой гарнитуры. Для фигур используется системный набор шахматных глифов; для времени и кода — табулярные цифры.
++
++### Hierarchy
++
++- **Page title** (700, 1.6rem, 1.2): заголовок страницы и хаба комнат.
++- **Panel title** (600, 1.15rem): заголовок карточки и панели партии.
++- **Body** (400, 1rem, 1.5): формы, описания, списки.
++- **Label** (400, 0.875rem): подписи полей; вторичный текст — `{colors.muted}`.
++- **Clock** (700, 1.1rem, tabular-nums): таймеры и код комнаты.
++
++**The Tabular Rule.** Всё, что меняется во времени (часы, номера ходов, код), использует табулярные цифры — строки не должны «прыгать».
+ 
+ ## Layout
+ 
+-Публичные экраны центрируются в `min-height: 100vh` с сеткой `place-items: center`. Контентные страницы ограничены `max-width: 720px`. Карточки и панели — `display: grid` с отступом 16px между детьми. Нижняя граница адаптивности — 360px; на узких экранах уменьшаются только отступы.
++Публичные экраны центрируются в `min-height: 100vh` сеткой `place-items: center`. Приватные имеют шапку и контент `.page` (`max-width: 720px`); игровые страницы используют `.page--wide` (`max-width: 1120px`). Карта матча — сетка `minmax(0, 1fr) + 340px` с зазором 24px; на ширине до 900px она становится одной колонкой, доска идёт первой, панель — под ней. Нижняя граница адаптивности — 360px; на узких экранах уменьшаются отступы и рамка доски.
+ 
+ ## Elevation & Depth
+ 
+-Глубина создаётся тонкой границей `border` и мягкой тенью карточки. Карточки не вкладываются друг в друга.
++Глубина создаётся тонкой границей и мягкой тенью со смещением (`--shadow`): `0 14px 30px rgba(52, 41, 23, 0.16)` в светлой теме и `0 14px 32px rgba(0, 0, 0, 0.4)` в тёмной. Доска отделяется деревом и внутренним тёмным ободом; карточки не вкладываются друг в друга.
+ 
+ ## Shapes
+ 
+-Поля, кнопки и уведомления — скругление 10px, карточки — 14–16px, бейджи — пилюля. Круглая кнопка переключения темы — 50%.
++Поля, кнопки и уведомления — `{rounded.sm}`; панели — `{rounded.md}`; карточки — `{rounded.lg}`; бейджи — `{rounded.pill}`; доска — `{rounded.board}`. Переключатель темы — окружность. Границы тонкие, скругления единообразны, жёстких офсетных теней нет.
+ 
+ ## Components
+ 
+-Основная и ghost-кнопка, поле ввода с состоянием ошибки, уведомления error/success, карточка аутентификации, панель профиля, список сессий, бейдж статуса. Состояния реализованы в `apps/client/src/index.css`.
++### Buttons
++
++- **Shape:** скругление 10px, padding 11px 16px.
++- **Primary:** `{colors.primary}` / `{colors.primary-text}`; при наведении слегка светлеет, фокус — латунное кольцо.
++- **Ghost:** прозрачный фон и граница `{colors.border}`.
++- **Danger:** `{colors.danger}` для сдачи и ошибок.
++- **Disabled:** opacity 0.55, курсор по умолчанию.
++
++### Inputs
++
++Фон `{colors.surface}`, граница `{colors.border}`, радиус 10px; фокус — латунное кольцо, ошибка — граница `{colors.danger}`. Код комнаты ‒ крупные табулярные символы с трекингом.
++
++### Match card and board
++
++Карта матча — бумажная поверхность с границей и мягкой тенью; внутри — доска на деревянной рамке и панель состояния. Клетки последнего хода получают лёгкий латунный тон, выбранная — латунный обод, шах — красный обод. Переход из ожидания в партию — один короткий переход transform (220ms, ease-out); других анимаций нет.
++
++### Held notice
++
++Уведомление о предложении ничьи или отмене хода имеет фон `{colors.accent-soft}` и латунную границу, остаётся видимым, пока игрок не ответит, — мигание запрещено.
+ 
+ ## Do's and Don'ts
+ 
+-- Сохранять: тонкие границы, предсказуемые отступы, один шрифт, явные состояния фокуса и ошибки.
+-- Избегать: градиентный текст, свечение, вложенные карточки, серый текст на цветном фоне, выдуманные брендовые элементы.
++- **Do** держать сукно и дерево только на доске; интерфейс — бумажный.
++- **Do** подсвечивать состояние латунью и сохранять его до ответа игрока.
++- **Do** показывать часы и код табулярными цифрами, focus — латунным кольцом.
++- **Don't** использовать градиентный текст, свечение и вложенные карточки.
++- **Don't** превращать текстуры доски в фон интерфейса или добавлять декоративные анимации.
++- **Don't** ставить серый текст на цветном фоне и выдумывать брендовые элементы.
+```
+### `.impeccable/design.json` — новый файл
+
+```diff
+@@ -0,0 +1,136 @@
++{
++  "schemaVersion": 2,
++  "generatedAt": "2026-11-28T00:00:00.000Z",
++  "title": "Design System: Chess Application",
++  "extensions": {
++    "colorMeta": {
++      "primary": {
++        "role": "primary",
++        "displayName": "Club Green",
++        "canonical": "#205b49",
++        "tonalRamp": ["#0d2b22", "#123b2f", "#194b3c", "#205b49", "#2e745e", "#4a8f78", "#8ab6a5", "#d6e8e0"]
++      },
++      "accent": {
++        "role": "secondary",
++        "displayName": "Brass",
++        "canonical": "#a97b3c",
++        "tonalRamp": ["#3d2b13", "#573c1b", "#775524", "#a97b3c", "#c19555", "#d6ac75", "#e6cba4", "#f6e8d2"]
++      },
++      "surface": {
++        "role": "neutral",
++        "displayName": "Paper",
++        "canonical": "#fbf8f0",
++        "tonalRamp": ["#2c2d27", "#48483e", "#6d6b5d", "#9c9786", "#c9c1af", "#e3d9c4", "#f3ecdd", "#fbf8f0"]
++      },
++      "board-dark": {
++        "role": "neutral",
++        "displayName": "Baize",
++        "canonical": "#4c7b60",
++        "tonalRamp": ["#15251b", "#20392a", "#2d523c", "#4c7b60", "#67957a", "#8bb29b", "#b7d0bf", "#e0ebe2"]
++      },
++      "danger": {
++        "role": "error",
++        "displayName": "Red Chalk",
++        "canonical": "#a13a2f",
++        "tonalRamp": ["#3a1411", "#5a1e19", "#7d2b23", "#a13a2f", "#bd574b", "#d48276", "#e9b5ad", "#f8ded9"]
++      }
++    },
++    "typographyMeta": {
++      "body": { "displayName": "Body", "purpose": "Forms, labels, prose and move list." },
++      "clock": { "displayName": "Clock", "purpose": "Timers and room codes; tabular numerals." }
++    },
++    "shadows": [
++      { "name": "card", "value": "0 14px 30px rgba(52, 41, 23, 0.16)", "purpose": "Room card and auth card ambient depth." },
++      { "name": "card-dark", "value": "0 14px 32px rgba(0, 0, 0, 0.4)", "purpose": "Same role in the dark theme." }
++    ],
++    "motion": [
++      { "name": "deal", "value": "transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1)", "purpose": "The single authored moment: room card becomes the game panel." }
++    ],
++    "breakpoints": [
++      { "name": "board-stack", "value": "900px" },
++      { "name": "compact", "value": "520px" },
++      { "name": "minimum", "value": "360px" }
++    ]
++  },
++  "components": [
++    {
++      "name": "Primary Button",
++      "kind": "button",
++      "refersTo": "button-primary",
++      "description": "Main action: create room, accept draw, make the decisive choice.",
++      "html": "<button class=\"ds-btn-primary\">Создать комнату</button>",
++      "css": ".ds-btn-primary { background: var(--primary, #205b49); color: var(--primary-text, #f8f4e8); padding: 11px 16px; border: 1px solid var(--primary, #205b49); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-primary:hover { filter: brightness(1.08); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.55; cursor: default; }"
++    },
++    {
++      "name": "Ghost Button",
++      "kind": "button",
++      "refersTo": "button-ghost",
++      "description": "Secondary action that never competes with the primary one.",
++      "html": "<button class=\"ds-btn-ghost\">Отклонить</button>",
++      "css": ".ds-btn-ghost { background: transparent; color: var(--text, #232920); padding: 11px 16px; border: 1px solid var(--border, #cfc3ab); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-ghost:hover { filter: brightness(1.08); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; }"
++    },
++    {
++      "name": "Danger Button",
++      "kind": "button",
++      "refersTo": "button-danger",
++      "description": "Resignation and other irreversible actions.",
++      "html": "<button class=\"ds-btn-danger\">Сдаться</button>",
++      "css": ".ds-btn-danger { background: var(--danger, #a13a2f); color: var(--surface, #fbf8f0); padding: 11px 16px; border: 1px solid var(--danger, #a13a2f); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-danger:hover { filter: brightness(1.08); } .ds-btn-danger:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; }"
++    },
++    {
++      "name": "Text Field",
++      "kind": "input",
++      "description": "Paper field with a brass focus ring and red error state.",
++      "html": "<label class=\"ds-field\"><span>Код комнаты</span><input class=\"ds-field__input\" type=\"text\" /></label>",
++      "css": ".ds-field { display: grid; gap: 6px; font-size: 0.875rem; color: var(--muted, #626954); } .ds-field__input { width: 100%; padding: 10px 12px; font: 1rem/1.5 inherit; color: var(--text, #232920); background: var(--surface, #fbf8f0); border: 1px solid var(--border, #cfc3ab); border-radius: 10px; caret-color: var(--primary, #205b49); } .ds-field__input:hover { border-color: var(--accent, #a97b3c); } .ds-field__input:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 1px; } .ds-field__input:invalid { border-color: var(--danger, #a13a2f); }"
++    },
++    {
++      "name": "Match Card",
++      "kind": "card",
++      "refersTo": "card",
++      "description": "The single surface that holds the room and then the game.",
++      "html": "<section class=\"ds-match-card\"><h2>Комната</h2></section>",
++      "css": ".ds-match-card { display: grid; gap: 16px; padding: 24px; background: var(--surface, #fbf8f0); border: 1px solid var(--border, #cfc3ab); border-radius: 16px; box-shadow: 0 14px 30px rgba(52, 41, 23, 0.16); }"
++    },
++    {
++      "name": "Board Square",
++      "kind": "custom",
++      "refersTo": "board",
++      "description": "Baize or paper square; brass marks selection and the last move.",
++      "html": "<button class=\"ds-square ds-square--dark\"><span class=\"ds-piece\">♞</span></button>",
++      "css": ".ds-square { position: relative; display: grid; place-items: center; padding: 0; border: 0; aspect-ratio: 1; font: inherit; cursor: pointer; } .ds-square--light { background: var(--board-light, #e9ddc2); } .ds-square--dark { background: var(--board-dark, #4c7b60); } .ds-square--selected { box-shadow: inset 0 0 0 4px var(--accent, #a97b3c); } .ds-square--target::after { content: ''; width: 22%; aspect-ratio: 1; border-radius: 50%; background: var(--accent, #a97b3c); } .ds-square:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: -2px; } .ds-piece { font-family: 'Segoe UI Symbol', Georgia, serif; font-size: 46px; line-height: 1; }"
++    },
++    {
++      "name": "Held Notice",
++      "kind": "chip",
++      "refersTo": "notice-held",
++      "description": "An unanswered draw or takeback request stays visible until answered.",
++      "html": "<p class=\"ds-notice-held\">Соперник предлагает ничью</p>",
++      "css": ".ds-notice-held { padding: 12px; font-size: 0.9rem; color: var(--text, #232920); background: var(--accent-soft, #f2e5c8); border: 1px solid var(--accent, #a97b3c); border-radius: 10px; }"
++    }
++  ],
++  "narrative": {
++    "northStar": "Клубный стол",
++    "overview": "Интерфейс — не витрина и не спортивный терминал, а стол в шахматном клубе: тёплая бумага, зелёное сукно под фигурами, деревянная рамка и латунные метки. Комната и живая партия занимают одно и то же место.",
++    "keyCharacteristics": [
++      "Сукно — только фон доски; интерфейс остаётся бумажным.",
++      "Латунь обозначает состояние и активный выбор.",
++      "Цифры времени и кода комнаты — табулярные."
++    ],
++    "rules": [
++      { "name": "The Suicide-Free Surface Rule", "body": "Текстура сукна и дерева не выходит за пределы доски.", "section": "colors" },
++      { "name": "The Tabular Rule", "body": "Всё, что меняется во времени, использует табулярные цифры.", "section": "typography" }
++    ],
++    "dos": [
++      "Do держать сукно и дерево только на доске.",
++      "Do подсвечивать состояние латунью до ответа игрока.",
++      "Do показывать часы и код табулярными цифрами."
++    ],
++    "donts": [
++      "Don't использовать градиентный текст, свечение и вложенные карточки.",
++      "Don't превращать текстуры доски в фон интерфейса.",
++      "Don't ставить серый текст на цветном фоне."
++    ],
++    "notCanonized": "Шахматные фигуры — системные Unicode-глифы как содержимое доски, а не иконки интерфейса; это известный компромисс, а не правило для будущих экранов."
++  }
++}
+```
+
+## 2026-11-28 — Фронтенд комнат и живой партии, мир «Клубный стол»
+
+Реализован клиентский сценарий: комната-хаб, создание и вход по коду, доска с кликом и перетаскиванием, подсветка ходов и шаха, превращение, часы, список ходов, сдача/ничья/takeback через Socket.IO. Визуальный мир расширен на весь клиент.
+
+- `pnpm-lock.yaml`: зафиксированы `chess.js@1.4.0`, `socket.io-client@4.8.4`.
+
+Проверки: `pnpm --filter @chess/client test` — 4/4; клиентские `typecheck`, `build`, `pnpm lint` — без ошибок; рендер проверен на 1440×900 и 390×844. Корневые `pnpm test` и `pnpm build` через turbo в этом окружении падают с `Exec format error`, поэтому пакеты проверены напрямую: `@chess/server` — 123/123 теста, `@chess/shared:build` и client build — успешно.
+
+### `apps/client/package.json` — изменён
+
+```diff
+@@ -7,16 +7,19 @@
+     "dev": "vite",
+     "build": "tsc -b && vite build",
+     "typecheck": "tsc --noEmit -p tsconfig.json",
++    "test": "node --test src/features/game/model/board.test.ts",
+     "preview": "vite preview",
+     "clean": "rimraf dist"
+   },
+   "dependencies": {
+     "@chess/shared": "workspace:*",
+     "@tanstack/react-query": "^5.107.1",
++    "chess.js": "^1.4.0",
+     "react": "^19.0.0",
+     "react-dom": "^19.0.0",
+     "react-hook-form": "^7.92.0",
+-    "react-router-dom": "^7.18.5"
++    "react-router-dom": "^7.18.5",
++    "socket.io-client": "^4.8.4"
+   },
+   "devDependencies": {
+     "@types/node": "^22.13.10",
+```
+### `apps/client/src/app/router.tsx` — изменён
+
+```diff
+@@ -10,6 +10,8 @@ import { LoginPage } from '@/pages/login';
+ import { PrivacyPage } from '@/pages/privacy';
+ import { RegisterPage } from '@/pages/register';
+ import { ResetPasswordPage } from '@/pages/reset-password';
++import { RoomPage } from '@/pages/room';
++import { RoomDetailPage } from '@/pages/room-detail';
+ 
+ export const router = createBrowserRouter([
+   {
+@@ -28,7 +30,11 @@ export const router = createBrowserRouter([
+     children: [
+       {
+         element: <PrivateLayout />,
+-        children: [{ path: '/', element: <HomePage /> }],
++        children: [
++          { path: '/', element: <HomePage /> },
++          { path: '/room', element: <RoomPage /> },
++          { path: '/room/:id', element: <RoomDetailPage /> },
++        ],
+       },
+     ],
+   },
+```
+### `apps/client/src/entities/game/api/socket.ts` — новый файл
+
+```diff
+@@ -0,0 +1,10 @@
++import { io, type Socket } from 'socket.io-client';
++
++import { getAccessToken } from '@/shared/api';
++
++export function createGameSocket(): Socket {
++  return io('/game', {
++    auth: { token: getAccessToken() },
++    transports: ['websocket', 'polling'],
++  });
++}
+```
+### `apps/client/src/entities/game/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { gameKey, useGame } from './model/use-game';
+```
+### `apps/client/src/entities/game/model/use-game.ts` — новый файл
+
+```diff
+@@ -0,0 +1,62 @@
++import type { GameErrorDto, GameStateDto } from '@chess/shared';
++import { WS_EVENTS } from '@chess/shared';
++import { useQuery, useQueryClient } from '@tanstack/react-query';
++import { useCallback, useEffect, useRef, useState } from 'react';
++import type { Socket } from 'socket.io-client';
++
++import { createGameSocket } from '@/entities/game/api/socket';
++
++export const gameKey = (id: string) => ['game', id] as const;
++
++export function useGame(gameId: string | undefined) {
++  const queryClient = useQueryClient();
++  const socketRef = useRef<Socket | null>(null);
++  const [error, setError] = useState<string | null>(null);
++  const [connected, setConnected] = useState(false);
++
++  useEffect(() => {
++    if (!gameId) return;
++
++    setError(null);
++    const socket = createGameSocket();
++    socketRef.current = socket;
++
++    const join = () => {
++      setConnected(true);
++      socket.emit(WS_EVENTS.GAME.JOIN, { gameId });
++    };
++    const onState = (state: GameStateDto) =>
++      queryClient.setQueryData(gameKey(gameId), state);
++    const onError = (payload: GameErrorDto) => setError(payload.message);
++    const onConnectError = (reason: Error) => setError(reason.message);
++    const onDisconnect = () => setConnected(false);
++
++    socket.on('connect', join);
++    socket.on('connect_error', onConnectError);
++    socket.on('disconnect', onDisconnect);
++    socket.on(WS_EVENTS.GAME.STATE, onState);
++    socket.on(WS_EVENTS.GAME.ERROR, onError);
++    if (socket.connected) join();
++
++    return () => {
++      socket.off('connect', join);
++      socket.off('connect_error', onConnectError);
++      socket.off('disconnect', onDisconnect);
++      socket.off(WS_EVENTS.GAME.STATE, onState);
++      socket.off(WS_EVENTS.GAME.ERROR, onError);
++      socket.disconnect();
++      socketRef.current = null;
++    };
++  }, [gameId, queryClient]);
++
++  const send = useCallback((event: string, payload: unknown) => {
++    socketRef.current?.emit(event, payload);
++  }, []);
++
++  const { data: state } = useQuery<GameStateDto>({
++    queryKey: gameKey(gameId ?? ''),
++    enabled: false,
++  });
++
++  return { state, error, connected, send, clearError: () => setError(null) };
++}
+```
+### `apps/client/src/entities/room/api/rooms.ts` — новый файл
+
+```diff
+@@ -0,0 +1,46 @@
++import type { CreateRoomDto, RoomDto, RoomRole } from '@chess/shared';
++
++import { apiRequest } from '@/shared/api';
++
++export interface JoinRoomResult {
++  room: RoomDto;
++  gameId?: string;
++}
++
++export function createRoom(dto: CreateRoomDto): Promise<RoomDto> {
++  return apiRequest<RoomDto>('/rooms', {
++    method: 'POST',
++    body: JSON.stringify(dto),
++  });
++}
++
++export function getRoom(id: string): Promise<RoomDto> {
++  return apiRequest<RoomDto>(`/rooms/${id}`);
++}
++
++export function getRoomByCode(code: string): Promise<RoomDto> {
++  return apiRequest<RoomDto>(`/rooms/code/${encodeURIComponent(code.trim())}`);
++}
++
++export function joinRoom(id: string, role: RoomRole): Promise<JoinRoomResult> {
++  return apiRequest<JoinRoomResult>(`/rooms/${id}/join`, {
++    method: 'POST',
++    body: JSON.stringify({ role }),
++  });
++}
++
++export function leaveRoom(id: string): Promise<RoomDto> {
++  return apiRequest<RoomDto>(`/rooms/${id}/leave`, { method: 'POST' });
++}
++
++export function cancelRoom(id: string): Promise<RoomDto> {
++  return apiRequest<RoomDto>(`/rooms/${id}/cancel`, { method: 'POST' });
++}
++
++export function requestRematch(id: string): Promise<RoomDto> {
++  return apiRequest<RoomDto>(`/rooms/${id}/rematch`, { method: 'POST' });
++}
++
++export function acceptRematch(id: string): Promise<JoinRoomResult> {
++  return apiRequest<JoinRoomResult>(`/rooms/${id}/rematch/accept`, { method: 'POST' });
++}
+```
+### `apps/client/src/entities/room/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,12 @@
++export {
++  acceptRematch,
++  cancelRoom,
++  createRoom,
++  getRoom,
++  getRoomByCode,
++  joinRoom,
++  type JoinRoomResult,
++  leaveRoom,
++  requestRematch,
++} from './api/rooms';
++export { roomKey, useRoom } from './model/use-room';
+```
+### `apps/client/src/entities/room/model/use-room.ts` — новый файл
+
+```diff
+@@ -0,0 +1,14 @@
++import { useQuery } from '@tanstack/react-query';
++
++import { getRoom } from '@/entities/room/api/rooms';
++
++export const roomKey = (id: string) => ['room', id] as const;
++
++export function useRoom(id: string | undefined) {
++  return useQuery({
++    queryKey: roomKey(id ?? ''),
++    queryFn: () => getRoom(id!),
++    enabled: Boolean(id),
++    refetchInterval: (query) => (query.state.data?.status === 'waiting' ? 2000 : false),
++  });
++}
+```
+### `apps/client/src/features/create-room/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { CreateRoomForm } from './ui/CreateRoomForm';
+```
+### `apps/client/src/features/create-room/model/use-create-room.ts` — новый файл
+
+```diff
+@@ -0,0 +1,17 @@
++import { useMutation, useQueryClient } from '@tanstack/react-query';
++import { useNavigate } from 'react-router-dom';
++
++import { createRoom, roomKey } from '@/entities/room';
++
++export function useCreateRoom() {
++  const queryClient = useQueryClient();
++  const navigate = useNavigate();
++
++  return useMutation({
++    mutationFn: createRoom,
++    onSuccess: (room) => {
++      queryClient.setQueryData(roomKey(room.id), room);
++      void navigate(`/room/${room.id}`);
++    },
++  });
++}
+```
+### `apps/client/src/features/create-room/ui/CreateRoomForm.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,92 @@
++import type { CreateRoomDto } from '@chess/shared';
++import { useForm } from 'react-hook-form';
++
++import { useCreateRoom } from '@/features/create-room/model/use-create-room';
++import { ApiError } from '@/shared/api';
++import { ru } from '@/shared/i18n';
++
++type FormValues = {
++  creatorColor: 'w' | 'b';
++  minutes: number;
++  incrementSeconds: number;
++  rated: boolean;
++  allowObservers: boolean;
++};
++
++export function CreateRoomForm() {
++  const { register, handleSubmit } = useForm<FormValues>({
++    defaultValues: {
++      creatorColor: 'w',
++      minutes: 5,
++      incrementSeconds: 3,
++      rated: false,
++      allowObservers: true,
++    },
++  });
++  const mutation = useCreateRoom();
++
++  const submit = handleSubmit((values: FormValues) => {
++    const dto: CreateRoomDto = {
++      creatorColor: values.creatorColor,
++      rated: values.rated,
++      allowObservers: values.allowObservers,
++      timeControl: {
++        minutes: Number(values.minutes),
++        incrementSeconds: Number(values.incrementSeconds),
++      },
++    };
++    mutation.mutate(dto);
++  });
++
++  return (
++    <form className="form" onSubmit={submit}>
++      <label className="field">
++        <span className="field__label">{ru.room.color}</span>
++        <select className="field__input" {...register('creatorColor')}>
++          <option value="w">{ru.room.white}</option>
++          <option value="b">{ru.room.black}</option>
++        </select>
++      </label>
++      <div className="field-row">
++        <label className="field">
++          <span className="field__label">{ru.room.minutes}</span>
++          <input
++            className="field__input"
++            type="number"
++            min={1}
++            max={180}
++            {...register('minutes', { valueAsNumber: true })}
++          />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.room.increment}</span>
++          <input
++            className="field__input"
++            type="number"
++            min={0}
++            max={60}
++            {...register('incrementSeconds', { valueAsNumber: true })}
++          />
++        </label>
++      </div>
++      <label className="checkbox">
++        <input type="checkbox" {...register('rated')} />
++        {ru.room.rated}
++      </label>
++      <label className="checkbox">
++        <input type="checkbox" {...register('allowObservers')} />
++        {ru.room.observers}
++      </label>
++      {mutation.error && (
++        <p className="alert alert--error" role="alert">
++          {mutation.error instanceof ApiError
++            ? mutation.error.message
++            : ru.common.unknownError}
++        </p>
++      )}
++      <button className="button" type="submit" disabled={mutation.isPending}>
++        {ru.room.create}
++      </button>
++    </form>
++  );
++}
+```
+### `apps/client/src/features/game/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { GameView } from './ui/GameView';
+```
+### `apps/client/src/features/game/model/board.test.ts` — новый файл
+
+```diff
+@@ -0,0 +1,50 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import type { GameStateDto } from '@chess/shared';
++
++import {
++  formatClock,
++  legalTargets,
++  parseBoard,
++  remainingMs,
++  squareName,
++} from './board.ts';
++
++const INITIAL = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++
++test('FEN разбирается в 64 клетки и точные фигуры', () => {
++  const board = parseBoard(INITIAL);
++  assert.equal(board.length, 64);
++  assert.deepEqual(board[4], { color: 'b', type: 'k' });
++  assert.deepEqual(board[0], { color: 'b', type: 'r' });
++  assert.deepEqual(board[60], { color: 'w', type: 'k' });
++  assert.deepEqual(board[8], { color: 'b', type: 'p' });
++});
++
++test('координаты переворачиваются вместе с доской', () => {
++  assert.equal(squareName(0, false), 'a8');
++  assert.equal(squareName(0, true), 'h1');
++  assert.equal(squareName(63, true), 'a8');
++});
++
++test('доступные ходы считаются из FEN', () => {
++  assert.deepEqual(legalTargets(INITIAL, 'e2').sort(), ['e3', 'e4']);
++});
++
++test('часы идут только у стороны, которая сейчас думает', () => {
++  const state = {
++    fen: INITIAL,
++    turn: 'w',
++    status: 'in_progress',
++    whiteTimeMs: 300_000,
++    blackTimeMs: 180_000,
++    serverTime: '2026-11-28T12:00:00.000Z',
++  } as GameStateDto;
++  const now = Date.parse(state.serverTime) + 1_000;
++
++  assert.equal(remainingMs(state, 'w', now), 299_000);
++  assert.equal(remainingMs(state, 'b', now), 180_000);
++  assert.equal(formatClock(59_500), '1:00');
++  assert.equal(formatClock(undefined), '—');
++});
+```
+### `apps/client/src/features/game/model/board.ts` — новый файл
+
+```diff
+@@ -0,0 +1,73 @@
++import type { Color, GameStateDto, Piece, PieceType, Square } from '@chess/shared';
++import { Chess } from 'chess.js';
++
++const FILES = 'abcdefgh';
++
++export const PIECE_GLYPH: Record<Color, Record<PieceType, string>> = {
++  w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
++  b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
++};
++
++export function parseBoard(fen: string): Array<Piece | null> {
++  const [placement] = fen.split(' ');
++  const squares: Array<Piece | null> = [];
++
++  for (const row of placement.split('/')) {
++    for (const char of row) {
++      if (/\d/.test(char)) {
++        for (let empty = 0; empty < Number(char); empty += 1) squares.push(null);
++      } else {
++        squares.push({
++          color: char === char.toUpperCase() ? 'w' : 'b',
++          type: char.toLowerCase() as PieceType,
++        });
++      }
++    }
++  }
++
++  return squares;
++}
++
++export function squareName(index: number, flipped: boolean): Square {
++  const row = Math.floor(index / 8);
++  const column = index % 8;
++  const rank = flipped ? row + 1 : 8 - row;
++  const file = FILES[flipped ? 7 - column : column];
++  return `${file}${rank}` as Square;
++}
++
++export function pieceAt(fen: string, square: Square): Piece | null {
++  const file = FILES.indexOf(square[0]);
++  const rank = Number(square[1]);
++  return parseBoard(fen)[(8 - rank) * 8 + file] ?? null;
++}
++
++export function legalTargets(fen: string, from: Square): Square[] {
++  return new Chess(fen)
++    .moves({ square: from, verbose: true })
++    .map((move) => move.to as Square);
++}
++
++export function kingSquare(fen: string, color: Color): Square | null {
++  const index = parseBoard(fen).findIndex(
++    (piece) => piece?.type === 'k' && piece.color === color,
++  );
++  return index < 0 ? null : squareName(index, false);
++}
++
++export function formatClock(ms: number | undefined): string {
++  if (ms === undefined) return '—';
++  const seconds = Math.max(0, Math.ceil(ms / 1000));
++  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
++}
++
++// Клиент показывает часы, но не принимает решения о просрочке — сервер авторитетен.
++export function remainingMs(state: GameStateDto, color: Color, now: number): number | undefined {
++  const base = color === 'w' ? state.whiteTimeMs : state.blackTimeMs;
++  if (base === undefined) return undefined;
++  if (state.status !== 'in_progress' || state.turn !== color) return base;
++
++  const anchor = Date.parse(state.serverTime);
++  const elapsed = Number.isFinite(anchor) ? Math.max(0, now - anchor) : 0;
++  return Math.max(0, base - elapsed);
++}
+```
+### `apps/client/src/features/game/ui/Board.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,75 @@
++import type { Color, Square } from '@chess/shared';
++
++import { parseBoard, PIECE_GLYPH, squareName } from '@/features/game/model/board';
++import { ru } from '@/shared/i18n';
++
++interface BoardProps {
++  fen: string;
++  myColor: Color | null;
++  flipped: boolean;
++  selected: Square | null;
++  targets: Square[];
++  lastMove?: { from: Square; to: Square };
++  checkSquare: Square | null;
++  onSquareClick: (square: Square) => void;
++  onDrop: (from: Square, to: Square) => void;
++}
++
++export function Board({
++  fen,
++  myColor,
++  flipped,
++  selected,
++  targets,
++  lastMove,
++  checkSquare,
++  onSquareClick,
++  onDrop,
++}: BoardProps) {
++  const pieces = parseBoard(fen);
++
++  return (
++    <div className="match-board" aria-label={ru.game.boardLabel}>
++      {pieces.map((piece, index) => {
++        const square = squareName(index, flipped);
++        const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
++        const className = [
++          'square',
++          light ? 'square--light' : 'square--dark',
++          selected === square ? 'square--selected' : '',
++          targets.includes(square) ? 'square--target' : '',
++          lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
++          checkSquare === square ? 'square--check' : '',
++        ]
++          .filter(Boolean)
++          .join(' ');
++
++        return (
++          <button
++            key={square}
++            type="button"
++            className={className}
++            aria-label={square}
++            onClick={() => onSquareClick(square)}
++            onDragOver={(event) => event.preventDefault()}
++            onDrop={(event) => {
++              event.preventDefault();
++              const from = event.dataTransfer.getData('text/plain') as Square;
++              if (from) onDrop(from, square);
++            }}
++          >
++            {piece && (
++              <span
++                className={`piece piece--${piece.color}`}
++                draggable={piece.color === myColor}
++                onDragStart={(event) => event.dataTransfer.setData('text/plain', square)}
++              >
++                {PIECE_GLYPH[piece.color][piece.type]}
++              </span>
++            )}
++          </button>
++        );
++      })}
++    </div>
++  );
++}
+```
+### `apps/client/src/features/game/ui/GameView.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,317 @@
++import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
++import { WS_EVENTS } from '@chess/shared';
++import { useEffect, useMemo, useState } from 'react';
++
++import {
++  formatClock,
++  kingSquare,
++  legalTargets,
++  PIECE_GLYPH,
++  pieceAt,
++  remainingMs,
++} from '@/features/game/model/board';
++import { ru } from '@/shared/i18n';
++
++import { Board } from './Board';
++
++type PromotionPiece = 'q' | 'r' | 'b' | 'n';
++type Promotion = { from: Square; to: Square };
++
++interface GameViewProps {
++  state: GameStateDto;
++  room: RoomDto;
++  userId?: string;
++  connected: boolean;
++  error: string | null;
++  clearError: () => void;
++  send: (event: string, payload: unknown) => void;
++}
++
++const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
++
++export function GameView({
++  state,
++  room,
++  userId,
++  connected,
++  error,
++  clearError,
++  send,
++}: GameViewProps) {
++  const myColor: Color | null =
++    userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
++  const [selected, setSelected] = useState<Square | null>(null);
++  const [flipped, setFlipped] = useState(myColor === 'b');
++  const [promotion, setPromotion] = useState<Promotion | null>(null);
++  const [now, setNow] = useState(() => Date.now());
++
++  useEffect(() => {
++    const timer = window.setInterval(() => setNow(Date.now()), 200);
++    return () => window.clearInterval(timer);
++  }, []);
++
++  useEffect(() => {
++    setSelected(null);
++    setPromotion(null);
++  }, [state.fen]);
++
++  const targets = useMemo(
++    () => (selected ? legalTargets(state.fen, selected) : []),
++    [state.fen, selected],
++  );
++  const canMove = state.status === 'in_progress' && myColor === state.turn && connected;
++
++  const sendMove = (from: Square, to: Square, piece?: PromotionPiece) => {
++    send(WS_EVENTS.GAME.MOVE, {
++      gameId: state.id,
++      move: { from, to, ...(piece ? { promotion: piece } : {}) },
++      messageId: crypto.randomUUID(),
++      halfmove: state.moves.length + 1,
++      fenBefore: state.fen,
++    });
++  };
++
++  const handleSquare = (square: Square) => {
++    if (!canMove) {
++      setSelected(null);
++      return;
++    }
++    if (selected && targets.includes(square)) {
++      const piece = pieceAt(state.fen, selected);
++      if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
++        setPromotion({ from: selected, to: square });
++      } else {
++        sendMove(selected, square);
++        setSelected(null);
++      }
++      return;
++    }
++    const piece = pieceAt(state.fen, square);
++    setSelected(piece?.color === myColor ? square : null);
++  };
++
++  const handleDrop = (from: Square, to: Square) => {
++    if (!canMove) return;
++    const piece = pieceAt(state.fen, from);
++    if (piece?.color !== myColor) return;
++    setSelected(null);
++    if (piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
++      setPromotion({ from, to });
++      return;
++    }
++    sendMove(from, to);
++  };
++
++  const act = (event: string) => send(event, { gameId: state.id });
++  const checkSquare =
++    state.isCheck && state.status === 'in_progress'
++      ? kingSquare(state.fen, state.turn)
++      : null;
++  const lastMove = state.moves.at(-1);
++  const canAct = connected && state.status === 'in_progress';
++  const drawByMe = Boolean(state.drawOffer && state.drawOffer.by === myColor);
++  const drawByThem = Boolean(state.drawOffer && !drawByMe);
++  const takebackByMe = Boolean(
++    state.takebackRequest && state.takebackRequest.by === myColor,
++  );
++  const takebackByThem = Boolean(state.takebackRequest && !takebackByMe);
++
++  const result =
++    state.status === 'finished'
++      ? state.winner === 'draw'
++        ? ru.game.draw
++        : state.winner
++          ? `${ru.game.winner}: ${state.winner === 'w' ? ru.room.white : ru.room.black}`
++          : ru.game.result
++      : state.isCheck
++        ? ru.game.check
++        : '';
++
++  return (
++    <div className="match-card match-card--live">
++      <div className="match-board-column">
++        <div className="clocks">
++          {(['w', 'b'] as const).map((color) => (
++            <div
++              key={color}
++              className={`clock clock--${color}${
++                state.turn === color && state.status === 'in_progress'
++                  ? ' clock--active'
++                  : ''
++              }`}
++            >
++              <span className="clock__swatch" />
++              <span className="clock__name">
++                {color === myColor
++                  ? ru.game.you
++                  : color === 'w'
++                    ? ru.room.white
++                    : ru.room.black}
++              </span>
++              <span className="clock__time">
++                {formatClock(remainingMs(state, color, now))}
++              </span>
++            </div>
++          ))}
++        </div>
++
++        <Board
++          fen={state.fen}
++          myColor={myColor}
++          flipped={flipped}
++          selected={selected}
++          targets={targets}
++          lastMove={lastMove}
++          checkSquare={checkSquare}
++          onSquareClick={handleSquare}
++          onDrop={handleDrop}
++        />
++        {!connected && <p className="room-hint">{ru.game.connecting}</p>}
++      </div>
++
++      <div className="match-panel">
++        <div className="match-panel__head">
++          <h2 className="panel__title">{ru.room.title}</h2>
++          <span className="match-code">{room.code}</span>
++        </div>
++
++        {result && <p className="notice notice--result">{result}</p>}
++        {state.reason && state.status === 'finished' && (
++          <p className="room-hint">{ru.game.reason[state.reason]}</p>
++        )}
++
++        {drawByMe && <p className="notice notice--held">{ru.game.drawPendingMine}</p>}
++        {drawByThem && (
++          <div className="notice notice--held">
++            <p>{ru.game.drawPendingTheirs}</p>
++            <div className="actions">
++              <button
++                className="button"
++                type="button"
++                onClick={() => act(WS_EVENTS.GAME.DRAW_ACCEPT)}
++              >
++                {ru.game.drawAccept}
++              </button>
++              <button
++                className="button button--ghost"
++                type="button"
++                onClick={() => act(WS_EVENTS.GAME.DRAW_DECLINE)}
++              >
++                {ru.game.drawDecline}
++              </button>
++            </div>
++          </div>
++        )}
++        {takebackByMe && (
++          <p className="notice notice--held">{ru.game.takebackPendingMine}</p>
++        )}
++        {takebackByThem && (
++          <div className="notice notice--held">
++            <p>{ru.game.takebackPendingTheirs}</p>
++            <div className="actions">
++              <button
++                className="button"
++                type="button"
++                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_ACCEPT)}
++              >
++                {ru.game.takebackAccept}
++              </button>
++              <button
++                className="button button--ghost"
++                type="button"
++                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_DECLINE)}
++              >
++                {ru.game.takebackDecline}
++              </button>
++            </div>
++          </div>
++        )}
++
++        {promotion && (
++          <div className="promotion">
++            <p className="field__label">{ru.game.promotion}</p>
++            <div className="promotion__choices">
++              {PROMOTIONS.map((piece) => (
++                <button
++                  key={piece}
++                  className="promotion__piece"
++                  type="button"
++                  onClick={() => {
++                    sendMove(promotion.from, promotion.to, piece);
++                    setPromotion(null);
++                  }}
++                >
++                  <span>{PIECE_GLYPH[myColor ?? 'w'][piece]}</span>
++                  <span className="promotion__name">{ru.game.pieces[piece]}</span>
++                </button>
++              ))}
++            </div>
++          </div>
++        )}
++
++        <div className="moves-block">
++          <h3 className="field__label">{ru.game.moves}</h3>
++          {state.moves.length === 0 ? (
++            <p className="room-hint">{ru.game.noMoves}</p>
++          ) : (
++            <ol className="moves">
++              {Array.from({ length: Math.ceil(state.moves.length / 2) }, (_, index) => (
++                <li key={index}>
++                  <span className="moves__num">{index + 1}.</span>{' '}
++                  {state.moves[index * 2]?.san ?? ''} {state.moves[index * 2 + 1]?.san ?? ''}
++                </li>
++              ))}
++            </ol>
++          )}
++        </div>
++
++        {canAct && (
++          <div className="actions">
++            <button
++              className="button button--ghost"
++              type="button"
++              disabled={Boolean(state.drawOffer)}
++              onClick={() => act(WS_EVENTS.GAME.DRAW_OFFER)}
++            >
++              {ru.game.drawOffer}
++            </button>
++            {!room.rated && (
++              <button
++                className="button button--ghost"
++                type="button"
++                disabled={Boolean(state.takebackRequest)}
++                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
++              >
++                {ru.game.takeback}
++              </button>
++            )}
++            <button
++              className="button button--danger"
++              type="button"
++              onClick={() => act(WS_EVENTS.GAME.RESIGN)}
++            >
++              {ru.game.resign}
++            </button>
++          </div>
++        )}
++
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={() => setFlipped((value) => !value)}
++        >
++          {ru.game.flip}
++        </button>
++
++        {error && (
++          <p className="alert alert--error" role="alert">
++            {error}{' '}
++            <button className="alert__close" type="button" onClick={clearError}>
++              ×
++            </button>
++          </p>
++        )}
++      </div>
++    </div>
++  );
++}
+```
+### `apps/client/src/features/join-room/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { JoinRoomForm } from './ui/JoinRoomForm';
+```
+### `apps/client/src/features/join-room/model/use-join-room.ts` — новый файл
+
+```diff
+@@ -0,0 +1,17 @@
++import { useMutation, useQueryClient } from '@tanstack/react-query';
++import { useNavigate } from 'react-router-dom';
++
++import { getRoomByCode, roomKey } from '@/entities/room';
++
++export function useJoinRoom() {
++  const queryClient = useQueryClient();
++  const navigate = useNavigate();
++
++  return useMutation({
++    mutationFn: getRoomByCode,
++    onSuccess: (room) => {
++      queryClient.setQueryData(roomKey(room.id), room);
++      void navigate(`/room/${room.id}`);
++    },
++  });
++}
+```
+### `apps/client/src/features/join-room/ui/JoinRoomForm.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,39 @@
++import { useForm } from 'react-hook-form';
++
++import { useJoinRoom } from '@/features/join-room/model/use-join-room';
++import { ApiError } from '@/shared/api';
++import { ru } from '@/shared/i18n';
++
++type FormValues = { code: string };
++
++export function JoinRoomForm() {
++  const { register, handleSubmit } = useForm<FormValues>({ defaultValues: { code: '' } });
++  const mutation = useJoinRoom();
++
++  const submit = handleSubmit(({ code }) => mutation.mutate(code));
++
++  return (
++    <form className="form" onSubmit={submit}>
++      <label className="field">
++        <span className="field__label">{ru.room.code}</span>
++        <input
++          className="field__input field__input--code"
++          type="text"
++          autoComplete="off"
++          maxLength={8}
++          {...register('code', { required: true })}
++        />
++      </label>
++      {mutation.error && (
++        <p className="alert alert--error" role="alert">
++          {mutation.error instanceof ApiError
++            ? mutation.error.message
++            : ru.common.unknownError}
++        </p>
++      )}
++      <button className="button button--ghost" type="submit" disabled={mutation.isPending}>
++        {ru.room.joinByCode}
++      </button>
++    </form>
++  );
++}
+```
+### `apps/client/src/features/room-actions/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { RoomActions } from './ui/RoomActions';
+```
+### `apps/client/src/features/room-actions/model/use-room-actions.ts` — новый файл
+
+```diff
+@@ -0,0 +1,29 @@
++import type { RoomDto, RoomRole } from '@chess/shared';
++import { useMutation, useQueryClient } from '@tanstack/react-query';
++
++import {
++  acceptRematch,
++  cancelRoom,
++  joinRoom,
++  type JoinRoomResult,
++  leaveRoom,
++  requestRematch,
++  roomKey,
++} from '@/entities/room';
++
++export function useRoomActions(id: string) {
++  const queryClient = useQueryClient();
++
++  const apply = (result: RoomDto | JoinRoomResult) => {
++    const room = 'room' in result ? result.room : result;
++    queryClient.setQueryData(roomKey(id), room);
++  };
++
++  return {
++    join: useMutation({ mutationFn: (role: RoomRole) => joinRoom(id, role), onSuccess: apply }),
++    leave: useMutation({ mutationFn: () => leaveRoom(id), onSuccess: apply }),
++    cancel: useMutation({ mutationFn: () => cancelRoom(id), onSuccess: apply }),
++    rematch: useMutation({ mutationFn: () => requestRematch(id), onSuccess: apply }),
++    accept: useMutation({ mutationFn: () => acceptRematch(id), onSuccess: apply }),
++  };
++}
+```
+### `apps/client/src/features/room-actions/ui/RoomActions.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,119 @@
++import type { RoomDto } from '@chess/shared';
++
++import { useRoomActions } from '@/features/room-actions/model/use-room-actions';
++import { ApiError } from '@/shared/api';
++import { ru } from '@/shared/i18n';
++
++interface RoomActionsProps {
++  room: RoomDto;
++  userId?: string;
++  finished: boolean;
++}
++
++function errorText(error: unknown): string {
++  return error instanceof ApiError ? error.message : ru.common.unknownError;
++}
++
++export function RoomActions({ room, userId, finished }: RoomActionsProps) {
++  const actions = useRoomActions(room.id);
++  const isWhite = userId === room.whitePlayerId;
++  const isBlack = userId === room.blackPlayerId;
++  const seated = Boolean(isWhite || isBlack);
++  const observing = Boolean(userId && room.observers.includes(userId));
++  const error =
++    actions.join.error ??
++    actions.leave.error ??
++    actions.cancel.error ??
++    actions.rematch.error ??
++    actions.accept.error;
++
++  return (
++    <div className="room-actions">
++      {room.status === 'waiting' && !seated && !observing && (
++        <div className="actions">
++          {!room.whitePlayerId && (
++            <button
++              className="button"
++              type="button"
++              onClick={() => actions.join.mutate('white')}
++            >
++              {ru.room.joinAsWhite}
++            </button>
++          )}
++          {!room.blackPlayerId && (
++            <button
++              className="button button--ghost"
++              type="button"
++              onClick={() => actions.join.mutate('black')}
++            >
++              {ru.room.joinAsBlack}
++            </button>
++          )}
++          {room.allowObservers && (
++            <button
++              className="button button--ghost"
++              type="button"
++              onClick={() => actions.join.mutate('observer')}
++            >
++              {ru.room.joinAsObserver}
++            </button>
++          )}
++        </div>
++      )}
++
++      {finished && !seated && (
++        <p className="room-hint">{ru.room.waitingHint}</p>
++      )}
++
++      {finished && seated && (
++        <div className="actions">
++          <button
++            className="button button--ghost"
++            type="button"
++            disabled={actions.rematch.isPending}
++            onClick={() => actions.rematch.mutate()}
++          >
++            {ru.room.rematchRequest}
++          </button>
++          <button
++            className="button button--ghost"
++            type="button"
++            disabled={actions.accept.isPending}
++            onClick={() => actions.accept.mutate()}
++          >
++            {ru.room.rematchAccept}
++          </button>
++        </div>
++      )}
++
++      {(seated || observing) && room.status !== 'closed' && !finished && (
++        <div className="actions">
++          <button
++            className="button button--ghost"
++            type="button"
++            disabled={actions.leave.isPending}
++            onClick={() => actions.leave.mutate()}
++          >
++            {ru.room.leave}
++          </button>
++          {room.creatorId === userId && room.status === 'waiting' && (
++            <button
++              className="button button--ghost"
++              type="button"
++              disabled={actions.cancel.isPending}
++              onClick={() => actions.cancel.mutate()}
++            >
++              {ru.room.cancel}
++            </button>
++          )}
++        </div>
++      )}
++
++      {error && (
++        <p className="alert alert--error" role="alert">
++          {errorText(error)}
++        </p>
++      )}
++    </div>
++  );
++}
+```
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -1,16 +1,23 @@
+ :root {
+-  --bg: #f4f6fb;
+-  --surface: #ffffff;
+-  --text: #14213d;
+-  --muted: #5b6478;
+-  --border: #d8deea;
+-  --primary: #2563eb;
+-  --primary-text: #ffffff;
+-  --danger: #b42318;
+-  --danger-bg: #fef3f2;
+-  --success: #067647;
+-  --success-bg: #ecfdf3;
+-  --shadow: 0 18px 40px rgba(20, 33, 61, 0.08);
++  --bg: #ece5d7;
++  --surface: #fbf8f0;
++  --surface-alt: #e3d9c4;
++  --text: #232920;
++  --muted: #626954;
++  --border: #cfc3ab;
++  --primary: #205b49;
++  --primary-text: #f8f4e8;
++  --accent: #a97b3c;
++  --accent-soft: #f2e5c8;
++  --danger: #a13a2f;
++  --danger-bg: #f6e2dd;
++  --success: #2f6b4f;
++  --success-bg: #e3efe2;
++  --board-light: #e9ddc2;
++  --board-dark: #4c7b60;
++  --wood: #8a603c;
++  --wood-dark: #674329;
++  --shadow: 0 14px 30px rgba(52, 41, 23, 0.16);
+   color-scheme: light;
+   font-family:
+     Inter,
+@@ -27,23 +34,32 @@
+ }
+ 
+ :root[data-theme='dark'] {
+-  --bg: #0f172a;
+-  --surface: #1a2438;
+-  --text: #e6ecf8;
+-  --muted: #98a4bb;
+-  --border: #2c3850;
+-  --primary: #7cb0ff;
+-  --primary-text: #08111f;
+-  --danger: #fda29b;
+-  --danger-bg: #3b1a1a;
+-  --success: #75e0a7;
+-  --success-bg: #10291f;
+-  --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
++  --bg: #151a17;
++  --surface: #202720;
++  --surface-alt: #2a332b;
++  --text: #ece9da;
++  --muted: #a9b0a0;
++  --border: #3d473d;
++  --primary: #5fa585;
++  --primary-text: #0e1712;
++  --accent: #d1a45e;
++  --accent-soft: #3b3223;
++  --danger: #f0a79c;
++  --danger-bg: #3b1f1c;
++  --success: #7fd3a4;
++  --success-bg: #1e3327;
++  --board-light: #cfc2a2;
++  --board-dark: #35614b;
++  --wood: #7a5336;
++  --wood-dark: #53351f;
++  --shadow: 0 14px 32px rgba(0, 0, 0, 0.4);
+   color-scheme: dark;
+ }
+ 
+ * {
+   box-sizing: border-box;
++  scrollbar-width: thin;
++  scrollbar-color: var(--accent) transparent;
+ }
+ 
+ body {
+@@ -58,6 +74,11 @@ body {
+   min-height: 100vh;
+ }
+ 
++::selection {
++  background: var(--accent-soft);
++  color: var(--text);
++}
++
+ a {
+   color: var(--primary);
+   text-decoration: none;
+@@ -69,16 +90,29 @@ a:hover {
+ 
+ h1,
+ h2,
++h3,
+ p,
+ dl,
+-dd {
++dd,
++ol {
+   margin: 0;
+ }
+ 
++input,
++select {
++  caret-color: var(--primary);
++}
++
++:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
+ .brand {
+   font-weight: 700;
+   font-size: 1rem;
+-  letter-spacing: 0.02em;
++  letter-spacing: 0.01em;
++  color: var(--primary);
+ }
+ 
+ .public-layout {
+@@ -127,6 +161,12 @@ dd {
+   gap: 6px;
+ }
+ 
++.field-row {
++  display: grid;
++  grid-template-columns: 1fr 1fr;
++  gap: 12px;
++}
++
+ .field__label {
+   font-size: 0.875rem;
+   color: var(--muted);
+@@ -138,13 +178,19 @@ dd {
+   font: inherit;
+   font-size: 1rem;
+   color: var(--text);
+-  background: var(--bg);
++  background: var(--surface);
+   border: 1px solid var(--border);
+   border-radius: 10px;
+ }
+ 
++.field__input--code {
++  letter-spacing: 0.18em;
++  text-transform: uppercase;
++  font-variant-numeric: tabular-nums;
++}
++
+ .field__input:focus {
+-  outline: 2px solid var(--primary);
++  outline: 2px solid var(--accent);
+   outline-offset: 1px;
+ }
+ 
+@@ -175,24 +221,36 @@ dd {
+   font-weight: 600;
+   color: var(--primary-text);
+   background: var(--primary);
+-  border: none;
++  border: 1px solid var(--primary);
+   border-radius: 10px;
+   cursor: pointer;
+ }
+ 
+ .button:hover:not(:disabled) {
+-  filter: brightness(1.06);
++  filter: brightness(1.08);
+ }
+ 
+ .button:disabled {
+-  opacity: 0.6;
++  opacity: 0.55;
+   cursor: default;
+ }
+ 
+ .button--ghost {
+   color: var(--text);
+   background: transparent;
+-  border: 1px solid var(--border);
++  border-color: var(--border);
++}
++
++.button--danger {
++  color: var(--surface);
++  background: var(--danger);
++  border-color: var(--danger);
++}
++
++.button--small {
++  justify-self: start;
++  padding: 8px 12px;
++  font-size: 0.85rem;
+ }
+ 
+ .alert {
+@@ -214,6 +272,16 @@ dd {
+   border-color: var(--success);
+ }
+ 
++.alert__close {
++  margin-left: 6px;
++  padding: 0;
++  font: inherit;
++  color: inherit;
++  background: none;
++  border: 0;
++  cursor: pointer;
++}
++
+ .auth-links {
+   display: flex;
+   flex-direction: column;
+@@ -280,6 +348,30 @@ dd {
+   padding: 24px 16px 48px;
+ }
+ 
++.page--wide {
++  max-width: 1120px;
++}
++
++.page-title {
++  font-size: 1.6rem;
++  line-height: 1.2;
++}
++
++.hub-heading,
++.match-heading {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 8px 16px;
++}
++
++.hub-subtitle,
++.room-hint {
++  font-size: 0.9rem;
++  color: var(--muted);
++}
++
+ .panel {
+   display: grid;
+   gap: 16px;
+@@ -355,6 +447,286 @@ dd {
+   color: var(--muted);
+ }
+ 
++/* Table world: the room card stays in place and becomes the game panel. */
++.match-card {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) 340px;
++  align-items: start;
++  gap: 24px;
++  width: 100%;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.match-card--setup {
++  grid-template-columns: 1fr 1fr;
++}
++
++.match-card--live {
++  animation: deal 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
++}
++
++@keyframes deal {
++  from {
++    transform: translateY(6px);
++    opacity: 0.94;
++  }
++  to {
++    transform: none;
++    opacity: 1;
++  }
++}
++
++.match-board-column {
++  display: grid;
++  gap: 12px;
++  min-width: 0;
++}
++
++.match-panel {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  min-width: 0;
++}
++
++.match-panel__head {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++.match-code {
++  font-variant-numeric: tabular-nums;
++  font-weight: 700;
++  letter-spacing: 0.14em;
++  color: var(--accent);
++}
++
++.match-heading .match-code {
++  font-size: 1.1rem;
++}
++
++.match-footer {
++  display: grid;
++  gap: 12px;
++}
++
++.match-board,
++.board-preview {
++  width: min(100%, 560px);
++  aspect-ratio: 1;
++  display: grid;
++  grid-template-columns: repeat(8, 1fr);
++  border: 10px solid var(--wood);
++  border-radius: 6px;
++  box-shadow: inset 0 0 0 2px var(--wood-dark);
++  overflow: hidden;
++}
++
++.square {
++  position: relative;
++  display: grid;
++  place-items: center;
++  padding: 0;
++  border: 0;
++  border-radius: 0;
++  font: inherit;
++  appearance: none;
++}
++
++.square--light {
++  background: var(--board-light);
++}
++
++.square--dark {
++  background: var(--board-dark);
++}
++
++.match-board .square {
++  cursor: pointer;
++}
++
++.square--last::before,
++.square--check::before {
++  content: '';
++  position: absolute;
++  inset: 0;
++  pointer-events: none;
++}
++
++.square--last::before {
++  background: var(--accent);
++  opacity: 0.18;
++}
++
++.square--check::before {
++  background: var(--danger);
++  opacity: 0.34;
++}
++
++.square--selected {
++  box-shadow: inset 0 0 0 4px var(--accent);
++}
++
++.square--target::after {
++  content: '';
++  width: 22%;
++  aspect-ratio: 1;
++  border-radius: 50%;
++  background: var(--accent);
++  opacity: 0.8;
++  pointer-events: none;
++}
++
++.piece {
++  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', Georgia, serif;
++  font-size: clamp(22px, 5.2vw, 46px);
++  line-height: 1;
++  user-select: none;
++}
++
++.piece--w {
++  color: #f7f2e6;
++  -webkit-text-stroke: 1px #5b4931;
++  text-shadow: 0 2px 2px rgba(36, 28, 18, 0.35);
++}
++
++.piece--b {
++  color: #22271f;
++  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
++}
++
++.clocks {
++  display: grid;
++  grid-template-columns: 1fr 1fr;
++  gap: 8px;
++  width: min(100%, 560px);
++}
++
++.clock {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  padding: 8px 12px;
++  font-size: 0.9rem;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.clock--active {
++  border-color: var(--accent);
++  box-shadow: inset 0 0 0 1px var(--accent);
++}
++
++.clock__swatch {
++  width: 12px;
++  height: 12px;
++  border: 1px solid var(--border);
++  border-radius: 50%;
++  background: var(--board-light);
++}
++
++.clock--b .clock__swatch {
++  background: var(--board-dark);
++}
++
++.clock__time {
++  margin-left: auto;
++  font-size: 1.1rem;
++  font-weight: 700;
++  font-variant-numeric: tabular-nums;
++}
++
++.notice {
++  display: grid;
++  gap: 10px;
++  padding: 12px;
++  font-size: 0.9rem;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.notice--held {
++  color: var(--text);
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.notice--result {
++  font-weight: 600;
++  background: var(--surface-alt);
++}
++
++.moves-block {
++  display: grid;
++  gap: 8px;
++}
++
++.moves {
++  max-height: 180px;
++  overflow: auto;
++  margin: 0;
++  padding: 12px;
++  list-style: none;
++  font-size: 0.9rem;
++  font-variant-numeric: tabular-nums;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.moves__num {
++  margin-right: 6px;
++  color: var(--muted);
++}
++
++.promotion {
++  display: grid;
++  gap: 8px;
++}
++
++.promotion__choices {
++  display: grid;
++  grid-template-columns: repeat(4, 1fr);
++  gap: 8px;
++}
++
++.promotion__piece {
++  display: grid;
++  gap: 4px;
++  place-items: center;
++  padding: 8px;
++  font-size: 1.8rem;
++  color: var(--text);
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.promotion__name {
++  font-size: 0.72rem;
++  color: var(--muted);
++}
++
++.room-actions {
++  display: grid;
++  gap: 12px;
++}
++
++@media (max-width: 900px) {
++  .match-card,
++  .match-card--setup {
++    grid-template-columns: 1fr;
++  }
++}
++
+ @media (max-width: 520px) {
+   .header {
+     padding: 12px 16px;
+@@ -364,7 +736,19 @@ dd {
+     padding: 24px 20px;
+   }
+ 
+-  .panel {
++  .panel,
++  .match-card {
+     padding: 20px 16px;
+   }
++
++  .match-board,
++  .board-preview,
++  .clocks {
++    width: 100%;
++  }
++
++  .match-board,
++  .board-preview {
++    border-width: 6px;
++  }
+ }
+```
+### `apps/client/src/pages/home/ui/HomePage.tsx` — изменён
+
+```diff
+@@ -1,3 +1,5 @@
++import { Link } from 'react-router-dom';
++
+ import { useSession } from '@/entities/user';
+ import { LogoutAllButton, LogoutButton } from '@/features/logout';
+ import { SessionsPanel } from '@/features/sessions';
+@@ -25,6 +27,9 @@ export function HomePage() {
+           <dd>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</dd>
+         </dl>
+         <div className="actions">
++          <Link className="button" to="/room">
++            {ru.home.play}
++          </Link>
+           <LogoutButton />
+           <LogoutAllButton />
+         </div>
+```
+### `apps/client/src/pages/room-detail/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { RoomDetailPage } from './ui/RoomDetailPage';
+```
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,107 @@
++import { Link, useParams } from 'react-router-dom';
++
++import { useGame } from '@/entities/game';
++import { useRoom } from '@/entities/room';
++import { useSession } from '@/entities/user';
++import { GameView } from '@/features/game';
++import { RoomActions } from '@/features/room-actions';
++import { ApiError } from '@/shared/api';
++import { ru } from '@/shared/i18n';
++
++function errorText(error: unknown): string {
++  return error instanceof ApiError ? error.message : ru.common.unknownError;
++}
++
++export function RoomDetailPage() {
++  const { id } = useParams<{ id: string }>();
++  const { data: room, isLoading, error } = useRoom(id);
++  const { data: user } = useSession();
++  const game = useGame(room?.gameId);
++
++  if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
++
++  if (!room || error) {
++    return (
++      <div className="page page--wide">
++        <p className="alert alert--error" role="alert">
++          {error ? errorText(error) : ru.room.notFound}
++        </p>
++        <Link className="button button--ghost" to="/room">
++          {ru.room.back}
++        </Link>
++      </div>
++    );
++  }
++
++  const finished = game.state?.status === 'finished';
++
++  return (
++    <div className="page page--wide">
++      <div className="match-heading">
++        <h1 className="page-title">{ru.room.title}</h1>
++        <span className="match-code">{room.code}</span>
++      </div>
++
++      {room.gameId && game.state ? (
++        <GameView
++          state={game.state}
++          room={room}
++          userId={user?.id}
++          connected={game.connected}
++          error={game.error}
++          clearError={game.clearError}
++          send={game.send}
++        />
++      ) : (
++        <div className="match-card match-card--setup">
++          <div className="board-preview" aria-hidden="true">
++            {Array.from({ length: 64 }, (_, index) => (
++              <span
++                key={index}
++                className={
++                  (Math.floor(index / 8) + (index % 8)) % 2 === 0
++                    ? 'square square--light'
++                    : 'square square--dark'
++                }
++              />
++            ))}
++          </div>
++          <div className="match-panel">
++            <h2 className="panel__title">
++              {room.gameId ? ru.game.connecting : ru.room.waiting}
++            </h2>
++            <dl className="profile">
++              <dt>{ru.room.white}</dt>
++              <dd>{room.whitePlayerId ? ru.game.seated : ru.room.waiting}</dd>
++              <dt>{ru.room.black}</dt>
++              <dd>{room.blackPlayerId ? ru.game.seated : ru.room.waiting}</dd>
++              <dt>{ru.room.time}</dt>
++              <dd>
++                {room.timeControl
++                  ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
++                  : '—'}
++              </dd>
++              <dt>{ru.room.rated}</dt>
++              <dd>{room.rated ? ru.room.yes : ru.room.no}</dd>
++              <dt>{ru.room.observers}</dt>
++              <dd>{room.observers.length}</dd>
++            </dl>
++            <p className="room-hint">{ru.room.waitingHint}</p>
++            <RoomActions room={room} userId={user?.id} finished={finished} />
++            {game.error && (
++              <p className="alert alert--error" role="alert">
++                {game.error}
++              </p>
++            )}
++          </div>
++        </div>
++      )}
++
++      {finished && (
++        <div className="match-footer">
++          <RoomActions room={room} userId={user?.id} finished />
++        </div>
++      )}
++    </div>
++  );
++}
+```
+### `apps/client/src/pages/room/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { RoomPage } from './ui/RoomPage';
+```
+### `apps/client/src/pages/room/ui/RoomPage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,25 @@
++import { CreateRoomForm } from '@/features/create-room';
++import { JoinRoomForm } from '@/features/join-room';
++import { ru } from '@/shared/i18n';
++
++export function RoomPage() {
++  return (
++    <div className="page page--wide">
++      <div className="hub-heading">
++        <h1 className="page-title">{ru.room.hubTitle}</h1>
++        <p className="hub-subtitle">{ru.room.hubSubtitle}</p>
++      </div>
++      <div className="match-card match-card--setup">
++        <section className="match-panel">
++          <h2 className="panel__title">{ru.room.create}</h2>
++          <CreateRoomForm />
++        </section>
++        <section className="match-panel">
++          <h2 className="panel__title">{ru.room.joinByCode}</h2>
++          <JoinRoomForm />
++          <p className="room-hint">{ru.room.waitingHint}</p>
++        </section>
++      </div>
++    </div>
++  );
++}
+```
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -1,7 +1,7 @@
+ import type { Messages } from './ru';
+ 
+ export const en = {
+-  appName: 'Chess Platform',
++  appName: 'Chess Application',
+   common: {
+     loading: 'Loading…',
+     backToLogin: 'Back to sign in',
+@@ -68,6 +68,7 @@ export const en = {
+     verified: 'Email confirmed',
+     logout: 'Sign out',
+     logoutAll: 'Sign out everywhere',
++    play: 'Play',
+   },
+   sessions: {
+     title: 'Active sessions',
+@@ -76,6 +77,75 @@ export const en = {
+     empty: 'No other active sessions.',
+     unknownDevice: 'Unknown device',
+   },
++  room: {
++    title: 'Room',
++    hubTitle: 'At the table',
++    hubSubtitle: 'Create a game or join by code',
++    create: 'Create a room',
++    joinByCode: 'Join by code',
++    code: 'Room code',
++    color: 'Your color',
++    white: 'White',
++    black: 'Black',
++    time: 'Time control',
++    minutes: 'Minutes',
++    increment: 'Increment, sec',
++    rated: 'Rated',
++    observers: 'Observers',
++    joinAsWhite: 'Take white',
++    joinAsBlack: 'Take black',
++    joinAsObserver: 'Watch',
++    waiting: 'Waiting for an opponent',
++    waitingHint: 'Share the code — your opponent joins by link',
++    leave: 'Leave room',
++    cancel: 'Cancel room',
++    rematchRequest: 'Offer rematch',
++    rematchAccept: 'Accept rematch',
++    notFound: 'Room not found',
++    back: 'Back to rooms',
++    yes: 'Yes',
++    no: 'No',
++  },
++  game: {
++    boardLabel: 'Chess board',
++    you: 'You',
++    seated: 'Seated',
++    connecting: 'Connecting to the game…',
++    check: 'Check',
++    moves: 'Moves',
++    noMoves: 'No moves yet',
++    flip: 'Flip board',
++    promotion: 'Promotion',
++    resign: 'Resign',
++    drawOffer: 'Offer draw',
++    takeback: 'Request takeback',
++    drawAccept: 'Accept draw',
++    drawDecline: 'Decline',
++    takebackAccept: 'Take back',
++    takebackDecline: 'Decline',
++    drawPendingMine: 'Your draw offer is waiting for a reply',
++    drawPendingTheirs: 'Opponent offers a draw',
++    takebackPendingMine: 'Takeback request sent',
++    takebackPendingTheirs: 'Opponent requests a takeback',
++    result: 'Game over',
++    winner: 'Winner',
++    draw: 'Draw',
++    pieces: { q: 'Queen', r: 'Rook', b: 'Bishop', n: 'Knight' },
++    reason: {
++      checkmate: 'Checkmate',
++      resignation: 'Resignation',
++      timeout: 'Time out',
++      draw_agreement: 'Draw by agreement',
++      aborted: 'Game aborted',
++      abandonment: 'Player left',
++      administrative: 'Administrative decision',
++      inactivity: 'Inactivity',
++      stalemate: 'Stalemate',
++      repetition: 'Threefold repetition',
++      fifty_moves: 'Fifty-move rule',
++      insufficient_material: 'Insufficient material',
++    },
++  },
+   privacy: {
+     title: 'Privacy policy',
+     updated: 'Version of November 13, 2026',
+```
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -1,5 +1,5 @@
+ export const ru = {
+-  appName: 'Chess Platform',
++  appName: 'Chess Application',
+   common: {
+     loading: 'Загрузка…',
+     backToLogin: 'Ко входу',
+@@ -66,6 +66,7 @@ export const ru = {
+     verified: 'Почта подтверждена',
+     logout: 'Выйти',
+     logoutAll: 'Выйти везде',
++    play: 'Играть',
+   },
+   sessions: {
+     title: 'Активные сессии',
+@@ -74,6 +75,75 @@ export const ru = {
+     empty: 'Других активных сессий нет.',
+     unknownDevice: 'Неизвестное устройство',
+   },
++  room: {
++    title: 'Комната',
++    hubTitle: 'За столом',
++    hubSubtitle: 'Создайте партию или войдите по коду',
++    create: 'Создать комнату',
++    joinByCode: 'Войти по коду',
++    code: 'Код комнаты',
++    color: 'Ваш цвет',
++    white: 'Белые',
++    black: 'Чёрные',
++    time: 'Контроль времени',
++    minutes: 'Минуты',
++    increment: 'Прибавка, сек',
++    rated: 'Рейтинговая',
++    observers: 'Наблюдатели',
++    joinAsWhite: 'Сесть за белых',
++    joinAsBlack: 'Сесть за чёрных',
++    joinAsObserver: 'Наблюдать',
++    waiting: 'Ожидаем соперника',
++    waitingHint: 'Передайте код — соперник войдёт по ссылке',
++    leave: 'Покинуть комнату',
++    cancel: 'Отменить комнату',
++    rematchRequest: 'Предложить реванш',
++    rematchAccept: 'Принять реванш',
++    notFound: 'Комната не найдена',
++    back: 'К комнатам',
++    yes: 'Да',
++    no: 'Нет',
++  },
++  game: {
++    boardLabel: 'Шахматная доска',
++    you: 'Вы',
++    seated: 'За столом',
++    connecting: 'Подключение к партии…',
++    check: 'Шах',
++    moves: 'Ходы',
++    noMoves: 'Ходов пока нет',
++    flip: 'Перевернуть доску',
++    promotion: 'Превращение',
++    resign: 'Сдаться',
++    drawOffer: 'Предложить ничью',
++    takeback: 'Просить отмену хода',
++    drawAccept: 'Принять ничью',
++    drawDecline: 'Отклонить',
++    takebackAccept: 'Вернуть ход',
++    takebackDecline: 'Отклонить',
++    drawPendingMine: 'Ваше предложение ничьи ждёт ответа',
++    drawPendingTheirs: 'Соперник предлагает ничью',
++    takebackPendingMine: 'Запрос отмены хода отправлен',
++    takebackPendingTheirs: 'Соперник просит отменить ход',
++    result: 'Партия завершена',
++    winner: 'Победитель',
++    draw: 'Ничья',
++    pieces: { q: 'Ферзь', r: 'Ладья', b: 'Слон', n: 'Конь' },
++    reason: {
++      checkmate: 'Мат',
++      resignation: 'Сдача',
++      timeout: 'Просрочка времени',
++      draw_agreement: 'Ничья по соглашению',
++      aborted: 'Партия отменена',
++      abandonment: 'Уход игрока',
++      administrative: 'Решение администрации',
++      inactivity: 'Неактивность',
++      stalemate: 'Пат',
++      repetition: 'Троекратное повторение',
++      fifty_moves: 'Правило 50 ходов',
++      insufficient_material: 'Недостаточно материала',
++    },
++  },
+   privacy: {
+     title: 'Политика конфиденциальности',
+     updated: 'Редакция от 13 ноября 2026 года',
+```
+### `apps/client/tsconfig.json` — изменён
+
+```diff
+@@ -6,7 +6,7 @@
+     "module": "ESNext",
+     "skipLibCheck": true,
+     "moduleResolution": "bundler",
+-    "allowImportingTsExtensions": false,
++    "allowImportingTsExtensions": true,
+     "resolveJsonModule": true,
+     "isolatedModules": true,
+     "moduleDetection": "force",
+```
+### `apps/client/vite.config.ts` — изменён
+
+```diff
+@@ -17,6 +17,11 @@ export default defineConfig({
+         target: 'http://localhost:3000',
+         changeOrigin: true,
+       },
++      '/socket.io': {
++        target: 'http://localhost:3000',
++        changeOrigin: true,
++        ws: true,
++      },
+     },
+   },
+ });
+```
+### `pnpm-lock.yaml` — изменён
+
+```diff
+@@ -205,6 +205,9 @@ importers:
+       '@tanstack/react-query':
+         specifier: ^5.107.1
+         version: 5.107.1(@types/react@19.3.0)(react@19.3.1)
++      chess.js:
++        specifier: ^1.4.0
++        version: 1.4.0
+       react:
+         specifier: ^19.0.0
+         version: 19.3.1
+@@ -217,6 +220,9 @@ importers:
+       react-router-dom:
+         specifier: ^7.18.5
+         version: 7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
++      socket.io-client:
++        specifier: ^4.8.4
++        version: 4.8.4(supports-color@8.1.1)
+     devDependencies:
+       '@types/node':
+         specifier: ^22.13.10
+@@ -2467,6 +2473,9 @@ packages:
+     resolution: {integrity: sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==}
+     engines: {node: '>= 0.8'}
+ 
++  engine.io-client@6.6.8:
++    resolution: {integrity: sha512-DPN6+2uNi3A2cbSR3gqJepLVOnSQmbaJT4USgU+TgGPczEqLQT0i6t05jHrf4TT6rcxABrGp/1As0FyqwIZlGg==}
++
+   engine.io-parser@5.2.3:
+     resolution: {integrity: sha512-HqD3yTBfnBxIrbnM1DoD6Pcq8NECnh8d4As1Qgh0z5Gg3jRRIqijury0CL3ghu/edArpUYiYqQiDUQBIs4np3Q==}
+     engines: {node: '>=10.0.0'}
+@@ -3773,6 +3782,10 @@ packages:
+   socket.io-adapter@2.5.8:
+     resolution: {integrity: sha512-6Oy52pbg+kvdCVvjcN+FnY7BvxZ7cIHNScbvztT/It5d0vbwoJoVZmF2gjJmnV0/4WlXRfG15zc45ySk9Ah8bw==}
+ 
++  socket.io-client@4.8.4:
++    resolution: {integrity: sha512-7wjKAvVXYOJsbmUgkWbnhPD4bFpkqrUR0++XOjpGFmqDqsqV1CI93VTraeExLxpjxEqrWgFoSRZu1ihjLWfkAA==}
++    engines: {node: '>=10.0.0'}
++
+   socket.io-parser@4.2.7:
+     resolution: {integrity: sha512-IH/iSeO9T6gz1KkFleGDWkG9N3dl4jXVYUtMhIqH10Md0ttMer8nUNWiP1DKuNrybD2xBrixLJdCC9J6ECoYkg==}
+     engines: {node: '>=10.0.0'}
+@@ -4229,6 +4242,10 @@ packages:
+       utf-8-validate:
+         optional: true
+ 
++  xmlhttprequest-ssl@2.1.2:
++    resolution: {integrity: sha512-TEU+nJVUUnA4CYJFLvK5X9AOeH4KvDvhIfm0vV1GaQRtchnG0hgK5p8hw/xjv8cunWYCsiPCSDzObPyhEwq3KQ==}
++    engines: {node: '>=0.4.0'}
++
+   y18n@5.0.8:
+     resolution: {integrity: sha512-0pfFzegeDWJHJIAmTLRP2DwHjdF5s7jo9tuztdQxAhINCdvS+3nGINqPd00AphqJR/0LhANUS6/+7SCb98YOfA==}
+     engines: {node: '>=10'}
+@@ -6395,6 +6412,18 @@ snapshots:
+ 
+   encodeurl@2.0.0: {}
+ 
++  engine.io-client@6.6.8(supports-color@8.1.1):
++    dependencies:
++      '@socket.io/component-emitter': 3.1.2
++      debug: 4.4.3(supports-color@8.1.1)
++      engine.io-parser: 5.2.3
++      ws: 8.21.3
++      xmlhttprequest-ssl: 2.1.2
++    transitivePeerDependencies:
++      - bufferutil
++      - supports-color
++      - utf-8-validate
++
+   engine.io-parser@5.2.3: {}
+ 
+   engine.io@6.6.11(supports-color@5.5.0):
+@@ -7956,6 +7985,17 @@ snapshots:
+       - supports-color
+       - utf-8-validate
+ 
++  socket.io-client@4.8.4(supports-color@8.1.1):
++    dependencies:
++      '@socket.io/component-emitter': 3.1.2
++      debug: 4.4.3(supports-color@8.1.1)
++      engine.io-client: 6.6.8(supports-color@8.1.1)
++      socket.io-parser: 4.2.7(supports-color@8.1.1)
++    transitivePeerDependencies:
++      - bufferutil
++      - supports-color
++      - utf-8-validate
++
+   socket.io-parser@4.2.7(supports-color@5.5.0):
+     dependencies:
+       '@socket.io/component-emitter': 3.1.2
+@@ -7963,6 +8003,13 @@ snapshots:
+     transitivePeerDependencies:
+       - supports-color
+ 
++  socket.io-parser@4.2.7(supports-color@8.1.1):
++    dependencies:
++      '@socket.io/component-emitter': 3.1.2
++      debug: 4.4.3(supports-color@8.1.1)
++    transitivePeerDependencies:
++      - supports-color
++
+   socket.io@4.8.3(supports-color@5.5.0):
+     dependencies:
+       accepts: 1.3.8
+@@ -8394,6 +8441,8 @@ snapshots:
+ 
+   ws@8.21.3: {}
+ 
++  xmlhttprequest-ssl@2.1.2: {}
++
+   y18n@5.0.8: {}
+ 
+   yallist@3.1.1: {}
+```
+
+## 2026-11-28 — Дизайн-бриф игровых экранов: «Клубный стол»
+
+Согласовано направление визуального мира для всего клиента и зафиксирован development-only surface brief с контрактом направления до начала вёрстки.
+
+### `apps/client/.impeccable/surfaces/src-app-router-tsx.md` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++---
++version: 1
++slug: "src-app-router-tsx"
++primary_target: "src/app/router.tsx"
++related_targets: []
++---
++
++# Game & room surfaces — apps/client
++
++Scope: web, React 19 + Vite, FSD; режим Operate. Аудитория: зарегистрированный игрок, который хочет быстро сесть за партию; сценарий — комната-хаб как вход в игру, одинаково на desktop и mobile (360–1440px). Job: создать или занять комнату, сесть за доску, сделать ход и получить состояние по `game:state`. Real content: `RoomDto`, `GameStateDto`, `WS_EVENTS`, RU/EN, светлая и тёмная темы. Constraints: `@chess/shared` — единственный источник типов; TanStack Query для `['room', id]` / `['game', id]`, Zustand только для ориентации доски и выбранной клетки; сервер авторитетен. Глобальный охват: новый мир применяется ко всему клиенту, включая auth и home; `DESIGN.md` переписывается по факту сборки. Open: способ ввода и набор фигур; QR комнаты и уведомление о реванше ждут бэкенд.
++
++## Direction contract
++
++THESIS: комната не дублирует партию и не уводит с экрана — карта матча на месте разворачивается в доску, когда садится соперник; отказ от привычного «lobby → переход → game».
++
++OWN-WORLD: тёмно-зелёное сукно как фон доски, тёплое дерево как рамка, латунь как обод активных часов, кремовый бланк для списка ходов и комнат; деловой sans и табулярные цифры; низкая плотность вокруг доски, плотная колонка ходов. Сукно и дерево не становятся фоном интерфейса.
++
++STORY: игрок видит код комнаты, чип цвета и штамп контроля времени; понимает, кто уже за столом; сел соперник — карта становится партией без навигации; предложение ничьей или takeback остаётся подсвеченным, пока игрок не ответит.
++
++FIRST VIEWPORT: desktop — доска по центру слева, справа карта матча/панель партии с кодом, слотами игроков, часами и действиями; мобильный — доска первая, панель под ней, часы над доской. Первичное действие — «Создать комнату» и поле кода в карте.
++
++FORM: «Клубный стол», позиция 5 в упорядоченном списке; seed:93e606f60b81a08f. Signature move: разворот карты матча в панель партии на том же месте. Raise: изменение держится, пока не замечено (дисциплина gate board).
++
++FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance.
+```
+
 ## 2026-11-27 — Redis, присутствие и perft в этапе 2
 
 Добавлены Redis-сервис и зависимость ioredis, сервис Redis в docker-compose, блокировка хода на 5 секунд и presence сокетов; `abandonment` теперь требует отсутствия соединения не менее 60 секунд. Perft-тесты подтверждают сходимость chess.js с эталоном.
