@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1795990319.718928,
-    "seen": 1795990720.0372686,
-    "ast_hash": "b053b57cf43005beed707996638b6848",
+    "mtime": 1795990837.3734262,
+    "seen": 1795991100.4766493,
+    "ast_hash": "2244145c3612add72a5b69c09f65cd77",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1795990266.8739407,
-    "seen": 1795990720.0372686,
-    "ast_hash": "a085ed3f174bbad95e86f3a440b016bb",
+    "mtime": 1795990827.1650317,
+    "seen": 1795991100.4766493,
+    "ast_hash": "01a9bbfa9e34225f065185144c6ee98e",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795990709.1858366,
-    "seen": 1795990720.1526551,
-    "ast_hash": "ca55253f744b55b7f858561ccef0c292",
+    "mtime": 1795991089.6960778,
+    "seen": 1795991100.5830307,
+    "ast_hash": "174a3c5787096c6735e0d474b5b49191",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -2448,9 +2448,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/profile/ui/ProfilePanel.tsx": {
-    "mtime": 1795971431.1695926,
-    "seen": 1795983292.2201805,
-    "ast_hash": "e75ebf9eb7b05af6d545fe82c4aab801",
+    "mtime": 1795990852.305159,
+    "seen": 1795991100.4626403,
+    "ast_hash": "d86d3398f9aa0538e0f9ec12184c1de5",
     "semantic_hash": ""
   },
   "apps/client/src/pages/admin/index.ts": {
@@ -2520,9 +2520,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/profile-public/ui/PublicProfilePage.tsx": {
-    "mtime": 1795971431.1984076,
-    "seen": 1795983292.2201805,
-    "ast_hash": "03024dc1c67c07b7b6270c3f6360df96",
+    "mtime": 1795990875.2832835,
+    "seen": 1795991100.472642,
+    "ast_hash": "a5cc1116f274b032106cbbb485ac21d7",
     "semantic_hash": ""
   },
   "apps/client/src/pages/profile/index.ts": {
@@ -2532,9 +2532,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/profile/ui/ProfilePage.tsx": {
-    "mtime": 1795971431.1997497,
-    "seen": 1795983292.2201805,
-    "ast_hash": "10056c35205a641a94b2e83e483b3084",
+    "mtime": 1795990863.2932248,
+    "seen": 1795991100.4736438,
+    "ast_hash": "d01a7ae50695488bd3c3d65833240459",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/browser-notifications.ts": {
@@ -3333,6 +3333,12 @@
     "mtime": 1795990644.3826318,
     "seen": 1795990720.1526551,
     "ast_hash": "635763549bb4005d93bd64a5a2329dac",
+    "semantic_hash": ""
+  },
+  "docs/profile-design.md": {
+    "mtime": 1795991027.6379201,
+    "seen": 1795991100.5860317,
+    "ast_hash": "8bbbc6f5db2e079ac86b22cf94ada018",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
