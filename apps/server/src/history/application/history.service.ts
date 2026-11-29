@@ -86,6 +86,7 @@ export class HistoryService {
       blackPlayerId: undefined,
       importedById: userId,
       importBatchId: batchId,
+      importedAt: new Date(),
     }));
     if (records.length > 0) await this.repository.saveImported(records);
     return {
@@ -150,8 +151,18 @@ export class HistoryService {
   }
 
   private async matching(userId: string, filters: HistoryFilters): Promise<HistoryRecord[]> {
+    if (
+      filters.opponentId &&
+      filters.opponentId !== userId &&
+      !(await this.users.isFriend(userId, filters.opponentId))
+    ) {
+      return [];
+    }
+
     const all = await this.repository.findByPlayer(userId);
-    const matches = all.filter((record) => this.matches(record, userId, filters));
+    const matches = all.filter(
+      (record) => record.status === 'finished' && this.matches(record, userId, filters),
+    );
     matches.sort(
       (a, b) => (b.startedAt?.getTime() ?? 0) - (a.startedAt?.getTime() ?? 0),
     );

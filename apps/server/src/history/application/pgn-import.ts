@@ -13,7 +13,6 @@ const REASONS: Reason[] = [
   'timeout',
   'draw_agreement',
   'aborted',
-  'abandonment',
   'administrative',
   'stalemate',
   'repetition',

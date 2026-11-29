@@ -24,6 +24,7 @@ type GameRow = {
   isImported: boolean;
   importedById: string | null;
   importBatchId: string | null;
+  importedAt: Date | null;
   whiteName: string | null;
   blackName: string | null;
   initialFen: string | null;
@@ -63,7 +64,7 @@ export class PrismaHistoryRepository implements IHistoryRepository {
         importedById: userId,
         isImported: true,
         importBatchId: { not: null },
-        startedAt: { gte: since },
+        importedAt: { gte: since },
       },
     });
     return batches.length;
@@ -100,6 +101,7 @@ export class PrismaHistoryRepository implements IHistoryRepository {
       isImported: row.isImported,
       importedById: row.importedById ?? undefined,
       importBatchId: row.importBatchId ?? undefined,
+      importedAt: row.importedAt ?? undefined,
       whiteName: row.whiteName ?? undefined,
       blackName: row.blackName ?? undefined,
       initialFen: row.initialFen ?? undefined,
@@ -126,6 +128,7 @@ export class PrismaHistoryRepository implements IHistoryRepository {
       isImported: record.isImported ?? false,
       importedById: record.importedById ?? null,
       importBatchId: record.importBatchId ?? null,
+      importedAt: record.importedAt ?? new Date(),
       whiteName: record.whiteName ?? null,
       blackName: record.blackName ?? null,
       initialFen: record.initialFen ?? null,

@@ -8,7 +8,6 @@ export type Reason =
   | 'timeout'
   | 'draw_agreement'
   | 'aborted'
-  | 'abandonment'
   | 'administrative'
   | DrawReason;
 export type GameStatus = 'waiting' | 'in_progress' | 'finished';

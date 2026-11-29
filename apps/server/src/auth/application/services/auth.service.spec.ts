@@ -50,6 +50,7 @@ function makeUser({
 
 class InMemoryUserRepository implements IUserRepository {
   public readonly users = new Map<string, User>();
+  public readonly deletions: Array<{ id: string; email: string }> = [];
 
   public async findById(id: UserId): Promise<User | null> {
     return this.users.get(id.value) ?? null;
@@ -71,6 +72,11 @@ class InMemoryUserRepository implements IUserRepository {
 
   public async save(user: User): Promise<void> {
     this.users.set(user.id, user);
+  }
+
+  public async deleteAccount(id: UserId, email: string): Promise<void> {
+    this.deletions.push({ id: id.value, email });
+    this.users.delete(id.value);
   }
 
   public async deleteExpiredUnverified(): Promise<number> {
@@ -298,6 +304,30 @@ describe('AuthService', () => {
       code: 'REFRESH_TOKEN_REUSED',
     });
     expect([...sessions.sessions.values()].every((session) => session.revokedAt)).toBe(true);
+  });
+
+  it('удаление учётки отклоняет неверный пароль и не трогает данные', async () => {
+    const user = makeUser();
+    await users.save(user);
+
+    const error = await service.deleteAccount(user.id, 'wrong-password').catch((reason) => reason);
+
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect(users.users.has(user.id)).toBe(true);
+    expect(users.deletions).toHaveLength(0);
+  });
+
+  it('удаление учётки отзывает сессии и передаёт id с почтой в репозиторий', async () => {
+    const user = makeUser();
+    await users.save(user);
+    const login = await service.login('player', PASSWORD, {});
+
+    await service.deleteAccount(user.id, PASSWORD);
+
+    expect(users.users.has(user.id)).toBe(false);
+    expect(users.deletions).toEqual([{ id: user.id, email: user.email }]);
+    expect([...sessions.sessions.values()].every((session) => session.revokedAt)).toBe(true);
+    expect(login.accessToken).toBeDefined();
   });
 
   it('кэш проверки сессий не растёт бесконечно', () => {

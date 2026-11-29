@@ -17,6 +17,7 @@ model User {
   consentAt          DateTime  @default(now()) @map("consent_at")
   emailVerifiedAt    DateTime? @map("email_verified_at")
   blockedReason      String?   @map("blocked_reason")
+  countryCode        String?   @map("country_code")
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
@@ -118,6 +119,7 @@ model Game {
   isImported                  Boolean   @default(false) @map("is_imported")
   importedById                String?   @map("imported_by_id")
   importBatchId               String?   @map("import_batch_id")
+  importedAt                  DateTime? @default(now()) @map("imported_at")
   whiteName                   String?   @map("white_name")
   blackName                   String?   @map("black_name")
   initialFen                  String?   @map("initial_fen")
@@ -125,4 +127,107 @@ model Game {
   @@index([importedById])
   @@index([importBatchId])
   @@map("games")
+}
+
+model FriendRequest {
+  id           String    @id @default(uuid())
+  requesterId  String    @map("requester_id")
+  addresseeId  String    @map("addressee_id")
+  status       String    @default("pending")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  respondedAt  DateTime? @map("responded_at")
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId])
+  @@map("friend_requests")
+}
+
+model FriendInvitation {
+  id                          String   @id @default(uuid())
+  inviterId                   String   @map("inviter_id")
+  inviteeId                   String   @map("invitee_id")
+  color                       String
+  timeControlMinutes          Int?     @map("time_control_minutes")
+  timeControlIncrementSeconds Int?     @map("time_control_increment_seconds")
+  status                      String   @default("pending")
+  createdAt                   DateTime @default(now()) @map("created_at")
+  expiresAt                   DateTime @map("expires_at")
+
+  @@unique([inviterId, inviteeId])
+  @@index([inviteeId])
+  @@index([status])
+  @@map("friend_invitations")
+}
+
+model Friendship {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  friendId  String   @map("friend_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, friendId])
+  @@index([friendId])
+  @@map("friendships")
+}
+
+model Block {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  blockedId String   @map("blocked_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, blockedId])
+  @@map("blocks")
+}
+
+model Country {
+  code    String @id
+  nameEn  String @map("name_en")
+  nameRu  String @map("name_ru")
+
+  @@map("countries")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String   @map("actor_id")
+  action    String
+  targetId  String?  @map("target_id")
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Int
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  type      String
+  title     String
+  body      String
+  key       String?
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, key])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model NotificationSetting {
+  userId  String  @map("user_id")
+  type    String
+  enabled Boolean @default(true)
+
+  @@id([userId, type])
+  @@map("notification_settings")
 }

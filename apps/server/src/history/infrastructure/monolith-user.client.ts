@@ -15,8 +15,10 @@ export class MonolithUserClient implements IUserClient {
     return Object.fromEntries(users.map((user) => [user.id, user.username]));
   }
 
-  public async isFriend(): Promise<boolean> {
-    // shortcut: друзей ещё нет (этап 4); пока историю видит только владелец.
-    return false;
+  public async isFriend(viewerId: string, ownerId: string): Promise<boolean> {
+    const friendship = await this.prisma.friendship.findUnique({
+      where: { userId_friendId: { userId: viewerId, friendId: ownerId } },
+    });
+    return Boolean(friendship);
   }
 }

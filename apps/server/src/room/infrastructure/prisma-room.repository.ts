@@ -20,6 +20,34 @@ export class PrismaRoomRepository implements IRoomRepository {
     return record ? this.toDomain(record) : null;
   }
 
+  public async hasWaitingRoom(userId: UserId): Promise<boolean> {
+    const count = await this.prisma.room.count({
+      where: {
+        creatorId: userId.value,
+        status: 'waiting',
+        expiresAt: { gt: new Date() },
+      },
+    });
+    return count > 0;
+  }
+
+  public async hasActiveGame(userId: UserId): Promise<boolean> {
+    const count = await this.prisma.game.count({
+      where: {
+        status: 'in_progress',
+        OR: [{ whitePlayerId: userId.value }, { blackPlayerId: userId.value }],
+      },
+    });
+    return count > 0;
+  }
+
+  public async closeWaitingRooms(userId: UserId, now: Date): Promise<void> {
+    await this.prisma.room.updateMany({
+      where: { creatorId: userId.value, status: 'waiting' },
+      data: { status: 'closed', expiresAt: now },
+    });
+  }
+
   public async save(room: Room): Promise<void> {
     const record = this.toRecord(room);
     await this.prisma.room.upsert({

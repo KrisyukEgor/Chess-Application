@@ -190,6 +190,21 @@ export class AuthService {
     await this.enqueueEmail(user.email, 'password-changed', passwordChangedEmail());
   }
 
+  public async deleteAccount(userIdStr: string, password: string): Promise<void> {
+    const userId = UserId.create(userIdStr);
+    const user = await this.userRepository.findById(userId);
+
+    if (!user || !(await this.verifyPassword(password, user.password))) {
+      throw new UnauthorizedException({
+        code: 'INVALID_CREDENTIALS',
+        message: 'Неверный пароль',
+      });
+    }
+
+    await this.sessionService.logoutAll(user.id);
+    await this.userRepository.deleteAccount(userId, user.email);
+  }
+
   private async issueEmailToken(user: User, kind: EmailTokenKind, ttlMs: number): Promise<string> {
     const token = randomBytes(32).toString('base64url');
     const now = new Date();

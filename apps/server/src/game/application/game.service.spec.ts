@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -301,17 +300,6 @@ describe('GameService', () => {
     expect(running.drawOffer).toBeUndefined();
   });
 
-  it('awards the game to the opponent of an abandoned player', async () => {
-    const { service } = setup();
-    const game = await started(service);
-
-    const finished = await service.claimAbandonment(game.id, 'white');
-
-    expect(finished.status).toBe('finished');
-    expect(finished.winner).toBe('w');
-    expect(finished.reason).toBe('abandonment');
-  });
-
   it('does not let a stranger act on the game', async () => {
     const { service } = setup();
     const game = await started(service);
@@ -356,37 +344,6 @@ describe('GameService', () => {
         { fenBefore: 'stale-fen' },
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('rejects a locked move', async () => {
-    const { service } = setup();
-    const game = await started(service);
-    const locked = new GameService(
-      new FakeGameRepository(),
-      new FakeEventBus(),
-      { setNx: jest.fn().mockResolvedValue(false), del: jest.fn() } as never,
-    );
-
-    await expect(
-      locked.makeMove(game.id, 'white', { from: 'e2', to: 'e4' }),
-    ).rejects.toBeInstanceOf(ConflictException);
-  });
-
-  it('rejects abandonment while the opponent is connected', async () => {
-    const repository = new FakeGameRepository();
-    const game = await new GameService(repository, new FakeEventBus()).createGameBetween(
-      'white',
-      'black',
-    );
-    repository.game = game;
-    const service = new GameService(repository, new FakeEventBus(), undefined, {
-      hasConnection: jest.fn().mockResolvedValue(true),
-      lastSeen: jest.fn().mockResolvedValue(Date.now()),
-    } as never);
-
-    await expect(service.claimAbandonment(game.id, 'white')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
   });
 
   it('applies a repeated message id only once', async () => {

@@ -1,8 +1,12 @@
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '@/auth';
-import { GAME_REPOSITORY, GameService, PresenceService } from '@/game/application';
-import { PrismaGameRepository } from '@/game/infrastructure';
+import {
+  GAME_ACCESS_CLIENT,
+  GAME_REPOSITORY,
+  GameService,
+} from '@/game/application';
+import { MonolithGameAccessClient, PrismaGameRepository } from '@/game/infrastructure';
 import { GameGateway } from '@/game/presentation';
 
 @Module({
@@ -10,10 +14,13 @@ import { GameGateway } from '@/game/presentation';
   providers: [
     GameService,
     GameGateway,
-    PresenceService,
     {
       provide: GAME_REPOSITORY,
       useClass: PrismaGameRepository,
+    },
+    {
+      provide: GAME_ACCESS_CLIENT,
+      useClass: MonolithGameAccessClient,
     },
   ],
   exports: [GameService],

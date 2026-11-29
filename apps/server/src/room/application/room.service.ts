@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 
 import { UserId } from '@/auth/domain';
@@ -21,7 +22,17 @@ import {
   RoomCreationOptions,
   RoomId,
 } from '@/room/domain';
-import { EVENT_BUS, IEventBus } from '@/shared/application';
+import {
+  RematchAcceptedEvent,
+  RematchRequestedEvent,
+  RoomGameStartedEvent,
+} from '@/room/domain/events';
+import {
+  EVENT_BUS,
+  IEventBus,
+  ISettingsProvider,
+  SETTINGS_PROVIDER,
+} from '@/shared/application';
 
 export interface JoinRoomResult {
   room: Room;
@@ -37,11 +48,26 @@ export class RoomService {
     private readonly gameClient: IGameClient,
     @Inject(EVENT_BUS)
     private readonly eventBus: IEventBus,
+    @Optional() @Inject(SETTINGS_PROVIDER) private readonly settings?: ISettingsProvider,
   ) {}
 
   public async createRoom(userIdStr: string, options: RoomCreationOptions): Promise<Room> {
+    const userId = UserId.create(userIdStr);
+    if (await this.roomRepository.hasWaitingRoom(userId)) {
+      throw new BadRequestException('Only one waiting room is allowed');
+    }
+    if (await this.roomRepository.hasActiveGame(userId)) {
+      throw new BadRequestException('User already has an active game');
+    }
+
+    const ttlMinutes = this.settings ? await this.settings.get('roomTtlMinutes') : undefined;
+    const maxObservers = this.settings ? await this.settings.get('maxObservers') : undefined;
     const room = this.runDomain(() =>
-      Room.create(RoomId.generate(), UserId.create(userIdStr), options),
+      Room.create(RoomId.generate(), userId, {
+        ...options,
+        ...(ttlMinutes ? { ttlMs: ttlMinutes * 60_000 } : {}),
+        ...(maxObservers !== undefined ? { maxObservers } : {}),
+      }),
     );
     await this.persist(room);
     return room;
@@ -73,6 +99,17 @@ export class RoomService {
     const room = await this.findRoom(identifier);
     const userId = UserId.create(userIdStr);
 
+    if (await this.roomRepository.hasActiveGame(userId)) {
+      throw new BadRequestException('User already has an active game');
+    }
+
+    if (role === 'observer' && this.settings) {
+      const limit = await this.settings.get('maxObservers');
+      if (room.observers.length >= limit) {
+        throw new BadRequestException('Room is full');
+      }
+    }
+
     this.runDomain(() => room.occupySeat(userId, role));
 
     let gameId: string | undefined;
@@ -81,6 +118,9 @@ export class RoomService {
     }
 
     await this.persist(room);
+    if (gameId) {
+      await this.roomRepository.closeWaitingRooms(userId, new Date());
+    }
     return { room, gameId };
   }
 
@@ -108,6 +148,15 @@ export class RoomService {
     }
     this.runDomain(() => room.requestRematch(UserId.create(userIdStr)));
     await this.persist(room);
+    const opponentId =
+      room.whitePlayerId?.value === userIdStr
+        ? room.blackPlayerId?.value
+        : room.whitePlayerId?.value;
+    if (opponentId) {
+      await this.eventBus.publish(
+        new RematchRequestedEvent(room.id, userIdStr, opponentId),
+      );
+    }
     return room;
   }
 
@@ -126,8 +175,12 @@ export class RoomService {
         timeControl: room.timeControl,
       },
     );
+    const requesterId = room.rematchRequestedBy?.value;
     this.runDomain(() => room.startRematch(GameId.create(gameId), white, black));
     await this.persist(room);
+    if (requesterId) {
+      await this.eventBus.publish(new RematchAcceptedEvent(room.id, requesterId, gameId));
+    }
     return { room, gameId };
   }
 
@@ -152,6 +205,9 @@ export class RoomService {
       { timeControl: room.timeControl },
     );
     room.startGame(GameId.create(gameId));
+    await this.eventBus.publish(
+      new RoomGameStartedEvent(gameId, white.value, black.value),
+    );
     return gameId;
   }
 

@@ -31,6 +31,28 @@ export class RoomGameStartedEvent extends DomainEvent {
   constructor(
     aggregateId: string,
     public readonly gameId: string,
+    public readonly whitePlayerId?: string,
+    public readonly blackPlayerId?: string,
+  ) {
+    super(aggregateId);
+  }
+}
+
+export class RematchRequestedEvent extends DomainEvent {
+  constructor(
+    aggregateId: string,
+    public readonly requesterId: string,
+    public readonly opponentId: string,
+  ) {
+    super(aggregateId);
+  }
+}
+
+export class RematchAcceptedEvent extends DomainEvent {
+  constructor(
+    aggregateId: string,
+    public readonly requesterId: string,
+    public readonly gameId: string,
   ) {
     super(aggregateId);
   }

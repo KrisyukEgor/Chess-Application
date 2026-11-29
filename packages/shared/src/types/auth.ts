@@ -33,6 +33,10 @@ export interface ResetPasswordRequestDto {
   password: string;
 }
 
+export interface DeleteAccountRequestDto {
+  password: string;
+}
+
 export interface AuthResponseDto {
   accessToken: string;
   user: AuthUserDto;

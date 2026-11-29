@@ -6,5 +6,6 @@ export interface IUserRepository {
   findByEmail(email: string): Promise<User | null>;
   findByUsernameNormalized(username: string): Promise<User | null>;
   save(user: User): Promise<void>;
+  deleteAccount(userId: UserId, email: string): Promise<void>;
   deleteExpiredUnverified(before: Date): Promise<number>;
 }

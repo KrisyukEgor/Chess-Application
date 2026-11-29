@@ -1,22 +1,21 @@
 import { Global, Module } from '@nestjs/common';
 
-import { EVENT_BUS, REDIS_SERVICE } from '@/shared/application';
-import { InMemoryEventBus, PrismaService, RedisService } from '@/shared/infrastructure';
+import { EVENT_BUS, SETTINGS_PROVIDER } from '@/shared/application';
+import { InMemoryEventBus, PrismaService, SettingsProvider } from '@/shared/infrastructure';
 
 @Global()
 @Module({
   providers: [
     PrismaService,
     {
-      provide: REDIS_SERVICE,
-      useClass: RedisService,
-    },
-    {
       provide: EVENT_BUS,
       useClass: InMemoryEventBus,
     },
+    {
+      provide: SETTINGS_PROVIDER,
+      useClass: SettingsProvider,
+    },
   ],
-  exports: [PrismaService, REDIS_SERVICE, EVENT_BUS],
+  exports: [PrismaService, EVENT_BUS, SETTINGS_PROVIDER],
 })
 export class SharedModule {}
-

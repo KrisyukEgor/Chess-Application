@@ -1,4 +1,11 @@
-import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 
 import {
   EMAIL_BATCH_SIZE,
@@ -14,6 +21,10 @@ import {
   MAILER,
 } from '@/auth/application/auth.constants';
 import { EmailMessage, IEmailOutboxRepository, IMailer } from '@/auth/application/email/email.ports';
+import {
+  ISettingsProvider,
+  SETTINGS_PROVIDER,
+} from '@/shared/application';
 
 @Injectable()
 export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
@@ -26,6 +37,7 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
     private readonly outbox: IEmailOutboxRepository,
     @Inject(MAILER)
     private readonly mailer: IMailer,
+    @Optional() @Inject(SETTINGS_PROVIDER) private readonly settings?: ISettingsProvider,
   ) {}
 
   public onModuleInit(): void {
@@ -91,6 +103,16 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
       to,
       new Date(now.getTime() - EMAIL_RATE_WINDOW_HOUR_MS),
     );
-    return lastHour >= EMAIL_RATE_PER_HOUR;
+    if (lastHour >= EMAIL_RATE_PER_HOUR) return true;
+
+    if (this.settings) {
+      const dailyLimit = await this.settings.get('mailDailyLimit');
+      const lastDay = await this.outbox.countSentSince(
+        to,
+        new Date(now.getTime() - 24 * EMAIL_RATE_WINDOW_HOUR_MS),
+      );
+      return lastDay >= dailyLimit;
+    }
+    return false;
   }
 }

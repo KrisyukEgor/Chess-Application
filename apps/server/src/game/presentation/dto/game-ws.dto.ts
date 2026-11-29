@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -25,6 +26,11 @@ export class ChessMoveInputDto implements ChessMoveDto {
   @IsOptional()
   @IsIn(PROMOTION_PIECES)
   promotion?: Exclude<PieceType, 'p' | 'k'>;
+}
+
+export class PingDto {
+  @IsInt()
+  at: number;
 }
 
 export class GameIdDto {
@@ -47,6 +53,12 @@ export class MakeMoveDto extends GameIdDto {
   @IsString()
   @IsNotEmpty()
   fenBefore?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10_000)
+  rttMs?: number;
 
   @ValidateNested()
   @Type(() => ChessMoveInputDto)

@@ -22,6 +22,8 @@ export interface RoomCreationOptions {
   creatorColor: Color;
   timeControl?: TimeControlDto;
   allowObservers: boolean;
+  ttlMs?: number;
+  maxObservers?: number;
 }
 
 export interface RoomProps extends RoomCreationOptions {
@@ -61,7 +63,7 @@ export class Room extends AggregateRoot<RoomProps, string> {
       observers: [],
       status: 'waiting',
       createdAt: now,
-      expiresAt: new Date(now.getTime() + ROOM_TTL_MS),
+      expiresAt: new Date(now.getTime() + (options.ttlMs ?? ROOM_TTL_MS)),
     });
 
     room.addDomainEvent(new RoomCreatedEvent(room.id, creatorId.value));
@@ -154,7 +156,7 @@ export class Room extends AggregateRoot<RoomProps, string> {
       if (!this.props.allowObservers) {
         throw new Error('Observers are not allowed in this room');
       }
-      if (this.props.observers.length >= MAX_OBSERVERS) {
+      if (this.props.observers.length >= (this.props.maxObservers ?? MAX_OBSERVERS)) {
         throw new Error('Room observer limit reached');
       }
       this.props.observers.push(userId);

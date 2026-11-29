@@ -57,6 +57,13 @@ import { AuthController, HttpAuthGuard, WsAuthGuard } from '@/auth/presentation'
       useFactory: createMailer,
     },
   ],
-  exports: [AuthService, SessionService, HttpAuthGuard, WsAuthGuard],
+  exports: [
+    AuthService,
+    SessionService,
+    HttpAuthGuard,
+    WsAuthGuard,
+    USER_REPOSITORY,
+    SESSION_REPOSITORY,
+  ],
 })
 export class AuthModule {}

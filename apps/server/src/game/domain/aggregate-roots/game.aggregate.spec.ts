@@ -259,15 +259,6 @@ describe('Game', () => {
       expect(game.reason).toBe('resignation');
     });
 
-    it('finishes by abandonment claim', () => {
-      const game = started();
-
-      game.claimAbandonment('b');
-
-      expect(game.winner).toBe('b');
-      expect(game.reason).toBe('abandonment');
-    });
-
     it('rejects resigning an inactive game', () => {
       const game = Game.create(GameId.generate(), Player.create('white', 'w'));
 

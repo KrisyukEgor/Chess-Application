@@ -25,6 +25,7 @@ export interface HistoryRecord {
   isImported?: boolean;
   importedById?: string;
   importBatchId?: string;
+  importedAt?: Date;
   whiteName?: string;
   blackName?: string;
   initialFen?: string;

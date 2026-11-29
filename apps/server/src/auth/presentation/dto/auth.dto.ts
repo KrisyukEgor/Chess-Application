@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Equals, IsBoolean, IsEmail, IsNotEmpty, IsString, Matches } from 'class-validator';
 
 import { PASSWORD_REGEX, USERNAME_REGEX } from '@/auth/application/auth.constants';
@@ -53,5 +54,12 @@ export class ResetPasswordDto {
   @Matches(PASSWORD_REGEX, {
     message: 'Пароль: от 8 до 64 символов, обязательно буквы и цифры',
   })
+  password: string;
+}
+
+export class DeleteAccountDto {
+  @ApiProperty({ description: 'Текущий пароль для подтверждения удаления' })
+  @IsString()
+  @IsNotEmpty({ message: 'Укажите пароль' })
   password: string;
 }

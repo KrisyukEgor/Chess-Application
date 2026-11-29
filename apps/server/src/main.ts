@@ -30,7 +30,9 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Chess Application API')
-    .setDescription('REST API documentation for the Chess Application')
+    .setDescription(
+      'REST API documentation for the Chess Application. WebSocket-события namespace `/game` описаны в [AsyncAPI](docs/asyncapi.yaml).',
+    )
     .setVersion('1.0')
     .addBearerAuth()
     .build();

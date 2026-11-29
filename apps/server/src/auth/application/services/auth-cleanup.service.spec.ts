@@ -27,6 +27,10 @@ class CleanupUserRepository implements IUserRepository {
     throw new Error('not used');
   }
 
+  public async deleteAccount(): Promise<void> {
+    throw new Error('not used');
+  }
+
   public async deleteExpiredUnverified(before: Date): Promise<number> {
     this.before = before;
     if (this.failed) {

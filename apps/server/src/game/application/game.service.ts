@@ -1,12 +1,10 @@
 import { ChessMoveDto, Color, DrawReason } from '@chess/shared';
 import {
   BadRequestException,
-  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { Chess } from 'chess.js';
 
@@ -21,13 +19,10 @@ import {
   MoveOutcome,
   Player,
 } from '@/game/domain';
-import { ABANDONMENT_MS } from '@/game/domain/constants';
-import { EVENT_BUS, IEventBus, REDIS_SERVICE } from '@/shared/application';
-import type { RedisService } from '@/shared/infrastructure/redis.service';
+import { DrawOfferedEvent, TakebackRequestedEvent } from '@/game/domain/events';
+import { EVENT_BUS, IEventBus } from '@/shared/application';
 
-import { MOVE_LOCK_TTL_MS } from './constants';
 import { GameSnapshot, MoveTiming } from './game.types';
-import { PresenceService } from './presence.service';
 
 @Injectable()
 export class GameService {
@@ -36,8 +31,6 @@ export class GameService {
     private readonly gameRepository: IGameRepository,
     @Inject(EVENT_BUS)
     private readonly eventBus: IEventBus,
-    @Optional() @Inject(REDIS_SERVICE) private readonly redis?: RedisService,
-    @Optional() private readonly presence?: PresenceService,
   ) {}
 
   public async createGame(
@@ -76,27 +69,13 @@ export class GameService {
     return game;
   }
 
-  public async makeMove(
+  public makeMove(
     gameIdStr: string,
     userId: string,
     moveDto: ChessMoveDto,
     timing: MoveTiming = {},
   ): Promise<Game> {
-    const lockKey = `game:lock:${gameIdStr}`;
-    const acquired = this.redis
-      ? await this.redis.setNx(lockKey, userId, MOVE_LOCK_TTL_MS)
-      : true;
-    if (!acquired) {
-      throw new ConflictException('Another move is being processed');
-    }
-
-    try {
-      return await this.applyMove(gameIdStr, userId, moveDto, timing);
-    } finally {
-      if (this.redis) {
-        await this.redis.del(lockKey);
-      }
-    }
+    return this.applyMove(gameIdStr, userId, moveDto, timing);
   }
 
   private async applyMove(
@@ -172,32 +151,16 @@ export class GameService {
     return this.actAsPlayer(gameIdStr, userId, (game) => game.abort());
   }
 
-  public async claimAbandonment(gameIdStr: string, userId: string): Promise<Game> {
-    const game = await this.getGame(gameIdStr);
-    const color = this.playerColor(game, userId);
-    const opponentId = color === 'w' ? game.blackPlayer?.userId : game.whitePlayer.userId;
-
-    if (!opponentId) {
-      throw new BadRequestException('Game has no opponent');
+  public async offerDraw(gameIdStr: string, userId: string): Promise<Game> {
+    const game = await this.actAsPlayer(gameIdStr, userId, (item, color) => item.offerDraw(color));
+    const opponent =
+      game.whitePlayer.userId === userId
+        ? game.blackPlayer?.userId
+        : game.whitePlayer.userId;
+    if (opponent) {
+      await this.eventBus.publish(new DrawOfferedEvent(game.id, opponent));
     }
-    if (this.presence) {
-      if (await this.presence.hasConnection(game.id, opponentId)) {
-        throw new BadRequestException('Opponent is still connected');
-      }
-      if (
-        Date.now() - (await this.presence.lastSeen(game.id, opponentId)) < ABANDONMENT_MS
-      ) {
-        throw new BadRequestException('Opponent has not been disconnected long enough');
-      }
-    }
-
-    this.runDomain(() => game.claimAbandonment(color));
-    await this.commit(game);
     return game;
-  }
-
-  public offerDraw(gameIdStr: string, userId: string): Promise<Game> {
-    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.offerDraw(color));
   }
 
   public acceptDraw(gameIdStr: string, userId: string): Promise<Game> {
@@ -208,8 +171,18 @@ export class GameService {
     return this.actAsPlayer(gameIdStr, userId, (game, color) => game.declineDraw(color));
   }
 
-  public requestTakeback(gameIdStr: string, userId: string): Promise<Game> {
-    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.requestTakeback(color));
+  public async requestTakeback(gameIdStr: string, userId: string): Promise<Game> {
+    const game = await this.actAsPlayer(gameIdStr, userId, (item, color) =>
+      item.requestTakeback(color),
+    );
+    const opponent =
+      game.whitePlayer.userId === userId
+        ? game.blackPlayer?.userId
+        : game.whitePlayer.userId;
+    if (opponent) {
+      await this.eventBus.publish(new TakebackRequestedEvent(game.id, opponent));
+    }
+    return game;
   }
 
   public acceptTakeback(gameIdStr: string, userId: string): Promise<Game> {

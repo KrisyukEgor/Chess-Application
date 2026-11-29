@@ -263,12 +263,6 @@ export class Game extends AggregateRoot<GameProps, string> {
     this.finish(loserColor === 'w' ? 'b' : 'w', 'timeout');
   }
 
-  public claimAbandonment(claimant: Color): void {
-    this.ensureInProgress();
-    this.playerByColor(claimant);
-    this.finish(claimant, 'abandonment');
-  }
-
   public abort(): void {
     this.ensureInProgress();
     if (this.props.moves.length >= 2) {

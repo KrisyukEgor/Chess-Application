@@ -2,7 +2,9 @@ import { GameErrorDto, WS_EVENTS } from '@chess/shared';
 import {
   HttpException,
   HttpStatus,
+  Inject,
   Logger,
+  Optional,
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
@@ -14,13 +16,18 @@ import {
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
+  WsException,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 
 import { CurrentUser, UseWsAuth } from '@/auth';
-import { GameService, PresenceService } from '@/game/application';
+import {
+  GAME_ACCESS_CLIENT,
+  GameService,
+  IGameAccessClient,
+} from '@/game/application';
 import { Game } from '@/game/domain';
-import { GameIdDto, MakeMoveDto } from '@/game/presentation/dto';
+import { GameIdDto, MakeMoveDto, PingDto } from '@/game/presentation/dto';
 import { GamePresenter } from '@/game/presentation/game.presenter';
 
 @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
@@ -36,18 +43,14 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   constructor(
     private readonly gameService: GameService,
-    private readonly presence: PresenceService,
+    @Optional() @Inject(GAME_ACCESS_CLIENT) private readonly access?: IGameAccessClient,
   ) {}
 
   public handleConnection(client: Socket): void {
     this.logger.debug(`Client connected: ${client.id}`);
   }
 
-  public async handleDisconnect(client: Socket): Promise<void> {
-    const data = (client.data ?? {}) as { gameId?: string; userId?: string };
-    if (data.gameId && data.userId) {
-      await this.presence.disconnected(data.gameId, data.userId, client.id);
-    }
+  public handleDisconnect(client: Socket): void {
     this.logger.debug(`Client disconnected: ${client.id}`);
   }
 
@@ -58,17 +61,27 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
     try {
+      if (this.access && !(await this.access.canAccess(payload.gameId, userId))) {
+        throw new WsException('Not allowed to observe this game');
+      }
       const game = await this.gameService.getGame(payload.gameId);
       await client.join(`game:${game.id}`);
       const data = (client.data ?? {}) as { gameId?: string; userId?: string };
       data.gameId = game.id;
       data.userId = userId;
       client.data = data;
-      await this.presence.connected(game.id, userId, client.id);
       client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
     } catch (error) {
       this.emitError(client, error);
     }
+  }
+
+  @SubscribeMessage(WS_EVENTS.GAME.PING)
+  public handlePing(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: PingDto,
+  ): void {
+    client.emit(WS_EVENTS.GAME.PONG, { at: payload.at });
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.MOVE)
@@ -82,6 +95,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
         messageId: payload.messageId,
         halfmove: payload.halfmove,
         fenBefore: payload.fenBefore,
+        rttMs: payload.rttMs,
       }),
     );
   }
@@ -164,23 +178,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     );
   }
 
-  @SubscribeMessage(WS_EVENTS.GAME.ABANDON)
-  public handleAbandon(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() payload: GameIdDto,
-    @CurrentUser('sub') userId: string,
-  ): Promise<void> {
-    return this.runAction(client, () =>
-      this.gameService.claimAbandonment(payload.gameId, userId),
-    );
-  }
-
   private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
     try {
-      const data = (client.data ?? {}) as { gameId?: string; user?: { sub?: string } };
-      if (data.gameId && data.user?.sub) {
-        await this.presence.touch(data.gameId, data.user.sub);
-      }
       const game = await action();
       this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
     } catch (error) {

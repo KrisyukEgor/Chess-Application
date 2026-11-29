@@ -13,7 +13,6 @@ const TERMINATION: Record<string, string> = {
   timeout: 'Time forfeiture',
   draw_agreement: 'Draw by agreement',
   aborted: 'Aborted',
-  abandonment: 'Abandoned game',
   administrative: 'Administrative',
   stalemate: 'Stalemate',
   repetition: 'Threefold repetition',
