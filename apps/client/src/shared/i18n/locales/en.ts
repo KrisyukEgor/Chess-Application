@@ -287,6 +287,9 @@ export const en = {
     notFound: 'Profile is unavailable or hidden',
     asWhite: 'As white',
     asBlack: 'As black',
+    bullet: 'Bullet',
+    blitz: 'Blitz',
+    rapid: 'Rapid',
     deleteAccount: 'Delete account',
     deleteWarning:
       'Account, sessions, friends and rooms will be deleted permanently. Games stay anonymized.',

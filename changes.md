@@ -1,5 +1,471 @@
 # Changes
 
+## 2026-11-30 — Профиль как один лист
+
+Свой и публичный профиль перестали быть вложенными карточками: мастхед с именем, табулярная статистика, локализованные категории и раскрывающиеся зоны изменения и удаления на одной странице.
+
+### `apps/client/src/features/profile/ui/ProfilePanel.tsx` — изменён
+
+```diff
+@@ -18,59 +18,65 @@ function countryName(country: NonNullable<ProfileDto['country']>): string {
+   return getLocale() === 'en' ? country.nameEn : country.nameRu;
+ }
+ 
+-function ColorStats({ color, stats }: { color: 'w' | 'b'; stats: ProfileDto['stats']['byColor']['w'] }) {
+-  const cells = [
+-    { label: ru.profile.games, value: stats.games },
+-    { label: ru.profile.wins, value: stats.wins },
+-    { label: ru.profile.losses, value: stats.losses },
+-    { label: ru.profile.draws, value: stats.draws },
+-  ];
+-  return (
+-    <div className="color-stats">
+-      <strong>{color === 'w' ? ru.profile.asWhite : ru.profile.asBlack}</strong>
+-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+-        {cells.map(({ label, value }) => (
+-          <span
+-            key={label}
+-            style={{ display: 'flex', flexDirection: 'column', fontVariantNumeric: 'tabular-nums' }}
+-          >
+-            <small style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{label}</small>
+-            <strong>{value}</strong>
+-          </span>
+-        ))}
+-      </div>
+-    </div>
+-  );
++function categoryLabel(category: string): string {
++  const names: Record<string, string> = {
++    bullet: ru.profile.bullet,
++    blitz: ru.profile.blitz,
++    rapid: ru.profile.rapid,
++  };
++  return names[category] ?? category;
+ }
+ 
+ function ProfileView({ profile }: { profile: ProfileDto }) {
++  const total = [
++    { label: ru.profile.games, value: profile.stats.games },
++    { label: ru.profile.wins, value: profile.stats.wins },
++    { label: ru.profile.losses, value: profile.stats.losses },
++    { label: ru.profile.draws, value: profile.stats.draws },
++  ];
++
+   return (
+-    <div className="profile-card">
+-      <h2 className="panel__title">{profile.username}</h2>
+-      <dl className="profile">
+-        <dt>{ru.profile.country}</dt>
+-        <dd>{profile.country ? countryName(profile.country) : '—'}</dd>
+-        <dt>{ru.profile.games}</dt>
+-        <dd>{profile.stats.games}</dd>
+-        <dt>{ru.profile.wins}</dt>
+-        <dd>{profile.stats.wins}</dd>
+-        <dt>{ru.profile.losses}</dt>
+-        <dd>{profile.stats.losses}</dd>
+-        <dt>{ru.profile.draws}</dt>
+-        <dd>{profile.stats.draws}</dd>
+-      </dl>
+-      <div className="profile-categories">
+-        {Object.entries(profile.stats.byCategory).map(([category, count]) => (
+-          <span className="badge" key={category}>
+-            {category}: {count}
+-          </span>
+-        ))}
++    <section className="profile-sheet">
++      <div className="profile-masthead">
++        <h1 className="profile-name">{profile.username}</h1>
++        <p className="profile-country">
++          {ru.profile.country}: {profile.country ? countryName(profile.country) : '—'}
++        </p>
+       </div>
++
++      <dl className="profile-stats">
++        {total.map(({ label, value }) => (
++          <div key={label}>
++            <dt>{label}</dt>
++            <dd>{value}</dd>
++          </div>
++        ))}
++      </dl>
++
+       <div className="profile-colors">
+-        <ColorStats color="w" stats={profile.stats.byColor.w} />
+-        <ColorStats color="b" stats={profile.stats.byColor.b} />
++        {(['w', 'b'] as const).map((color) => {
++          const stats = profile.stats.byColor[color];
++          return (
++            <dl key={color} className="profile-color">
++              <dt>{color === 'w' ? ru.profile.asWhite : ru.profile.asBlack}</dt>
++              <dd>
++                {stats.games} · {stats.wins} / {stats.losses} / {stats.draws}
++              </dd>
++            </dl>
++          );
++        })}
+       </div>
+-    </div>
++
++      {Object.keys(profile.stats.byCategory).length > 0 && (
++        <div className="profile-categories">
++          {Object.entries(profile.stats.byCategory).map(([category, count]) => (
++            <span key={category}>
++              {categoryLabel(category)} <strong>{count}</strong>
++            </span>
++          ))}
++        </div>
++      )}
++    </section>
+   );
+ }
+ 
+@@ -87,47 +93,54 @@ export function ProfilePanel() {
+   if (error || !data) return <p className="alert alert--error">{ru.common.unknownError}</p>;
+ 
+   return (
+-    <div className="profile-layout">
++    <>
+       <ProfileView profile={data} />
+-      <form
+-        className="panel"
+-        onSubmit={handleSubmit((values) => {
+-          updating.mutate({
+-            username: values.username,
+-            countryCode: values.countryCode || null,
+-          });
+-          reset(values);
+-        })}
+-      >
+-        <h2 className="panel__title">{ru.profile.edit}</h2>
+-        <label className="field">
+-          <span className="field__label">{ru.home.username}</span>
+-          <input
+-            className="field__input"
+-            defaultValue={data.username}
+-            {...register('username')}
+-          />
+-        </label>
+-        <label className="field">
+-          <span className="field__label">{ru.profile.country}</span>
+-          <select className="field__input" defaultValue={data.country?.code ?? ''} {...register('countryCode')}>
+-            <option value="">—</option>
+-            {countries.data?.map((country) => (
+-              <option key={country.code} value={country.code}>
+-                {countryName(country)}
+-              </option>
+-            ))}
+-          </select>
+-        </label>
+-        <button className="button" type="submit" disabled={updating.isPending}>
+-          {ru.profile.save}
+-        </button>
+-        {updating.isSuccess && <p className="alert alert--success">{ru.profile.saved}</p>}
+-        {updating.error && <p className="alert alert--error">{ru.common.unknownError}</p>}
+-      </form>
+ 
+-      <section className="panel danger-zone">
+-        <h2 className="panel__title">{ru.profile.deleteAccount}</h2>
++      <details className="profile-zone">
++        <summary>{ru.profile.edit}</summary>
++        <form
++          className="sheet-fields"
++          onSubmit={handleSubmit((values) => {
++            updating.mutate({
++              username: values.username,
++              countryCode: values.countryCode || null,
++            });
++            reset(values);
++          })}
++        >
++          <label className="field">
++            <span className="field__label">{ru.home.username}</span>
++            <input
++              className="field__input"
++              defaultValue={data.username}
++              {...register('username')}
++            />
++          </label>
++          <label className="field">
++            <span className="field__label">{ru.profile.country}</span>
++            <select
++              className="field__input"
++              defaultValue={data.country?.code ?? ''}
++              {...register('countryCode')}
++            >
++              <option value="">—</option>
++              {countries.data?.map((country) => (
++                <option key={country.code} value={country.code}>
++                  {countryName(country)}
++                </option>
++              ))}
++            </select>
++          </label>
++          <button className="button" type="submit" disabled={updating.isPending}>
++            {ru.profile.save}
++          </button>
++          {updating.isSuccess && <p className="alert alert--success">{ru.profile.saved}</p>}
++          {updating.error && <p className="alert alert--error">{ru.common.unknownError}</p>}
++        </form>
++      </details>
++
++      <details className="profile-zone profile-zone--danger">
++        <summary>{ru.profile.deleteAccount}</summary>
+         <p className="room-hint">{ru.profile.deleteWarning}</p>
+         {!confirmDelete ? (
+           <button
+@@ -177,8 +190,8 @@ export function ProfilePanel() {
+             )}
+           </form>
+         )}
+-      </section>
+-    </div>
++      </details>
++    </>
+   );
+ }
+```
+
+### `apps/client/src/pages/profile/ui/ProfilePage.tsx` — изменён
+
+```diff
+@@ -1,10 +1,8 @@
+ import { ProfilePanel } from '@/features/profile';
+-import { ru } from '@/shared/i18n';
+ 
+ export function ProfilePage() {
+   return (
+-    <div className="page page--wide">
+-      <h1 className="page-title">{ru.profile.title}</h1>
++    <div className="page page--wide profile-canvas" data-mode="sheet">
+       <ProfilePanel />
+     </div>
+   );
+```
+
+### `apps/client/src/pages/profile-public/ui/PublicProfilePage.tsx` — изменён
+
+```diff
+@@ -6,16 +6,11 @@ import { ru } from '@/shared/i18n';
+ export function PublicProfilePage() {
+   const { id = '' } = useParams();
+   return (
+-    <div className="page page--wide">
+-      <h1 className="page-title">{ru.profile.public}</h1>
+-      <PublicProfile id={id} />
+-      <Link
+-        className="button button--ghost button--small"
+-        style={{ justifySelf: 'start' }}
+-        to="/friends"
+-      >
++    <div className="page page--wide profile-canvas" data-mode="sheet">
++      <Link className="profile-back" to="/friends">
+         ← {ru.nav.friends}
+       </Link>
++      <PublicProfile id={id} />
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -845,6 +845,140 @@ select {
+   word-break: break-word;
+ }
+ 
++.profile-canvas {
++  gap: 24px;
++}
++
++.profile-sheet {
++  display: grid;
++  gap: 16px;
++}
++
++.profile-masthead {
++  display: grid;
++  gap: 4px;
++  padding-bottom: 16px;
++  border-bottom: 1px solid var(--border);
++}
++
++.profile-name {
++  margin: 0;
++  font-size: 1.9rem;
++  font-weight: 700;
++  letter-spacing: -0.02em;
++}
++
++.profile-country {
++  margin: 0;
++  color: var(--muted);
++  font-size: 0.875rem;
++}
++
++.profile-stats {
++  display: grid;
++  grid-template-columns: repeat(4, minmax(0, 1fr));
++  gap: 12px;
++  margin: 0;
++}
++
++.profile-stats > div {
++  display: grid;
++  gap: 4px;
++}
++
++.profile-stats dt {
++  color: var(--muted);
++  font-size: 0.75rem;
++}
++
++.profile-stats dd {
++  margin: 0;
++  font-size: 1.15rem;
++  font-weight: 700;
++  font-variant-numeric: tabular-nums;
++}
++
++.profile-colors {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 16px;
++  padding: 16px 0;
++  border-top: 1px solid var(--border);
++  border-bottom: 1px solid var(--border);
++}
++
++.profile-color {
++  display: grid;
++  gap: 4px;
++  margin: 0;
++}
++
++.profile-color dt {
++  color: var(--muted);
++  font-size: 0.875rem;
++}
++
++.profile-color dd {
++  margin: 0;
++  font-variant-numeric: tabular-nums;
++}
++
++.profile-categories {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px 20px;
++  color: var(--muted);
++  font-size: 0.875rem;
++}
++
++.profile-categories strong {
++  color: var(--text);
++  font-variant-numeric: tabular-nums;
++}
++
++.profile-zone {
++  padding-top: 14px;
++  border-top: 1px solid var(--border);
++}
++
++.profile-zone > summary {
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.profile-zone--danger > summary {
++  color: var(--danger);
++}
++
++.sheet-fields {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 12px;
++  margin-top: 16px;
++}
++
++.sheet-fields .button {
++  grid-column: 1 / -1;
++  justify-self: start;
++}
++
++.profile-back {
++  color: var(--muted);
++  font-size: 0.875rem;
++  text-decoration: none;
++}
++
++@media (max-width: 900px) {
++  .profile-stats {
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++  }
++
++  .profile-colors,
++  .sheet-fields {
++    grid-template-columns: 1fr;
++  }
++}
++
+ .badge {
+   display: inline-block;
+   padding: 2px 8px;
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -285,6 +285,9 @@ export const ru = {
+     notFound: 'Профиль недоступен или скрыт',
+     asWhite: 'Белыми',
+     asBlack: 'Чёрными',
++    bullet: 'Пуля',
++    blitz: 'Блиц',
++    rapid: 'Рапид',
+     deleteAccount: 'Удалить учётную запись',
+     deleteWarning:
+       'Учётная запись, сессии, друзья и комнаты будут удалены безвозвратно. Партии останутся обезличенными.',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -287,6 +287,9 @@ export const en = {
+     notFound: 'Profile is unavailable or hidden',
+     asWhite: 'As white',
+     asBlack: 'As black',
++    bullet: 'Bullet',
++    blitz: 'Blitz',
++    rapid: 'Rapid',
+     deleteAccount: 'Delete account',
+     deleteWarning:
+       'Account, sessions, friends and rooms will be deleted permanently. Games stay anonymized.',
+```
+
+### `docs/profile-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,17 @@
++# Дизайн профиля: один лист
++
++## Решение
++
++Свой и публичный профиль больше не строятся из `.profile-card` с вложенными `.color-stats` и трёх панелей. Это одна бумажная страница: мастхед, табулярные цифры, раскрывающиеся зоны изменения и удаления.
++
++## Композиция
++
++- **Мастхед:** `h1` — имя игрока, страна строкой ниже. Общий заголовок «Мой профиль» убран: имя важнее ярлыка страницы.
++- **Статистика:** четыре числа в одной строке/сетке, подписи над значениями, табулярные цифры. Цветовые сводки — две колонки без карточек, разделённые тонкими правилами.
++- **Категории:** локализованные подписи вместо сырых ключей `bullet/blitz/rapid`.
++- **Изменение и удаление:** `<details>` внутри того же листа. Подтверждение удаления — инлайн-second step с паролем, без модалки и без сдвига соседних блоков.
++- **Публичный профиль:** тот же лист без аффордансов редактирования; возврат «← Друзья» вверху страницы текстовой ссылкой, без инлайновых стилей.
++
++## Проверка
++
++Скриншоты 1440×900 и 390×844 на моканных данных; `pnpm lint`, `typecheck`, `test`, `build`, `impeccable detect`, `changes.md`.
+```
+
 ## 2026-11-30 — Публичные экраны в жанре «письмо»
 
 Восстановление пароля, сброс и подтверждение почты получили узкий лист со строкой маршрута, явные невалидные состояния и прогресс подтверждения вместо одиночного уведомления.

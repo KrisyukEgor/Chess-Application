@@ -845,6 +845,140 @@ select {
   word-break: break-word;
 }
 
+.profile-canvas {
+  gap: 24px;
+}
+
+.profile-sheet {
+  display: grid;
+  gap: 16px;
+}
+
+.profile-masthead {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.profile-name {
+  margin: 0;
+  font-size: 1.9rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.profile-country {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.profile-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.profile-stats > div {
+  display: grid;
+  gap: 4px;
+}
+
+.profile-stats dt {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.profile-stats dd {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-colors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.profile-color {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.profile-color dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.profile-color dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.profile-categories strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-zone {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.profile-zone > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.profile-zone--danger > summary {
+  color: var(--danger);
+}
+
+.sheet-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.sheet-fields .button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.profile-back {
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+@media (max-width: 900px) {
+  .profile-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .profile-colors,
+  .sheet-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
 .badge {
   display: inline-block;
   padding: 2px 8px;
