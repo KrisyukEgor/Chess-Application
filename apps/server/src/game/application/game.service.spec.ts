@@ -33,6 +33,19 @@ class FakeGameRepository implements IGameRepository {
   }
 }
 
+class ConcurrencyTrackingRepository extends FakeGameRepository {
+  public activeFinds = 0;
+  public maxActiveFinds = 0;
+
+  public async findById(id: GameId): Promise<Game | null> {
+    this.activeFinds += 1;
+    this.maxActiveFinds = Math.max(this.maxActiveFinds, this.activeFinds);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    this.activeFinds -= 1;
+    return super.findById(id);
+  }
+}
+
 class FakeEventBus implements IEventBus {
   public readonly events: IDomainEvent[] = [];
 
@@ -364,5 +377,71 @@ describe('GameService', () => {
 
     expect(repeated.moves).toHaveLength(1);
     expect(repeated.fen.value).not.toBe(FenString.INITIAL);
+  });
+
+  it('serializes concurrent commands for the same game', async () => {
+    const repository = new ConcurrencyTrackingRepository();
+    const service = new GameService(repository, new FakeEventBus());
+    const game = await service.createGameBetween('white', 'black');
+    repository.maxActiveFinds = 0;
+    const move = { from: 'e2', to: 'e4' } as const;
+
+    const results = await Promise.allSettled([
+      service.makeMove(game.id, 'white', move, { messageId: 'm1' }),
+      service.makeMove(game.id, 'white', move, { messageId: 'm1' }),
+    ]);
+
+    expect(results.every((result) => result.status === 'fulfilled')).toBe(true);
+    expect(repository.maxActiveFinds).toBe(1);
+    expect(repository.game!.moves).toHaveLength(1);
+  });
+
+  it('does not let a stranger replay somebody else\'s message id', async () => {
+    const { service } = setup();
+    const game = await started(service);
+    await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' }, { messageId: 'secret' });
+
+    await expect(
+      service.makeMove(game.id, 'stranger', { from: 'e2', to: 'e4' }, { messageId: 'secret' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('finishes on timeout when the mover\'s clock reaches zero', async () => {
+    const { service, repository } = setup();
+    const game = await started(service, { timeControl: timeControl(1, 0) });
+    await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' });
+    await service.makeMove(game.id, 'black', { from: 'e7', to: 'e5' });
+    const expiredAt = new Date(repository.game!.lastMoveAt!.getTime() + 61_000);
+
+    const finished = await service.makeMove(
+      game.id,
+      'white',
+      { from: 'g1', to: 'f3' },
+      { now: expiredAt },
+    );
+
+    expect(finished.status).toBe('finished');
+    expect(finished.reason).toBe('timeout');
+    expect(finished.winner).toBe('b');
+    expect(finished.whitePlayer.timeRemainingMs).toBe(0);
+  });
+
+  it('does not grant an increment after the mover has flagged', async () => {
+    const { service, repository } = setup();
+    const game = await started(service, { timeControl: timeControl(1, 2) });
+    await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' });
+    await service.makeMove(game.id, 'black', { from: 'e7', to: 'e5' });
+    const expiredAt = new Date(repository.game!.lastMoveAt!.getTime() + 63_000);
+
+    const finished = await service.makeMove(
+      game.id,
+      'white',
+      { from: 'g1', to: 'f3' },
+      { now: expiredAt },
+    );
+
+    expect(finished.status).toBe('finished');
+    expect(finished.reason).toBe('timeout');
+    expect(finished.whitePlayer.timeRemainingMs).toBe(0);
   });
 });

@@ -15,4 +15,5 @@ export interface MoveTiming {
   messageId?: string;
   halfmove?: number;
   fenBefore?: string;
+  now?: Date;
 }

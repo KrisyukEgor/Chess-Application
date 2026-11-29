@@ -49,6 +49,7 @@ export interface MoveDto {
 
 export interface GameStateDto {
   id: string;
+  lastPly?: number;
   fen: string;
   turn: Color;
   status: GameStatus;

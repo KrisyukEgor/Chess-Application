@@ -49,13 +49,14 @@ components:
     gameJoin:
       name: game:join
       title: Подписка на партию
-      summary: Клиент запрашивает состояние и вступление в комнату `game:<gameId>`.
+      summary: Клиент запрашивает состояние и вступление в комнату `game:<gameId>`; `lastPly` — последний известный клиенту полуход для догонки.
       payload:
         $ref: '#/components/schemas/GameId'
       examples:
         - name: join
           payload:
             gameId: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+            lastPly: 6
     gamePing:
       name: game:ping
       title: Проверка соединения
@@ -131,6 +132,7 @@ components:
         - name: initial-position
           payload:
             id: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+            lastPly: 0
             fen: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
             turn: w
             status: in_progress
@@ -206,6 +208,10 @@ components:
         gameId:
           type: string
           format: uuid
+        lastPly:
+          type: integer
+          minimum: 0
+          description: Последний известный клиенту полуход; при расхождении сервер шлёт полное состояние.
     Ping:
       type: object
       required: [at]
@@ -227,13 +233,15 @@ components:
     ChessMove:
       type: object
       required: [from, to]
+      additionalProperties: false
       properties:
         from:
           $ref: '#/components/schemas/Square'
         to:
           $ref: '#/components/schemas/Square'
         promotion:
-          $ref: '#/components/schemas/PieceType'
+          type: string
+          enum: [n, b, r, q]
           description: Только n/b/r/q.
     MakeMove:
       type: object
@@ -286,6 +294,7 @@ components:
       type: object
       required:
         - id
+        - lastPly
         - fen
         - turn
         - status
@@ -299,6 +308,10 @@ components:
         id:
           type: string
           format: uuid
+        lastPly:
+          type: integer
+          minimum: 0
+          description: Число уже сыгранных полуходов; используется для догонки после переподключения.
         fen:
           type: string
         turn:

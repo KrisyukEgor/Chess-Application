@@ -60,6 +60,7 @@ describe('GamePresenter', () => {
       serverTime: '2026-11-14T12:00:00.000Z',
     });
     expect(dto.reason).toBeUndefined();
+    expect(dto.lastPly).toBe(1);
     expect(dto.moves).toHaveLength(1);
     expect(dto.moves[0]).toMatchObject({
       halfmove: 1,

@@ -431,5 +431,31 @@ describe('Game', () => {
 
       expect(() => game.requestTakeback('b')).toThrow();
     });
+
+    it('clears a pending takeback request when a move is made', () => {
+      const game = started();
+      apply(game, 1);
+      apply(game, 2);
+      game.requestTakeback('b');
+
+      apply(game, 3);
+
+      expect(game.takebackRequest).toBeUndefined();
+      expect(() => game.acceptTakeback('w')).toThrow();
+    });
+
+    it('does not auto abort from the original start time after a takeback to zero', () => {
+      const game = started();
+      const start = game.lastMoveAt!.getTime();
+      apply(game, 1, { now: new Date(start + 1_000) });
+      apply(game, 2, { now: new Date(start + 2_000) });
+      const acceptAt = new Date(start + 3_000);
+      game.requestTakeback('w');
+      game.acceptTakeback('b', acceptAt);
+
+      expect(game.moves).toHaveLength(0);
+      expect(game.autoAbort(new Date(start + 61_000))).toBe(false);
+      expect(game.autoAbort(new Date(acceptAt.getTime() + 61_000))).toBe(true);
+    });
   });
 });

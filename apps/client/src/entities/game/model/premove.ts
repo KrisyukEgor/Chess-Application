@@ -17,8 +17,8 @@ export interface PremoveDecision {
 
 // chess.js отдаёт ходы только для стороны в ходу, поэтому на время проверки подменяем её.
 function asTurn(fen: string, color: Color): string {
-  const [placement, , castling = '-'] = fen.split(' ');
-  return `${placement} ${color} ${castling} - 0 1`;
+  const [placement, , castling = '-', enPassant = '-'] = fen.split(' ');
+  return `${placement} ${color} ${castling} ${enPassant} 0 1`;
 }
 
 export function premoveTargets(fen: string, color: Color, from: Square): Square[] {

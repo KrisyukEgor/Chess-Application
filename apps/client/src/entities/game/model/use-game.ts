@@ -1,5 +1,6 @@
 import type { GameErrorDto, GameStateDto } from '@chess/shared';
 import { WS_EVENTS } from '@chess/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 
@@ -9,14 +10,18 @@ import { RttTracker } from '@/entities/game/model/rtt';
 export const gameKey = (id: string) => ['game', id] as const;
 
 export function useGame(gameId: string | undefined) {
+  const queryClient = useQueryClient();
   const socketRef = useRef<Socket | null>(null);
   const rttRef = useRef(new RttTracker());
+  const connectedAtRef = useRef(0);
+  const stateRef = useRef<GameStateDto | undefined>(undefined);
   const [state, setState] = useState<GameStateDto | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     setState(undefined);
+    stateRef.current = undefined;
     setConnected(false);
     if (!gameId) return;
 
@@ -26,11 +31,20 @@ export function useGame(gameId: string | undefined) {
     socketRef.current = socket;
 
     const join = () => {
+      connectedAtRef.current = Date.now();
+      rttRef.current.reset();
+      socket.emit(WS_EVENTS.GAME.JOIN, {
+        gameId,
+        ...(stateRef.current ? { lastPly: stateRef.current.lastPly } : {}),
+      });
+    };
+    const onState = (next: GameStateDto) => {
+      stateRef.current = next;
+      setState(next);
       setConnected(true);
       setError(null);
-      socket.emit(WS_EVENTS.GAME.JOIN, { gameId });
+      queryClient.setQueryData(gameKey(gameId), next);
     };
-    const onState = (next: GameStateDto) => setState(next);
     const onError = (payload: GameErrorDto) => setError(payload.message);
     const onException = (payload: { message?: string }) =>
       setError(payload.message ?? 'Socket error');
@@ -39,7 +53,10 @@ export function useGame(gameId: string | undefined) {
       setConnected(false);
       rttRef.current.reset();
     };
-    const onPong = (payload: { at: number }) => rttRef.current.update(payload.at);
+    const onPong = (payload: { at: number }) => {
+      if (payload.at < connectedAtRef.current) return;
+      rttRef.current.update(payload.at);
+    };
     const pingTimer = window.setInterval(() => {
       if (socket.connected) socket.emit(WS_EVENTS.GAME.PING, { at: Date.now() });
     }, 5_000);

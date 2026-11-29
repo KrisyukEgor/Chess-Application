@@ -26,6 +26,8 @@ import { GameSnapshot, MoveTiming } from './game.types';
 
 @Injectable()
 export class GameService {
+  private readonly gameLocks = new Map<string, Promise<void>>();
+
   constructor(
     @Inject(GAME_REPOSITORY)
     private readonly gameRepository: IGameRepository,
@@ -63,10 +65,12 @@ export class GameService {
   }
 
   public async joinGame(gameIdStr: string, userId: string): Promise<Game> {
-    const game = await this.getGame(gameIdStr);
-    this.runDomain(() => game.joinBlack(Player.create(userId, 'b')));
-    await this.commit(game);
-    return game;
+    return this.withGameLock(gameIdStr, async () => {
+      const game = await this.loadGame(gameIdStr);
+      this.runDomain(() => game.joinBlack(Player.create(userId, 'b')));
+      await this.commit(game);
+      return game;
+    });
   }
 
   public makeMove(
@@ -75,7 +79,9 @@ export class GameService {
     moveDto: ChessMoveDto,
     timing: MoveTiming = {},
   ): Promise<Game> {
-    return this.applyMove(gameIdStr, userId, moveDto, timing);
+    return this.withGameLock(gameIdStr, () =>
+      this.applyMove(gameIdStr, userId, moveDto, timing),
+    );
   }
 
   private async applyMove(
@@ -84,7 +90,8 @@ export class GameService {
     moveDto: ChessMoveDto,
     timing: MoveTiming,
   ): Promise<Game> {
-    const game = await this.getGame(gameIdStr);
+    const game = await this.loadGame(gameIdStr);
+    this.playerColor(game, userId);
 
     if (timing.messageId && game.hasProcessedMessage(timing.messageId)) {
       return game;
@@ -104,6 +111,7 @@ export class GameService {
       throw new ForbiddenException('It is not your turn');
     }
 
+    const moverColor = game.turn;
     const chess = new Chess(game.fen.value);
     let result;
     try {
@@ -134,8 +142,14 @@ export class GameService {
     this.runDomain(() =>
       game.applyMove(move, FenString.create(nextFen), this.resolveOutcome(chess), {
         rttMs: timing.rttMs,
+        now: timing.now,
       }),
     );
+
+    if (game.status === 'in_progress' && game.timeControl && game.remainingMs(moverColor) === 0) {
+      game.finishOnTime(moverColor, chess.isInsufficientMaterial());
+    }
+
     if (timing.messageId) {
       game.markMessageProcessed(timing.messageId);
     }
@@ -194,11 +208,7 @@ export class GameService {
   }
 
   public async getGame(gameIdStr: string): Promise<Game> {
-    const game = await this.getGameOrThrow(gameIdStr);
-    if (this.settle(game)) {
-      await this.commit(game);
-    }
-    return game;
+    return this.withGameLock(gameIdStr, () => this.loadGame(gameIdStr));
   }
 
   public snapshot(game: Game, now: Date = new Date()): GameSnapshot {
@@ -220,12 +230,47 @@ export class GameService {
     userId: string,
     action: (game: Game, color: Color) => void,
   ): Promise<Game> {
-    const game = await this.getGame(gameIdStr);
-    const color = this.playerColor(game, userId);
+    return this.withGameLock(gameIdStr, async () => {
+      const game = await this.loadGame(gameIdStr);
+      const color = this.playerColor(game, userId);
 
-    this.runDomain(() => action(game, color));
-    await this.commit(game);
+      this.runDomain(() => action(game, color));
+      await this.commit(game);
+      return game;
+    });
+  }
+
+  private async loadGame(gameIdStr: string): Promise<Game> {
+    const game = await this.getGameOrThrow(gameIdStr);
+    if (this.settle(game)) {
+      await this.commit(game);
+    }
     return game;
+  }
+
+  // shortcut: только один инстанс процесса, при нескольких инстансах нужен распределённый lock
+  private async withGameLock<T>(gameId: string, action: () => Promise<T>): Promise<T> {
+    const previous = this.gameLocks.get(gameId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => gate);
+    this.gameLocks.set(gameId, tail);
+
+    await previous;
+    try {
+      return await action();
+    } finally {
+      release();
+      if (this.gameLocks.get(gameId) === tail) {
+        void tail.then(() => {
+          if (this.gameLocks.get(gameId) === tail) {
+            this.gameLocks.delete(gameId);
+          }
+        });
+      }
+    }
   }
 
   private async commit(game: Game): Promise<void> {

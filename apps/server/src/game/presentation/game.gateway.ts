@@ -4,6 +4,7 @@ import {
   HttpStatus,
   Inject,
   Logger,
+  OnModuleInit,
   Optional,
   UsePipes,
   ValidationPipe,
@@ -26,16 +27,17 @@ import {
   GameService,
   IGameAccessClient,
 } from '@/game/application';
-import { Game } from '@/game/domain';
+import { Game, GameFinishedEvent } from '@/game/domain';
 import { GameIdDto, MakeMoveDto, PingDto } from '@/game/presentation/dto';
 import { GamePresenter } from '@/game/presentation/game.presenter';
+import { EVENT_BUS, IEventBus } from '@/shared/application';
 
-@UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+@UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 @UseWsAuth()
 @WebSocketGateway({
   namespace: '/game',
 })
-export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit {
   private readonly logger = new Logger(GameGateway.name);
 
   @WebSocketServer()
@@ -43,8 +45,15 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   constructor(
     private readonly gameService: GameService,
+    @Inject(EVENT_BUS) private readonly eventBus: IEventBus,
     @Optional() @Inject(GAME_ACCESS_CLIENT) private readonly access?: IGameAccessClient,
   ) {}
+
+  public onModuleInit(): void {
+    this.eventBus.subscribe<GameFinishedEvent>(GameFinishedEvent.name, (event) => {
+      void this.broadcastState(event.aggregateId);
+    });
+  }
 
   public handleConnection(client: Socket): void {
     this.logger.debug(`Client connected: ${client.id}`);
@@ -65,6 +74,11 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
         throw new WsException('Not allowed to observe this game');
       }
       const game = await this.gameService.getGame(payload.gameId);
+      if (payload.lastPly !== undefined && payload.lastPly !== game.moves.length) {
+        this.logger.debug(
+          `Client ${client.id} joined game ${game.id} at ply ${payload.lastPly}, server has ${game.moves.length}`,
+        );
+      }
       await client.join(`game:${game.id}`);
       const data = (client.data ?? {}) as { gameId?: string; userId?: string };
       data.gameId = game.id;
@@ -90,7 +104,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: MakeMoveDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () =>
+    return this.runAction(client, payload, () =>
       this.gameService.makeMove(payload.gameId, userId, payload.move, {
         messageId: payload.messageId,
         halfmove: payload.halfmove,
@@ -106,7 +120,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: GameIdDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () => this.gameService.resign(payload.gameId, userId));
+    return this.runAction(client, payload, () => this.gameService.resign(payload.gameId, userId));
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.ABORT)
@@ -115,7 +129,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: GameIdDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () => this.gameService.abort(payload.gameId, userId));
+    return this.runAction(client, payload, () => this.gameService.abort(payload.gameId, userId));
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.DRAW_OFFER)
@@ -124,7 +138,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: GameIdDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () => this.gameService.offerDraw(payload.gameId, userId));
+    return this.runAction(client, payload, () => this.gameService.offerDraw(payload.gameId, userId));
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.DRAW_ACCEPT)
@@ -133,7 +147,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: GameIdDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () => this.gameService.acceptDraw(payload.gameId, userId));
+    return this.runAction(client, payload, () => this.gameService.acceptDraw(payload.gameId, userId));
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.DRAW_DECLINE)
@@ -142,7 +156,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: GameIdDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () => this.gameService.declineDraw(payload.gameId, userId));
+    return this.runAction(client, payload, () => this.gameService.declineDraw(payload.gameId, userId));
   }
 
   @SubscribeMessage(WS_EVENTS.GAME.TAKEBACK_REQUEST)
@@ -151,7 +165,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: GameIdDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () =>
+    return this.runAction(client, payload, () =>
       this.gameService.requestTakeback(payload.gameId, userId),
     );
   }
@@ -162,7 +176,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: GameIdDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () =>
+    return this.runAction(client, payload, () =>
       this.gameService.acceptTakeback(payload.gameId, userId),
     );
   }
@@ -173,17 +187,43 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: GameIdDto,
     @CurrentUser('sub') userId: string,
   ): Promise<void> {
-    return this.runAction(client, () =>
+    return this.runAction(client, payload, () =>
       this.gameService.declineTakeback(payload.gameId, userId),
     );
   }
 
-  private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
+  private async runAction(
+    client: Socket,
+    payload: GameIdDto,
+    action: () => Promise<Game>,
+  ): Promise<void> {
     try {
       const game = await action();
       this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
     } catch (error) {
       this.emitError(client, error);
+      await this.resync(client, payload.gameId);
+    }
+  }
+
+  private async broadcastState(gameId: string): Promise<void> {
+    try {
+      const game = await this.gameService.getGame(gameId);
+      this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
+    } catch (error) {
+      this.logger.error(
+        `Failed to broadcast game ${gameId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  private async resync(client: Socket, gameId: string): Promise<void> {
+    // Best-effort: ошибка уже отправлена инициатору, состояние догоняется отдельно.
+    try {
+      const game = await this.gameService.getGame(gameId);
+      client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
+    } catch {
+      this.logger.debug(`Failed to resync client ${client.id} for game ${gameId}`);
     }
   }
 

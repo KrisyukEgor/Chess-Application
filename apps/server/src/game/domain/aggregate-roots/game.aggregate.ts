@@ -217,7 +217,10 @@ export class Game extends AggregateRoot<GameProps, string> {
       } else {
         mover.setTimeRemaining(base);
       }
-      mover.addTime(this.props.timeControl.incrementMs);
+      // Флаг проверяется до инкремента: просроченное время не пополняется.
+      if ((mover.timeRemainingMs ?? 0) > 0) {
+        mover.addTime(this.props.timeControl.incrementMs);
+      }
     }
 
     mover.markMoved();
@@ -232,6 +235,7 @@ export class Game extends AggregateRoot<GameProps, string> {
     this.props.turn = nextFen.activeColor;
     this.props.lastMoveAt = now;
     this.props.drawOffer = undefined;
+    this.props.takebackRequest = undefined;
 
     this.addDomainEvent(new MoveMadeEvent(this.id, recordedMove, nextFen.value, this.props.turn));
 
@@ -275,7 +279,7 @@ export class Game extends AggregateRoot<GameProps, string> {
     if (this.props.status !== 'in_progress' || this.props.moves.length >= 2) {
       return false;
     }
-    const since = this.props.moves.length === 0 ? this.props.startedAt : this.props.lastMoveAt;
+    const since = this.props.lastMoveAt ?? this.props.startedAt;
     if (!since || now.getTime() - since.getTime() < AUTO_ABORT_MS) {
       return false;
     }

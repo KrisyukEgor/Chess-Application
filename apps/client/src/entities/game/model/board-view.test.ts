@@ -6,9 +6,11 @@ import type { GameStateDto } from '@chess/shared';
 import {
   formatClock,
   isLegalMove,
+  lastMoveColor,
   legalTargets,
   parseBoard,
   remainingMs,
+  squareAriaLabel,
   squareName,
 } from './board-view.ts';
 
@@ -50,4 +52,53 @@ test('часы идут только у стороны, которая сейч�
   assert.equal(remainingMs(state, 'b', now), 180_000);
   assert.equal(formatClock(59_500), '1:00');
   assert.equal(formatClock(undefined), '—');
+});
+
+test('часы идут от локальной метки получения состояния, а не от serverTime', () => {
+  const state = {
+    fen: INITIAL,
+    turn: 'w',
+    status: 'in_progress',
+    whiteTimeMs: 300_000,
+    serverTime: '2026-11-28T12:00:00.000Z',
+  } as GameStateDto;
+  const receivedAt = Date.parse(state.serverTime) + 30_000;
+
+  assert.equal(remainingMs(state, 'w', receivedAt, { localAt: receivedAt }), 300_000);
+  assert.equal(remainingMs(state, 'w', receivedAt + 1_000, { localAt: receivedAt }), 299_000);
+});
+
+test('половина RTT вычитается один раз в момент получения состояния', () => {
+  const state = {
+    fen: INITIAL,
+    turn: 'w',
+    status: 'in_progress',
+    whiteTimeMs: 300_000,
+    serverTime: '2026-11-28T12:00:00.000Z',
+  } as GameStateDto;
+  const receivedAt = Date.parse(state.serverTime) + 30_000;
+
+  assert.equal(
+    remainingMs(state, 'w', receivedAt, { localAt: receivedAt, rttMs: 200 }),
+    299_900,
+  );
+});
+
+test('цвет последнего хода определяется по halfmove', () => {
+  assert.equal(lastMoveColor([]), null);
+  assert.equal(lastMoveColor([{ halfmove: 1 }]), 'w');
+  assert.equal(lastMoveColor([{ halfmove: 1 }, { halfmove: 2 }]), 'b');
+  assert.equal(lastMoveColor([{ halfmove: 1 }, { halfmove: 2 }, { halfmove: 3 }]), 'w');
+});
+
+test('подпись клетки содержит фигуру и состояния хода', () => {
+  assert.equal(
+    squareAriaLabel('e4', { piece: { color: 'w', type: 'p' }, selected: true, last: true }, 'ru'),
+    'e4, белая пешка, выбрано, последний ход',
+  );
+  assert.equal(squareAriaLabel('e4', { piece: null }, 'en'), 'e4, empty');
+  assert.equal(
+    squareAriaLabel('e1', { piece: { color: 'w', type: 'k' }, check: true }, 'en'),
+    'e1, white king, check',
+  );
 });

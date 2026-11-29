@@ -24,6 +24,13 @@ test('premove не переживает пропажу фигуры или пе�
   assert.equal(isPremovePlayable(blocked, 'w', move), false);
 });
 
+test('premove использует поле взятия на проходе из FEN', () => {
+  const withEnPassant = '8/8/8/8/3pP3/8/8/K6k b - e3 0 2';
+
+  assert.deepEqual(premoveTargets(withEnPassant, 'b', 'd4').sort(), ['d3', 'e3']);
+  assert.equal(isPremovePlayable(withEnPassant, 'b', { from: 'd4', to: 'e3' }), true);
+});
+
 test('очередь ждёт свой ход и отправляет premove один раз', () => {
   const move: Premove = { from: 'e2', to: 'e4' };
   const opponentTurn = { id: 'g1', fen: INITIAL, turn: 'b' as const, status: 'in_progress' as const };

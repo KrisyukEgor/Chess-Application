@@ -1,11 +1,7 @@
 import type { Color, GameStateDto, Square } from '@chess/shared';
 import { useEffect, useRef, useState } from 'react';
 
-import {
-  decidePremove,
-  isPremovePlayable,
-  type Premove,
-} from '@/entities/game/model/premove';
+import { decidePremove, isPremovePlayable, type Premove } from '@/entities/game';
 
 interface UsePremoveOptions {
   state: GameStateDto;

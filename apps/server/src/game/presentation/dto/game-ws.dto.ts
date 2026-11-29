@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   Min,
   ValidateNested,
@@ -17,10 +18,12 @@ import { PROMOTION_PIECES } from '@/game/domain/constants';
 export class ChessMoveInputDto implements ChessMoveDto {
   @IsString()
   @IsNotEmpty()
+  @Matches(/^[a-h][1-8]$/)
   from: Square;
 
   @IsString()
   @IsNotEmpty()
+  @Matches(/^[a-h][1-8]$/)
   to: Square;
 
   @IsOptional()
@@ -36,6 +39,11 @@ export class PingDto {
 export class GameIdDto {
   @IsUUID()
   gameId: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  lastPly?: number;
 }
 
 export class MakeMoveDto extends GameIdDto {

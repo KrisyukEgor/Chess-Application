@@ -9,6 +9,7 @@ export class GamePresenter {
 
     return {
       id: game.id,
+      lastPly: game.moves.length,
       fen: game.fen.value,
       turn: game.turn,
       status: game.status,
