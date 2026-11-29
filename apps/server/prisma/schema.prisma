@@ -28,7 +28,7 @@ model Session {
   id               String    @id
   userId           String    @map("user_id")
   familyId         String    @map("family_id")
-  refreshTokenHash String    @map("refresh_token_hash")
+  refreshTokenHash String    @unique @map("refresh_token_hash")
   userAgent        String?   @map("user_agent")
   ip               String?
   createdAt        DateTime  @default(now()) @map("created_at")
