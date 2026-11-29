@@ -1,5 +1,493 @@
 # Changes
 
+## 2026-11-30 — Уведомления как журнал
+
+Три равные панели заменены одним журналом: непрочитанное выделено латунной точкой и тоном, настройки и разрешение браузера свёрнуты, пустое состояние объясняет, что появится.
+
+### `apps/client/src/features/notifications/ui/NotificationsPanel.tsx` — изменён
+
+```diff
+@@ -1,12 +1,12 @@
+ import type { NotificationSettingsDto, NotificationType } from '@chess/shared';
+-import { useState } from 'react';
++import { useEffect, useState } from 'react';
+ 
+ import {
+   useNotificationActions,
+   useNotifications,
+   useNotificationSettings,
+ } from '@/features/notifications/model/use-notifications';
+-import { ru } from '@/shared/i18n';
++import { getLocale, ru } from '@/shared/i18n';
+ import {
+   type BrowserNotificationPermission,
+   browserNotificationPermission,
+@@ -23,6 +23,17 @@ const TYPES: NotificationType[] = [
+   'admin',
+ ];
+ 
++function formatTime(iso: string): string {
++  const date = new Date(iso);
++  if (Number.isNaN(date.getTime())) return '—';
++  return date.toLocaleString(getLocale() === 'en' ? 'en-US' : 'ru-RU', {
++    day: 'numeric',
++    month: 'short',
++    hour: '2-digit',
++    minute: '2-digit',
++  });
++}
++
+ export function NotificationsPanel() {
+   const { data, isLoading, error } = useNotifications();
+   const settings = useNotificationSettings();
+@@ -30,102 +41,124 @@ export function NotificationsPanel() {
+   const [permission, setPermission] = useState<BrowserNotificationPermission>(
+     browserNotificationPermission(),
+   );
+-  const hasUnread = Boolean(data?.items.some((item) => !item.read));
++  const unread = data?.items.filter((item) => !item.read).length ?? 0;
++
++  const resetSettings = actions.settings.reset;
++  useEffect(() => {
++    if (!actions.settings.isSuccess) return;
++    const timer = window.setTimeout(() => resetSettings(), 2000);
++    return () => window.clearTimeout(timer);
++  }, [actions.settings.isSuccess, resetSettings]);
+ 
+   return (
+-    <div className="notifications">
+-      <section className="panel">
+-        <div className="match-panel__head">
++    <div className="notifications-journal">
++      <div className="journal-head">
++        <div>
+           <h2 className="panel__title">{ru.notifications.title}</h2>
+-          <button
+-            className="button button--ghost button--small"
+-            type="button"
+-            disabled={actions.readAll.isPending || !hasUnread}
+-            onClick={() => actions.readAll.mutate()}
+-          >
+-            {ru.notifications.readAll}
+-          </button>
++          <p className="journal-count">
++            {unread > 0 ? ru.notifications.newCount(unread) : ru.notifications.empty}
++          </p>
+         </div>
+-        {isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-        {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
+-        {data?.items.length === 0 && <p className="room-hint">{ru.notifications.empty}</p>}
+-        {data?.items.map((item) => (
+-          <div className={`notification${item.read ? '' : ' notification--unread'}`} key={item.id}>
+-            <div>
+-              <strong>{ru.notifications.types[item.type]}</strong>
+-              <p>{item.body}</p>
+-              <span className="sessions__date">{item.createdAt.slice(0, 16).replace('T', ' ')}</span>
+-            </div>
+-            <div className="actions">
+-              {!item.read && (
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  onClick={() => actions.read.mutate(item.id)}
+-                >
+-                  {ru.notifications.read}
+-                </button>
+-              )}
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          disabled={actions.readAll.isPending || unread === 0}
++          onClick={() => actions.readAll.mutate()}
++        >
++          {ru.notifications.readAll}
++        </button>
++      </div>
++
++      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++      {error && (
++        <p className="alert alert--error" role="alert">
++          {ru.common.unknownError}
++        </p>
++      )}
++
++      {data?.items.length === 0 && (
++        <p className="journal-empty">
++          {ru.notifications.emptyHint}
++        </p>
++      )}
++
++      {data?.items.map((item) => (
++        <article className={`journal-row${item.read ? '' : ' journal-row--unread'}`} key={item.id}>
++          <span className="journal-row__dot" aria-hidden="true" />
++          <div className="journal-row__body">
++            <strong>{item.title}</strong>
++            <p>{item.body}</p>
++          </div>
++          <time className="journal-row__time">{formatTime(item.createdAt)}</time>
++          <div className="journal-row__actions">
++            {!item.read && (
+               <button
+                 className="button button--ghost button--small"
+                 type="button"
+-                onClick={() => actions.remove.mutate(item.id)}
++                onClick={() => actions.read.mutate(item.id)}
+               >
+-                {ru.notifications.remove}
++                {ru.notifications.read}
+               </button>
+-            </div>
++            )}
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              onClick={() => actions.remove.mutate(item.id)}
++            >
++              {ru.notifications.remove}
++            </button>
+           </div>
+-        ))}
+-      </section>
++        </article>
++      ))}
+ 
+-      <section className="panel">
+-        <h2 className="panel__title">{ru.notifications.settings}</h2>
+-        {settings.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-        {settings.error && (
+-          <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>
+-        )}
++      <details className="notification-settings">
++        <summary>{ru.notifications.configure}</summary>
++        <div className="settings-grid">
++          {TYPES.map((type) => (
++            <label className="checkbox" key={type}>
++              <input
++                type="checkbox"
++                disabled={!settings.data || settings.isPending || actions.settings.isPending}
++                checked={settings.data?.[type] ?? false}
++                onChange={(event) =>
++                  actions.settings.mutate({
++                    [type]: event.target.checked,
++                  } as Partial<NotificationSettingsDto>)
++                }
++              />
++              {ru.notifications.types[type]}
++            </label>
++          ))}
++        </div>
+         {actions.settings.isSuccess && (
+           <p className="alert alert--success">{ru.notifications.saved}</p>
+         )}
+         {actions.settings.error && (
+-          <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>
++          <p className="alert alert--error" role="alert">
++            {ru.common.unknownError}
++          </p>
+         )}
+-        {TYPES.map((type) => (
+-          <label className="checkbox" key={type}>
+-            <input
+-              type="checkbox"
+-              disabled={!settings.data || settings.isPending || actions.settings.isPending}
+-              checked={settings.data?.[type] ?? false}
+-              onChange={(event) =>
+-                actions.settings.mutate({ [type]: event.target.checked } as Partial<NotificationSettingsDto>)
+-              }
+-            />
+-            {ru.notifications.types[type]}
+-          </label>
+-        ))}
+-      </section>
+ 
+-      <section className="panel">
+-        <h2 className="panel__title">{ru.notifications.browser}</h2>
+-        {permission === 'granted' && (
+-          <p className="alert alert--success">{ru.notifications.browserOn}</p>
+-        )}
++        <h3 className="field__label">{ru.notifications.browser}</h3>
++        {permission === 'granted' && <p className="alert alert--success">{ru.notifications.browserOn}</p>}
+         {permission === 'denied' && (
+-          <p className="alert alert--error" role="alert">{ru.notifications.browserDenied}</p>
++          <p className="alert alert--error" role="alert">
++            {ru.notifications.browserDenied}
++          </p>
+         )}
+         {permission === 'unsupported' && (
+           <p className="room-hint">{ru.notifications.browserUnsupported}</p>
+         )}
+         {permission === 'default' && (
+           <button
+-            className="button button--ghost"
++            className="button button--ghost button--small"
+             type="button"
+             onClick={async () => setPermission(await requestBrowserNotifications())}
+           >
+             {ru.notifications.browserEnable}
+           </button>
+         )}
+-      </section>
++      </details>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/pages/notifications/ui/NotificationsPage.tsx` — изменён
+
+```diff
+@@ -1,10 +1,8 @@
+ import { NotificationsPanel } from '@/features/notifications';
+-import { ru } from '@/shared/i18n';
+ 
+ export function NotificationsPage() {
+   return (
+-    <div className="page page--wide">
+-      <h1 className="page-title">{ru.notifications.title}</h1>
++    <div className="page page--wide" data-mode="journal">
+       <NotificationsPanel />
+     </div>
+   );
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -1765,30 +1765,121 @@ select {
+   background: var(--primary);
+ }
+ 
+-.admin,
+-.notifications {
++.admin {
+   display: grid;
+   gap: 16px;
+ }
+ 
+-.notification {
++.notifications-journal {
++  display: grid;
++  gap: 0;
++}
++
++.journal-head {
+   display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
++  align-items: start;
+   justify-content: space-between;
+-  gap: 12px;
+-  padding: 12px 16px;
++  gap: 16px;
++  padding-bottom: 14px;
++  border-bottom: 1px solid var(--border);
++}
++
++.journal-count {
++  margin: 4px 0 0;
++  color: var(--muted);
++  font-size: 0.875rem;
++}
++
++.journal-empty {
++  margin: 0;
++  padding: 24px 0;
++  color: var(--muted);
++  border-bottom: 1px solid var(--border);
++}
++
++.journal-row {
++  display: grid;
++  grid-template-columns: auto minmax(0, 1fr) auto auto;
++  align-items: center;
++  gap: 16px;
++  padding: 14px 8px;
++  border-bottom: 1px solid var(--border);
++}
++
++.journal-row--unread {
++  background: var(--accent-soft);
++  padding-left: 8px;
++  padding-right: 8px;
++}
++
++.journal-row__dot {
++  width: 8px;
++  height: 8px;
+   border: 1px solid var(--border);
+-  border-radius: 10px;
++  border-radius: 50%;
+ }
+ 
+-.notification--unread {
++.journal-row--unread .journal-row__dot {
++  background: var(--accent);
+   border-color: var(--accent);
+-  background: var(--accent-soft);
+ }
+ 
+-.notification p {
+-  margin: 4px 0;
++.journal-row__body strong {
++  font-weight: 600;
++}
++
++.journal-row__body p {
++  margin: 2px 0 0;
++  color: var(--muted);
++}
++
++.journal-row__time {
++  color: var(--muted);
++  font-size: 0.75rem;
++  font-variant-numeric: tabular-nums;
++  white-space: nowrap;
++}
++
++.journal-row__actions {
++  display: flex;
++  gap: 8px;
++}
++
++.notification-settings {
++  display: grid;
++  gap: 12px;
++  padding-top: 16px;
++}
++
++.notification-settings > summary {
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.settings-grid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 8px 16px;
++}
++
++@media (max-width: 900px) {
++  .journal-row {
++    grid-template-columns: auto minmax(0, 1fr);
++    gap: 4px 12px;
++  }
++
++  .journal-row__time,
++  .journal-row__actions {
++    grid-column: 2;
++  }
++
++  .journal-row__actions {
++    flex-wrap: wrap;
++  }
++
++  .settings-grid {
++    grid-template-columns: 1fr;
++  }
+ }
+ 
+ .notification-bell {
+@@ -1830,12 +1921,7 @@ select {
+ 
+   .notification-bell {
+     gap: 4px;
+-    font-size: 0;
+-  }
+-
+-  .notification-bell::before {
+-    content: '🔔';
+-    font-size: 1rem;
++    font-size: 0.8rem;
+   }
+ 
+   .auth-card {
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -326,7 +326,9 @@ export const ru = {
+   },
+   notifications: {
+     title: 'Уведомления',
++    configure: 'Настроить',
+     empty: 'Уведомлений пока нет',
++    emptyHint: 'Здесь появятся заявки, приглашения и ходы. Настроить уведомления →',
+     read: 'Прочитать',
+     readAll: 'Прочитать все',
+     remove: 'Удалить',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -328,7 +328,9 @@ export const en = {
+   },
+   notifications: {
+     title: 'Notifications',
++    configure: 'Configure',
+     empty: 'No notifications yet',
++    emptyHint: 'Friend requests, invitations and moves will appear here. Configure notifications →',
+     read: 'Mark read',
+     readAll: 'Read all',
+     remove: 'Delete',
+```
+
+### `docs/notifications-design.md` — изменён
+
+```diff
+@@ -1,38 +1,17 @@
+-# Уведомления — kursach
++# Дизайн уведомлений: журнал на столе
+ 
+-Согласовано 29 ноября 2026 года.Backend + UI, без RabbitMQ и Web Notifications.
++## Решение
+ 
+-## Данные
++Вместо трёх равных панелей (лента, настройки, браузер) — одно непрерывное бумажное полотно: шапка журнала, строки-записки, свёрнутые «Настроить» с настройками и разрешением браузера внутри.
+ 
+-- `notifications`: id, userId, type, title, body, `key` (уникальный для идемпотентности), readAt, createdAt.
+-- `notification_settings`: userId + type → enabled; типы: friend_request, friend_accept, game_start, draw, takeback, rematch, admin.
+-- Хранение 30 дней; очистка фоновой задачей раз в сутки.
++## Композиция
+ 
+-## Backend
++- **Шапка:** заголовок, число непрочитанных, «Прочитать все»; без дублирующего `h1` страницы.
++- **Строка:** латунная точка и лёгкий латунный тон только у непрочитанного, заголовок + тело + локализованное время табулярными цифрами, действия («Прочитать», «Удалить») рядом с записью. Никаких мини-карточек и боковых полос.
++- **Пусто:** не «Уведомлений пока нет», а объяснение, что здесь появится, с явным путём к настройкам.
++- **Настройки:** `<details>` под журналом; чекбоксы в две колонки, состояние браузера в том же блоке, не отдельная панель. Сообщение «Настройки сохранены» сбрасывается через 2 с, а не висит вечно.
++- **Шапка приложения:** на мобильном колокольчик-эмодзи заменён текстовой ссылкой с бейджем.
+ 
+-Модуль `notifications` в четырёх слоях, `@Global()`, экспортирует `NotificationService` и порт `NOTIFICATION_CLIENT`.
++## Проверка
+ 
+-- `GET /notifications` — список по 20, до и после ID; `GET /notifications/unread-count`.
+-- `POST /notifications/:id/read`, `POST /notifications/read-all`, `DELETE /notifications/:id`.
+-- `GET /notifications/settings`, `PATCH /notifications/settings` — включение по типам.
+-- `INotificationClient.notify(userId, type, title, body, key?)` — идемпотентная вставка по `key`, respected настроек получателя.
+-
+-Источники событий: заявки и ответы друзей, блокировка/разблокировка администратором, старт партии и реванш из комнат, предложение ничьи/takeback из игры. Приглашения и события анализа не реализованы — их нет в урезанной версии.
+-
+-## Ошибки
+-
+-Чужое уведомление — `404`; невалидный тип настройки — `400`. Дубли по `key` не создают копий.
+-
+-## Observer
+-
+-Уведомления не вызываются напрямую из других модулей. Источники публикуют доменные события в `EVENT_BUS` (`IEventBus.publish`), а `NotificationEventSubscriber` подписывается на них при старте приложения и превращает событие в уведомление через `NotificationService.notify`. Порт `NOTIFICATION_CLIENT` удалён.
+-
+-События: `FriendRequestSentEvent`, `FriendRequestAcceptedEvent` (friends), `UserBlockedEvent`, `UserUnblockedEvent` (admin), `RoomGameStartedEvent` и новые `RematchRequestedEvent`/`RematchAcceptedEvent` (room), `DrawOfferedEvent`, `TakebackRequestedEvent` (game). Подписчик импортирует события только через публичные баррели модулей. Ключ идемпотентности берётся из `aggregateId` события.
+-
+-## Frontend
+-
+-Экран `/notifications`: список, счётчик непрочитанных, «прочитать всё», удаление, настройки по типам. В шапке значок с числом непрочитанных; обновление раз в 15 секунд через React Query.
+-
+-## Тесты
+-
+-Идемпотентность по `key`, настройки, права доступа, прочтение и очистка; API контракт и экран на демо-данных. Проверки: тесты, typecheck, сборка, lint, prisma validate.
++Скриншоты 1440×900 и 390×844 на моканных данных; `pnpm lint`, `typecheck`, `test`, `build`, `impeccable detect`, `changes.md`.
+```
+
 ## 2026-11-30 — Профиль как один лист
 
 Свой и публичный профиль перестали быть вложенными карточками: мастхед с именем, табулярная статистика, локализованные категории и раскрывающиеся зоны изменения и удаления на одной странице.

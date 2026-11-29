@@ -328,7 +328,9 @@ export const en = {
   },
   notifications: {
     title: 'Notifications',
+    configure: 'Configure',
     empty: 'No notifications yet',
+    emptyHint: 'Friend requests, invitations and moves will appear here. Configure notifications →',
     read: 'Mark read',
     readAll: 'Read all',
     remove: 'Delete',

@@ -1,12 +1,12 @@
 import type { NotificationSettingsDto, NotificationType } from '@chess/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   useNotificationActions,
   useNotifications,
   useNotificationSettings,
 } from '@/features/notifications/model/use-notifications';
-import { ru } from '@/shared/i18n';
+import { getLocale, ru } from '@/shared/i18n';
 import {
   type BrowserNotificationPermission,
   browserNotificationPermission,
@@ -23,6 +23,17 @@ const TYPES: NotificationType[] = [
   'admin',
 ];
 
+function formatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(getLocale() === 'en' ? 'en-US' : 'ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function NotificationsPanel() {
   const { data, isLoading, error } = useNotifications();
   const settings = useNotificationSettings();
@@ -30,102 +41,124 @@ export function NotificationsPanel() {
   const [permission, setPermission] = useState<BrowserNotificationPermission>(
     browserNotificationPermission(),
   );
-  const hasUnread = Boolean(data?.items.some((item) => !item.read));
+  const unread = data?.items.filter((item) => !item.read).length ?? 0;
+
+  const resetSettings = actions.settings.reset;
+  useEffect(() => {
+    if (!actions.settings.isSuccess) return;
+    const timer = window.setTimeout(() => resetSettings(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [actions.settings.isSuccess, resetSettings]);
 
   return (
-    <div className="notifications">
-      <section className="panel">
-        <div className="match-panel__head">
+    <div className="notifications-journal">
+      <div className="journal-head">
+        <div>
           <h2 className="panel__title">{ru.notifications.title}</h2>
-          <button
-            className="button button--ghost button--small"
-            type="button"
-            disabled={actions.readAll.isPending || !hasUnread}
-            onClick={() => actions.readAll.mutate()}
-          >
-            {ru.notifications.readAll}
-          </button>
+          <p className="journal-count">
+            {unread > 0 ? ru.notifications.newCount(unread) : ru.notifications.empty}
+          </p>
         </div>
-        {isLoading && <p className="page-loader">{ru.common.loading}</p>}
-        {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
-        {data?.items.length === 0 && <p className="room-hint">{ru.notifications.empty}</p>}
-        {data?.items.map((item) => (
-          <div className={`notification${item.read ? '' : ' notification--unread'}`} key={item.id}>
-            <div>
-              <strong>{ru.notifications.types[item.type]}</strong>
-              <p>{item.body}</p>
-              <span className="sessions__date">{item.createdAt.slice(0, 16).replace('T', ' ')}</span>
-            </div>
-            <div className="actions">
-              {!item.read && (
-                <button
-                  className="button button--ghost button--small"
-                  type="button"
-                  onClick={() => actions.read.mutate(item.id)}
-                >
-                  {ru.notifications.read}
-                </button>
-              )}
+        <button
+          className="button button--ghost button--small"
+          type="button"
+          disabled={actions.readAll.isPending || unread === 0}
+          onClick={() => actions.readAll.mutate()}
+        >
+          {ru.notifications.readAll}
+        </button>
+      </div>
+
+      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
+      {error && (
+        <p className="alert alert--error" role="alert">
+          {ru.common.unknownError}
+        </p>
+      )}
+
+      {data?.items.length === 0 && (
+        <p className="journal-empty">
+          {ru.notifications.emptyHint}
+        </p>
+      )}
+
+      {data?.items.map((item) => (
+        <article className={`journal-row${item.read ? '' : ' journal-row--unread'}`} key={item.id}>
+          <span className="journal-row__dot" aria-hidden="true" />
+          <div className="journal-row__body">
+            <strong>{item.title}</strong>
+            <p>{item.body}</p>
+          </div>
+          <time className="journal-row__time">{formatTime(item.createdAt)}</time>
+          <div className="journal-row__actions">
+            {!item.read && (
               <button
                 className="button button--ghost button--small"
                 type="button"
-                onClick={() => actions.remove.mutate(item.id)}
+                onClick={() => actions.read.mutate(item.id)}
               >
-                {ru.notifications.remove}
+                {ru.notifications.read}
               </button>
-            </div>
+            )}
+            <button
+              className="button button--ghost button--small"
+              type="button"
+              onClick={() => actions.remove.mutate(item.id)}
+            >
+              {ru.notifications.remove}
+            </button>
           </div>
-        ))}
-      </section>
+        </article>
+      ))}
 
-      <section className="panel">
-        <h2 className="panel__title">{ru.notifications.settings}</h2>
-        {settings.isLoading && <p className="page-loader">{ru.common.loading}</p>}
-        {settings.error && (
-          <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>
-        )}
+      <details className="notification-settings">
+        <summary>{ru.notifications.configure}</summary>
+        <div className="settings-grid">
+          {TYPES.map((type) => (
+            <label className="checkbox" key={type}>
+              <input
+                type="checkbox"
+                disabled={!settings.data || settings.isPending || actions.settings.isPending}
+                checked={settings.data?.[type] ?? false}
+                onChange={(event) =>
+                  actions.settings.mutate({
+                    [type]: event.target.checked,
+                  } as Partial<NotificationSettingsDto>)
+                }
+              />
+              {ru.notifications.types[type]}
+            </label>
+          ))}
+        </div>
         {actions.settings.isSuccess && (
           <p className="alert alert--success">{ru.notifications.saved}</p>
         )}
         {actions.settings.error && (
-          <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>
+          <p className="alert alert--error" role="alert">
+            {ru.common.unknownError}
+          </p>
         )}
-        {TYPES.map((type) => (
-          <label className="checkbox" key={type}>
-            <input
-              type="checkbox"
-              disabled={!settings.data || settings.isPending || actions.settings.isPending}
-              checked={settings.data?.[type] ?? false}
-              onChange={(event) =>
-                actions.settings.mutate({ [type]: event.target.checked } as Partial<NotificationSettingsDto>)
-              }
-            />
-            {ru.notifications.types[type]}
-          </label>
-        ))}
-      </section>
 
-      <section className="panel">
-        <h2 className="panel__title">{ru.notifications.browser}</h2>
-        {permission === 'granted' && (
-          <p className="alert alert--success">{ru.notifications.browserOn}</p>
-        )}
+        <h3 className="field__label">{ru.notifications.browser}</h3>
+        {permission === 'granted' && <p className="alert alert--success">{ru.notifications.browserOn}</p>}
         {permission === 'denied' && (
-          <p className="alert alert--error" role="alert">{ru.notifications.browserDenied}</p>
+          <p className="alert alert--error" role="alert">
+            {ru.notifications.browserDenied}
+          </p>
         )}
         {permission === 'unsupported' && (
           <p className="room-hint">{ru.notifications.browserUnsupported}</p>
         )}
         {permission === 'default' && (
           <button
-            className="button button--ghost"
+            className="button button--ghost button--small"
             type="button"
             onClick={async () => setPermission(await requestBrowserNotifications())}
           >
             {ru.notifications.browserEnable}
           </button>
         )}
-      </section>
+      </details>
     </div>
   );
 }
