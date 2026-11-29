@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1795990837.3734262,
-    "seen": 1795991100.4766493,
-    "ast_hash": "2244145c3612add72a5b69c09f65cd77",
+    "mtime": 1795991503.692446,
+    "seen": 1795991881.7727826,
+    "ast_hash": "39d6610fb536f0c46dc4859aa250fa2d",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1795990827.1650317,
-    "seen": 1795991100.4766493,
-    "ast_hash": "01a9bbfa9e34225f065185144c6ee98e",
+    "mtime": 1795991482.4158428,
+    "seen": 1795991881.7727826,
+    "ast_hash": "7084d2aa3b7cee830c9a0a98502238aa",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795991089.6960778,
-    "seen": 1795991100.5830307,
-    "ast_hash": "174a3c5787096c6735e0d474b5b49191",
+    "mtime": 1795991872.3434892,
+    "seen": 1795991881.8849857,
+    "ast_hash": "fa77ffeb3334ee4a217a25c10877d7c6",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -2430,9 +2430,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/notifications/ui/NotificationsPanel.tsx": {
-    "mtime": 1795971431.166185,
-    "seen": 1795983292.2201805,
-    "ast_hash": "ac248de441e66f9cad47129f12dc06f5",
+    "mtime": 1795991575.1675699,
+    "seen": 1795991881.757776,
+    "ast_hash": "1078a598a4636aabb5dc5d007651d54a",
     "semantic_hash": ""
   },
   "apps/client/src/features/profile/index.ts": {
@@ -2508,9 +2508,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/notifications/ui/NotificationsPage.tsx": {
-    "mtime": 1795971431.1962018,
-    "seen": 1795983292.2201805,
-    "ast_hash": "bdf81a2bc734d52f28c2948d37e06d73",
+    "mtime": 1795991654.4623742,
+    "seen": 1795991881.7677774,
+    "ast_hash": "5f614b91a2413fa5899a1d64a0414142",
     "semantic_hash": ""
   },
   "apps/client/src/pages/profile-public/index.ts": {
@@ -3162,9 +3162,9 @@
     "semantic_hash": ""
   },
   "docs/notifications-design.md": {
-    "mtime": 1795971431.359479,
-    "seen": 1795983292.2201805,
-    "ast_hash": "1f81b5065bc62c1b6407e61778d13f87",
+    "mtime": 1795991797.1182418,
+    "seen": 1795991881.8879786,
+    "ast_hash": "e2f0f573cf4f69e954a880828d738206",
     "semantic_hash": ""
   },
   "docs/owasp-checklist.md": {
