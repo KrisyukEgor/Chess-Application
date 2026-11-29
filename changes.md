@@ -1,5 +1,545 @@
 # Changes
 
+## 2026-11-30 — Вход и регистрация в жанре «приглашение»
+
+Вход и регистрация получили асимметричную оболочку: записка клуба слева и бумажный бланк справа; регистрация стала двухшаговой, а её успех — штампом внутри того же бланка.
+
+### `apps/client/src/shared/ui/AuthCard.tsx` — изменён
+
+```diff
+@@ -1,4 +1,4 @@
+-import { ReactNode } from 'react';
++import type { ReactNode } from 'react';
+ import { Link } from 'react-router-dom';
+ 
+ import { ru } from '@/shared/i18n';
+@@ -6,10 +6,39 @@ import { ru } from '@/shared/i18n';
+ interface AuthCardProps {
+   title: string;
+   subtitle?: string;
++  note?: ReactNode;
++  noteLinks?: ReactNode;
++  variant?: 'card' | 'invitation';
+   children: ReactNode;
+ }
+ 
+-export function AuthCard({ title, subtitle, children }: AuthCardProps) {
++export function AuthCard({
++  title,
++  subtitle,
++  note,
++  noteLinks,
++  variant = 'card',
++  children,
++}: AuthCardProps) {
++  if (variant === 'invitation') {
++    return (
++      <section className="auth-card auth-card--invitation">
++        <div className="auth-card__note">
++          <Link className="brand" to="/">
++            {ru.appName}
++          </Link>
++          {note && <p className="auth-card__note-text">{note}</p>}
++          {noteLinks && <div className="auth-card__note-links">{noteLinks}</div>}
++        </div>
++        <div className="auth-card__sheet">
++          <h1 className="auth-card__title">{title}</h1>
++          {subtitle && <p className="auth-card__subtitle">{subtitle}</p>}
++          {children}
++        </div>
++      </section>
++    );
++  }
++
+   return (
+     <section className="auth-card">
+       <Link className="brand" to="/">
+```
+
+### `apps/client/src/pages/login/ui/LoginPage.tsx` — изменён
+
+```diff
+@@ -1,24 +1,42 @@
+-import { Navigate } from 'react-router-dom';
++import { Link, Navigate } from 'react-router-dom';
+ 
+ import { useSession } from '@/entities/user';
+ import { LoginForm } from '@/features/login';
+ import { ru } from '@/shared/i18n';
+-import { AuthCard, PageLoader } from '@/shared/ui';
++import { AuthCard } from '@/shared/ui';
+ 
+ export function LoginPage() {
+   const session = useSession();
+ 
+-  if (session.isPending) {
+-    return <PageLoader />;
+-  }
++  const note = ru.login.tagline;
++  const noteLinks = (
++    <>
++      <span>{ru.login.noAccount}</span>
++      <Link to="/register">{ru.login.register}</Link>
++    </>
++  );
+ 
+   if (session.data) {
+     return <Navigate to="/" replace />;
+   }
+ 
+   return (
+-    <AuthCard title={ru.login.title} subtitle={ru.login.subtitle}>
+-      <LoginForm />
++    <AuthCard
++      variant="invitation"
++      title={ru.login.title}
++      subtitle={ru.login.subtitle}
++      note={note}
++      noteLinks={noteLinks}
++    >
++      {session.isPending ? (
++        <div className="form-skeleton" aria-hidden="true">
++          <span />
++          <span />
++          <span />
++        </div>
++      ) : (
++        <LoginForm />
++      )}
+     </AuthCard>
+   );
+ }
+```
+
+### `apps/client/src/pages/register/ui/RegisterPage.tsx` — изменён
+
+```diff
+@@ -1,10 +1,23 @@
++import { Link } from 'react-router-dom';
++
+ import { RegisterForm } from '@/features/register';
+ import { ru } from '@/shared/i18n';
+ import { AuthCard } from '@/shared/ui';
+ 
+ export function RegisterPage() {
+   return (
+-    <AuthCard title={ru.register.title} subtitle={ru.register.subtitle}>
++    <AuthCard
++      variant="invitation"
++      title={ru.register.title}
++      subtitle={ru.register.subtitle}
++      note={ru.register.tagline}
++      noteLinks={
++        <>
++          <span>{ru.register.haveAccount}</span>
++          <Link to="/login">{ru.register.login}</Link>
++        </>
++      }
++    >
+       <RegisterForm />
+     </AuthCard>
+   );
+```
+
+### `apps/client/src/features/login/ui/LoginForm.tsx` — изменён
+
+```diff
+@@ -48,9 +48,6 @@ export function LoginForm() {
+ 
+       <div className="auth-links">
+         <Link to="/forgot-password">{ru.login.forgot}</Link>
+-        <span>
+-          {ru.login.noAccount} <Link to="/register">{ru.login.register}</Link>
+-        </span>
+       </div>
+     </form>
+   );
+```
+
+### `apps/client/src/features/register/ui/RegisterForm.tsx` — изменён
+
+```diff
+@@ -1,3 +1,4 @@
++import { useState } from 'react';
+ import { useForm } from 'react-hook-form';
+ import { Link } from 'react-router-dom';
+ 
+@@ -16,17 +17,19 @@ interface RegisterFormValues {
+ 
+ export function RegisterForm() {
+   const registerMutation = useRegister();
++  const [step, setStep] = useState<1 | 2>(1);
+   const {
+     register,
+     handleSubmit,
+     getValues,
++    trigger,
+     formState: { errors },
+   } = useForm<RegisterFormValues>();
+ 
+   if (registerMutation.isSuccess) {
+     return (
+-      <div className="form">
+-        <Alert tone="success">{ru.register.done}</Alert>
++      <div className="auth-stamp">
++        <p>{ru.register.done}</p>
+         <div className="auth-links">
+           <Link to="/login">{ru.common.backToLogin}</Link>
+         </div>
+@@ -34,6 +37,10 @@ export function RegisterForm() {
+     );
+   }
+ 
++  const next = async () => {
++    if (await trigger(['email', 'username'])) setStep(2);
++  };
++
+   return (
+     <form
+       className="form"
+@@ -47,76 +54,94 @@ export function RegisterForm() {
+       )}
+       noValidate
+     >
+-      <Field
+-        id="email"
+-        type="email"
+-        label={ru.register.email}
+-        autoComplete="email"
+-        error={errors.email?.message}
+-        {...register('email', {
+-          required: 'Укажите почту',
+-          pattern: { value: EMAIL_PATTERN, message: 'Некорректный адрес почты' },
+-        })}
+-      />
+-      <Field
+-        id="username"
+-        label={ru.register.username}
+-        autoComplete="username"
+-        error={errors.username?.message}
+-        {...register('username', {
+-          required: 'Укажите имя',
+-          pattern: {
+-            value: USERNAME_PATTERN,
+-            message: 'Имя: от 3 до 20 символов, латиница, цифры, _ и -',
+-          },
+-        })}
+-      />
+-      <PasswordField
+-        id="password"
+-        label={ru.register.password}
+-        autoComplete="new-password"
+-        error={errors.password?.message}
+-        {...register('password', {
+-          required: 'Укажите пароль',
+-          pattern: {
+-            value: PASSWORD_PATTERN,
+-            message: 'Пароль: от 8 до 64 символов, обязательно буквы и цифры',
+-          },
+-        })}
+-      />
+-      <PasswordField
+-        id="passwordRepeat"
+-        label={ru.common.passwordRepeat}
+-        autoComplete="new-password"
+-        error={errors.passwordRepeat?.message}
+-        {...register('passwordRepeat', {
+-          required: 'Повторите пароль',
+-          validate: (value) => value === getValues('password') || 'Пароли не совпадают',
+-        })}
+-      />
++      <p className="form-step">
++        {ru.register.step} {step} / 2
++      </p>
+ 
+-      <label className="checkbox">
+-        <input
+-          type="checkbox"
+-          {...register('consent', { required: 'Нужно согласие на обработку данных' })}
+-        />
+-        <span>
+-          {ru.register.consent} <Link to="/privacy">{ru.register.privacyLink}</Link>
+-        </span>
+-      </label>
+-      {errors.consent && <span className="field__error">{errors.consent.message}</span>}
++      {step === 1 ? (
++        <>
++          <Field
++            id="email"
++            type="email"
++            label={ru.register.email}
++            autoComplete="email"
++            error={errors.email?.message}
++            {...register('email', {
++              required: 'Укажите почту',
++              pattern: { value: EMAIL_PATTERN, message: 'Некорректный адрес почты' },
++            })}
++          />
++          <Field
++            id="username"
++            label={ru.register.username}
++            autoComplete="username"
++            error={errors.username?.message}
++            {...register('username', {
++              required: 'Укажите имя',
++              pattern: {
++                value: USERNAME_PATTERN,
++                message: 'Имя: от 3 до 20 символов, латиница, цифры, _ и -',
++              },
++            })}
++          />
++          <button className="button" type="button" onClick={next}>
++            {ru.register.continue}
++          </button>
++        </>
++      ) : (
++        <>
++          <PasswordField
++            id="password"
++            label={ru.register.password}
++            autoComplete="new-password"
++            error={errors.password?.message}
++            {...register('password', {
++              required: 'Укажите пароль',
++              pattern: {
++                value: PASSWORD_PATTERN,
++                message: 'Пароль: от 8 до 64 символов, обязательно буквы и цифры',
++              },
++            })}
++          />
++          <p className="field__hint">{ru.register.passwordHint}</p>
++          <PasswordField
++            id="passwordRepeat"
++            label={ru.common.passwordRepeat}
++            autoComplete="new-password"
++            error={errors.passwordRepeat?.message}
++            {...register('passwordRepeat', {
++              required: 'Повторите пароль',
++              validate: (value) => value === getValues('password') || 'Пароли не совпадают',
++            })}
++          />
+ 
+-      {registerMutation.isError && <Alert>{errorMessage(registerMutation.error)}</Alert>}
++          <label className="checkbox">
++            <input
++              type="checkbox"
++              {...register('consent', { required: 'Нужно согласие на обработку данных' })}
++            />
++            <span>
++              {ru.register.consent} <Link to="/privacy">{ru.register.privacyLink}</Link>
++            </span>
++          </label>
++          {errors.consent && <span className="field__error">{errors.consent.message}</span>}
+ 
+-      <button className="button" type="submit" disabled={registerMutation.isPending}>
+-        {registerMutation.isPending ? ru.common.loading : ru.register.submit}
+-      </button>
++          {registerMutation.isError && <Alert>{errorMessage(registerMutation.error)}</Alert>}
+ 
+-      <div className="auth-links">
+-        <span>
+-          {ru.register.haveAccount} <Link to="/login">{ru.register.login}</Link>
+-        </span>
+-      </div>
++          <div className="actions">
++            <button className="button" type="submit" disabled={registerMutation.isPending}>
++              {registerMutation.isPending ? ru.common.loading : ru.register.submit}
++            </button>
++            <button
++              className="button button--ghost"
++              type="button"
++              onClick={() => setStep(1)}
++            >
++              {ru.register.back}
++            </button>
++          </div>
++        </>
++      )}
+     </form>
+   );
+ }
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -155,6 +155,101 @@ select {
+   font-size: 0.9rem;
+ }
+ 
++.auth-card--invitation {
++  width: min(880px, 100%);
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  gap: 0;
++  padding: 0;
++}
++
++.auth-card__note {
++  display: grid;
++  align-content: space-between;
++  gap: 32px;
++  padding: 32px;
++  background: var(--surface-alt);
++  border-right: 1px solid var(--border);
++}
++
++.auth-card__note-text {
++  max-width: 22ch;
++  margin: 0;
++  font-size: 1.15rem;
++  line-height: 1.4;
++}
++
++.auth-card__note-links {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px 10px;
++  font-size: 0.875rem;
++  color: var(--muted);
++}
++
++.auth-card__note-links a {
++  font-weight: 600;
++  color: var(--text);
++}
++
++.auth-card__sheet {
++  display: grid;
++  gap: 8px;
++  padding: 32px;
++}
++
++.form-step {
++  margin: 0;
++  font-size: 0.75rem;
++  font-weight: 600;
++  letter-spacing: 0.08em;
++  color: var(--muted);
++}
++
++.field__hint {
++  margin: -8px 0 0;
++  font-size: 0.8rem;
++  color: var(--muted);
++}
++
++.auth-stamp {
++  display: grid;
++  gap: 16px;
++  margin-top: 16px;
++  padding: 16px;
++  background: var(--success-bg);
++  border: 1px solid var(--success);
++  border-radius: 10px;
++}
++
++.form-skeleton {
++  display: grid;
++  gap: 16px;
++  margin-top: 16px;
++}
++
++.form-skeleton span {
++  height: 42px;
++  border-radius: 8px;
++  background: var(--surface-alt);
++}
++
++@media (max-width: 760px) {
++  .auth-card--invitation {
++    grid-template-columns: 1fr;
++  }
++
++  .auth-card__note {
++    gap: 16px;
++    padding: 24px;
++    border-right: 0;
++    border-bottom: 1px solid var(--border);
++  }
++
++  .auth-card__sheet {
++    padding: 24px;
++  }
++}
++
+ .form {
+   display: grid;
+   gap: 16px;
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -22,6 +22,7 @@ export const ru = {
+   login: {
+     title: 'Вход',
+     subtitle: 'Почта или имя и пароль',
++    tagline: 'Ваш стол ждёт.',
+     login: 'Почта или имя',
+     submit: 'Войти',
+     noAccount: 'Нет аккаунта?',
+@@ -31,6 +32,11 @@ export const ru = {
+   register: {
+     title: 'Регистрация',
+     subtitle: 'Подтверждение почты обязательно',
++    tagline: 'Почта подтверждается письмом: без неё вход недоступен.',
++    step: 'Шаг',
++    continue: 'Продолжить',
++    back: 'Назад',
++    passwordHint: 'От 8 до 64 символов, обязательно буквы и цифры',
+     email: 'Почта',
+     username: 'Имя (3–20 символов, латиница, цифры, _ и -)',
+     password: 'Пароль (от 8 символов, буквы и цифры)',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -24,6 +24,7 @@ export const en = {
+   login: {
+     title: 'Sign in',
+     subtitle: 'Email or username and password',
++    tagline: 'Your table is waiting.',
+     login: 'Email or username',
+     submit: 'Sign in',
+     noAccount: 'No account?',
+@@ -33,6 +34,11 @@ export const en = {
+   register: {
+     title: 'Sign up',
+     subtitle: 'Email confirmation is required',
++    tagline: 'We confirm your email with a letter: signing in is blocked until then.',
++    step: 'Step',
++    continue: 'Continue',
++    back: 'Back',
++    passwordHint: '8–64 characters, letters and digits required',
+     email: 'Email',
+     username: 'Username (3–20 characters, Latin letters, digits, _ and -)',
+     password: 'Password (8+ characters, letters and digits)',
+```
+
+### `docs/auth-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,17 @@
++# Дизайн публичных экранов: жанр «приглашение»
++
++## Решение
++
++Вход и регистрация больше не используют ту же центрированную карточку, что forgot/reset/при confirmation. Введено состояние `variant="invitation"` у `AuthCard`: слева «записка клуба» (бренд, одна фраза, навигация), справа бумажный бланк с полями. Обычный `variant="card"` остаётся для остальных публичных страниц, чтобы не ломать их за один шаг.
++
++## Вход
++
++Левая колонка держит бренд, фразу «Ваш стол ждёт» и путь «Нет аккаунта? → Регистрация». Правая — одно действие «Войти» и «Забыли пароль?» под кнопкой. Пока проверяется сессия, показывается скелет бланка, а не пустой `PageLoader`: экран сохраняет контекст.
++
++## Регистрация
++
++Реальный двухшаговый бланк: шаг 1 — почта и имя, шаг 2 — пароль, повтор и согласие. Индикатор «Шаг 1 / 2» несёт информацию о последовательности, поэтому это не декоративный kicker. Правило пароля показано под полем до ввода. Успех — «штамп» внутри того же бланка с явным переходом «Ко входу», а не подмена всего экрана зелёным уведомлением.
++
++## Проверка
++
++Скриншоты входа и регистрации на 1440×900 и 390×844 на моканных ответах API; `pnpm lint`, `typecheck`, `test`, `build`, `impeccable detect`, `changes.md`.
+```
+
 ## 2026-11-30 — Главная в режиме «доска» и новый шелл
 
 Главная собрана из героя, бумажного ледгера, сгруппированных маршрутов и свёрнутых сессий; в шапке добавлена крошка, латунное подчёркивание активного раздела и меню пользователя с выходом.

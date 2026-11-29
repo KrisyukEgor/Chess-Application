@@ -48,9 +48,6 @@ export function LoginForm() {
 
       <div className="auth-links">
         <Link to="/forgot-password">{ru.login.forgot}</Link>
-        <span>
-          {ru.login.noAccount} <Link to="/register">{ru.login.register}</Link>
-        </span>
       </div>
     </form>
   );

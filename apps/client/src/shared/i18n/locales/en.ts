@@ -24,6 +24,7 @@ export const en = {
   login: {
     title: 'Sign in',
     subtitle: 'Email or username and password',
+    tagline: 'Your table is waiting.',
     login: 'Email or username',
     submit: 'Sign in',
     noAccount: 'No account?',
@@ -33,6 +34,11 @@ export const en = {
   register: {
     title: 'Sign up',
     subtitle: 'Email confirmation is required',
+    tagline: 'We confirm your email with a letter: signing in is blocked until then.',
+    step: 'Step',
+    continue: 'Continue',
+    back: 'Back',
+    passwordHint: '8–64 characters, letters and digits required',
     email: 'Email',
     username: 'Username (3–20 characters, Latin letters, digits, _ and -)',
     password: 'Password (8+ characters, letters and digits)',
