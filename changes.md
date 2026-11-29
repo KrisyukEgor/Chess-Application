@@ -1,5 +1,4133 @@
 # Changes
 
+## 2026-11-30 — Друзья, история, админка и комнаты: оставшиеся экраны
+
+Три агента параллельно переработали друзей, историю и админку; хаб комнат и сессии доведены вручную. Добавлены тесты журнала и единый дизайн-документ.
+
+### `apps/client/package.json` — изменён
+
+```diff
+@@ -7,7 +7,7 @@
+     "dev": "vite",
+     "build": "tsc -b && vite build",
+     "typecheck": "tsc --noEmit -p tsconfig.json",
+-    "test": "node --test src/entities/game/model/board-view.test.ts src/entities/game/model/rtt.test.ts src/entities/game/model/premove.test.ts src/entities/game/model/notation.test.ts",
++    "test": "node --test src/entities/game/model/board-view.test.ts src/entities/game/model/rtt.test.ts src/entities/game/model/premove.test.ts src/entities/game/model/notation.test.ts src/features/history/model/journal.test.ts",
+     "preview": "vite preview",
+     "clean": "rimraf dist"
+   },
+```
+
+### `apps/client/src/features/admin/ui/AdminPanel.tsx` — изменён
+
+```diff
+@@ -20,6 +20,8 @@ type SettingsForm = {
+ };
+ 
+ type PendingAction = 'block' | 'unblock' | 'logout';
++type Pending = { id: string; username: string; action: PendingAction };
++type Period = '7' | '30' | '90' | 'custom';
+ 
+ const AUDIT_ACTIONS: Record<string, string> = {
+   block: ru.admin.block,
+@@ -27,12 +29,24 @@ const AUDIT_ACTIONS: Record<string, string> = {
+   logout: ru.admin.logout,
+ };
+ 
++function ZoneError({ message, onRetry }: { message: string; onRetry: () => void }) {
++  return (
++    <div className="admin-ledger-error" role="alert">
++      <span>{message}</span>
++      <button className="button button--ghost button--small" type="button" onClick={onRetry}>
++        {ru.admin.retry}
++      </button>
++    </div>
++  );
++}
++
+ export function AdminPanel() {
+   const { data: user } = useSession();
++  const [tab, setTab] = useState<'users' | 'audit'>('users');
+   const [reason, setReason] = useState('');
+   const [page, setPage] = useState(1);
+-  const [confirm, setConfirm] = useState<{ id: string; action: PendingAction } | null>(null);
+-  const [period, setPeriod] = useState<'7' | '30' | '90' | 'custom'>('7');
++  const [confirm, setConfirm] = useState<Pending | null>(null);
++  const [period, setPeriod] = useState<Period>('7');
+   const [from, setFrom] = useState('');
+   const [to, setTo] = useState('');
+   const users = useAdminUsers({ page });
+@@ -58,251 +72,338 @@ export function AdminPanel() {
+     return <p className="alert alert--error">{ru.admin.forbidden}</p>;
+   }
+ 
++  const periodName =
++    period === 'custom'
++      ? from && to
++        ? `${from} — ${to}`
++        : ru.admin.periodDays(7)
++      : ru.admin.periodDays(Number(period));
++  const needsReason = confirm?.action === 'block' || confirm?.action === 'unblock';
+   const actionPending =
+     actions.block.isPending || actions.unblock.isPending || actions.logout.isPending;
++  const actionError = actions.block.error || actions.unblock.error || actions.logout.error;
++  const saveSettings = handleSubmit((values) => actions.settings.mutate(values));
++
++  const runAction = (target: Pending) => {
++    const input = { id: target.id, reason: target.action === 'logout' ? '' : reason.trim() };
++    const done = { onSuccess: () => setConfirm(null) };
++    if (target.action === 'block') actions.block.mutate(input, done);
++    else if (target.action === 'unblock') actions.unblock.mutate(input, done);
++    else actions.logout.mutate(input, done);
++  };
++
++  const skeletonRows = (
++    <>
++      <div className="skeleton-row" aria-hidden="true">
++        <span />
++        <span />
++        <span />
++      </div>
++      <div className="skeleton-row" aria-hidden="true">
++        <span />
++        <span />
++        <span />
++      </div>
++      <div className="skeleton-row" aria-hidden="true">
++        <span />
++        <span />
++        <span />
++      </div>
++    </>
++  );
++
++  const emptyJournal = (
++    <div className="admin-ledger-empty">
++      <p>{ru.admin.emptyFor(periodName)}</p>
++      {period !== '30' && (
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={() => setPeriod('30')}
++        >
++          {ru.admin.periodDays(30)}
++        </button>
++      )}
++    </div>
++  );
+ 
+   return (
+-    <div className="admin">
+-      <section className="panel">
+-        <h2 className="panel__title">{ru.admin.users}</h2>
+-        <label className="field">
+-          <span className="field__label">{ru.admin.reason}</span>
+-          <input
+-            className="field__input"
+-            value={reason}
+-            onChange={(event) => setReason(event.target.value)}
+-            maxLength={500}
+-          />
+-        </label>
+-        <p className="room-hint">{ru.admin.reasonHint}</p>
+-        {(actions.block.error || actions.unblock.error || actions.logout.error) && (
+-          <p className="alert alert--error" role="alert">
+-            {ru.common.unknownError}
+-          </p>
+-        )}
+-        {users.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-        {users.error && (
+-          <p className="alert alert--error" role="alert">
+-            {ru.common.unknownError}
+-          </p>
+-        )}
+-        {users.data?.items.length === 0 && <p className="room-hint">{ru.admin.empty}</p>}
+-        {users.data?.items.map((item) => {
+-          const isConfirming = confirm?.id === item.id;
+-          const confirmLabel =
+-            confirm?.action === 'block'
+-              ? ru.admin.block
+-              : confirm?.action === 'unblock'
+-                ? ru.admin.unblock
+-                : ru.admin.logout;
+-          return (
+-            <div className="friend-row" key={item.id}>
+-              <span className="friend-row__name">{item.username}</span>
+-              <span className="friend-row__status">
+-                {item.active ? ru.admin.active : ru.admin.blocked}
+-              </span>
+-              {isConfirming && confirm ? (
+-                <div className="actions">
+-                  <p className="room-hint">
+-                    {confirmLabel}: {item.username}
+-                  </p>
+-                  <button
+-                    className="button button--danger button--small"
+-                    type="button"
+-                    disabled={!reason || actionPending}
+-                    onClick={() => {
+-                      if (confirm.action === 'block') {
+-                        actions.block.mutate({ id: item.id, reason });
+-                      } else if (confirm.action === 'unblock') {
+-                        actions.unblock.mutate({ id: item.id, reason });
+-                      } else {
+-                        actions.logout.mutate({ id: item.id, reason });
+-                      }
+-                      setConfirm(null);
+-                    }}
+-                  >
+-                    {ru.game.confirm}
+-                  </button>
+-                  <button
+-                    className="button button--ghost button--small"
+-                    type="button"
+-                    onClick={() => setConfirm(null)}
+-                  >
+-                    {ru.friends.cancel}
+-                  </button>
+-                </div>
++    <div className="admin-ledger">
++      <section className="admin-ledger-summary" aria-label={ru.admin.stats}>
++        <div className="admin-ledger-summary__cell admin-ledger-summary__cell--period">
++          <span className="admin-ledger-summary__label">{ru.admin.period}</span>
++          <select
++            className="field__input admin-ledger-summary__select"
++            aria-label={ru.admin.period}
++            value={period}
++            onChange={(event) => setPeriod(event.target.value as Period)}
++          >
++            <option value="7">{ru.admin.periodDays(7)}</option>
++            <option value="30">{ru.admin.periodDays(30)}</option>
++            <option value="90">{ru.admin.periodDays(90)}</option>
++            <option value="custom">{ru.admin.customPeriod}</option>
++          </select>
++          {period === 'custom' && (
++            <div className="admin-ledger-summary__dates">
++              <input
++                className="field__input"
++                type="date"
++                aria-label={ru.admin.from}
++                value={from}
++                onChange={(event) => setFrom(event.target.value)}
++              />
++              <span aria-hidden="true">—</span>
++              <input
++                className="field__input"
++                type="date"
++                aria-label={ru.admin.to}
++                value={to}
++                onChange={(event) => setTo(event.target.value)}
++              />
++            </div>
++          )}
++        </div>
++        {(
++          [
++            [ru.admin.registrations, stats.data?.registrations],
++            [ru.profile.games, stats.data?.games],
++            [ru.admin.blocked, stats.data?.blocked],
++          ] as const
++        ).map(([label, value]) => (
++          <div className="admin-ledger-summary__cell" key={label}>
++            <span className="admin-ledger-summary__label">{label}</span>
++            <strong className="admin-ledger-summary__value tnum">
++              {stats.isLoading ? (
++                <span className="admin-ledger-skeleton" aria-hidden="true" />
++              ) : customIncomplete || value === undefined ? (
++                '—'
+               ) : (
+-                <div className="actions">
++                value
++              )}
++            </strong>
++          </div>
++        ))}
++      </section>
++      {customIncomplete && <p className="room-hint">{ru.admin.periodHint}</p>}
++      {stats.error && (
++        <ZoneError message={ru.admin.statsError} onRetry={() => void stats.refetch()} />
++      )}
++
++      <div className="admin-ledger-canvas">
++        <section className="admin-ledger-journal">
++          <div className="admin-tabs" role="tablist" aria-label={ru.admin.journal}>
++            <button
++              className={`admin-tabs__tab${tab === 'users' ? ' admin-tabs__tab--active' : ''}`}
++              id="admin-tab-users"
++              type="button"
++              role="tab"
++              aria-selected={tab === 'users'}
++              aria-controls="admin-panel-users"
++              onClick={() => setTab('users')}
++            >
++              {ru.admin.users}
++            </button>
++            <button
++              className={`admin-tabs__tab${tab === 'audit' ? ' admin-tabs__tab--active' : ''}`}
++              id="admin-tab-audit"
++              type="button"
++              role="tab"
++              aria-selected={tab === 'audit'}
++              aria-controls="admin-panel-audit"
++              onClick={() => setTab('audit')}
++            >
++              {ru.admin.audit}
++            </button>
++          </div>
++
++          <div className="confirm-bar">
++            <span className="confirm-bar__label">
++              {actionError ? (
++                <span className="confirm-bar__error">
++                  {ru.admin.actionError}{' '}
+                   <button
+                     className="button button--ghost button--small"
+                     type="button"
+-                    disabled={!reason}
+-                    onClick={() => setConfirm({ id: item.id, action: item.active ? 'block' : 'unblock' })}
++                    disabled={!confirm || actionPending}
++                    onClick={() => confirm && runAction(confirm)}
+                   >
+-                    {item.active ? ru.admin.block : ru.admin.unblock}
++                    {ru.admin.retry}
+                   </button>
+-                  <button
+-                    className="button button--ghost button--small"
+-                    type="button"
+-                    disabled={!reason}
+-                    onClick={() => setConfirm({ id: item.id, action: 'logout' })}
++                </span>
++              ) : confirm ? (
++                `${AUDIT_ACTIONS[confirm.action]}: ${confirm.username}`
++              ) : (
++                ru.admin.confirmHint
++              )}
++            </span>
++            <input
++              className="field__input confirm-bar__reason"
++              aria-label={ru.admin.reason}
++              placeholder={ru.admin.reason}
++              value={reason}
++              onChange={(event) => setReason(event.target.value)}
++              maxLength={500}
++            />
++            <button
++              className="button button--danger button--small"
++              type="button"
++              disabled={!confirm || actionPending || (needsReason && !reason.trim())}
++              onClick={() => confirm && runAction(confirm)}
++            >
++              {ru.game.confirm}
++            </button>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={!confirm || actionPending}
++              onClick={() => setConfirm(null)}
++            >
++              {ru.friends.cancel}
++            </button>
++          </div>
++
++          {tab === 'users' ? (
++            <div className="admin-ledger-table" id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
++              <div className="admin-ledger-head">
++                <span>{ru.admin.player}</span>
++                <span>{ru.admin.status}</span>
++                <span>{ru.admin.actionLabel}</span>
++              </div>
++              {users.isLoading && skeletonRows}
++              {users.error && (
++                <ZoneError message={ru.admin.usersError} onRetry={() => void users.refetch()} />
++              )}
++              {users.data?.items.length === 0 && emptyJournal}
++              {users.data?.items.map((item) => (
++                <div className="admin-ledger-row" key={item.id}>
++                  <span className="admin-ledger-row__player">{item.username}</span>
++                  <span
++                    className={`admin-ledger-row__status${item.active ? '' : ' admin-ledger-row__status--blocked'}`}
+                   >
+-                    {ru.admin.logout}
+-                  </button>
++                    {item.active ? ru.admin.active : ru.admin.blocked}
++                  </span>
++                  <span className="admin-ledger-row__actions">
++                    <button
++                      className="button button--ghost button--small"
++                      type="button"
++                      onClick={() =>
++                        setConfirm({
++                          id: item.id,
++                          username: item.username,
++                          action: item.active ? 'block' : 'unblock',
++                        })
++                      }
++                    >
++                      {item.active ? ru.admin.block : ru.admin.unblock}
++                    </button>
++                    <button
++                      className="button button--ghost button--small"
++                      type="button"
++                      onClick={() =>
++                        setConfirm({ id: item.id, username: item.username, action: 'logout' })
++                      }
++                    >
++                      {ru.admin.logout}
++                    </button>
++                  </span>
+                 </div>
++              ))}
++              <div className="admin-ledger-pager">
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  disabled={page <= 1}
++                  onClick={() => {
++                    setPage((value) => value - 1);
++                    setConfirm(null);
++                  }}
++                >
++                  {ru.history.prev}
++                </button>
++                <span className="tnum">
++                  {page} / {users.data?.pages ?? page} · {users.data?.total ?? 0}
++                </span>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  disabled={!users.data || page >= users.data.pages}
++                  onClick={() => {
++                    setPage((value) => value + 1);
++                    setConfirm(null);
++                  }}
++                >
++                  {ru.history.next}
++                </button>
++              </div>
++            </div>
++          ) : (
++            <div className="admin-ledger-table" id="admin-panel-audit" role="tabpanel" aria-labelledby="admin-tab-audit">
++              <div className="admin-ledger-head admin-ledger-head--audit">
++                <span>{ru.admin.date}</span>
++                <span>{ru.admin.actionLabel}</span>
++                <span>{ru.admin.details}</span>
++              </div>
++              {audit.isLoading && skeletonRows}
++              {audit.error && (
++                <ZoneError message={ru.admin.auditError} onRetry={() => void audit.refetch()} />
+               )}
++              {audit.data?.length === 0 && emptyJournal}
++              {audit.data?.map((entry) => (
++                <div className="admin-ledger-row admin-ledger-row--audit" key={entry.id}>
++                  <time className="admin-ledger-row__date tnum">
++                    {entry.createdAt.slice(0, 16).replace('T', ' ')}
++                  </time>
++                  <span>{AUDIT_ACTIONS[entry.action] ?? entry.action}</span>
++                  <span className="admin-ledger-row__details">
++                    {entry.actorId} → {entry.targetId ?? '—'}
++                    {entry.reason ? ` · ${ru.admin.reason}: ${entry.reason}` : ''}
++                  </span>
++                </div>
++              ))}
+             </div>
+-          );
+-        })}
+-        <div className="actions">
+-          <button
+-            className="button button--ghost button--small"
+-            type="button"
+-            disabled={page <= 1}
+-            onClick={() => {
+-              setPage((value) => value - 1);
+-              setConfirm(null);
+-            }}
+-          >
+-            {ru.history.prev}
+-          </button>
+-          <span className="friend-row__status" style={{ fontVariantNumeric: 'tabular-nums' }}>
+-            {page} / {users.data?.pages ?? page} · {users.data?.total ?? 0}
+-          </span>
+-          <button
+-            className="button button--ghost button--small"
+-            type="button"
+-            disabled={!users.data || page >= users.data.pages}
+-            onClick={() => {
+-              setPage((value) => value + 1);
+-              setConfirm(null);
+-            }}
+-          >
+-            {ru.history.next}
+-          </button>
+-        </div>
+-      </section>
++          )}
++        </section>
+ 
+-      <section className="panel">
+-        <h2 className="panel__title">{ru.admin.settings}</h2>
+-        {settings.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-        {settings.error && (
+-          <p className="alert alert--error" role="alert">
+-            {ru.common.unknownError}
+-          </p>
+-        )}
+-        {settings.data && (
+-          <form
+-            className="form"
+-            onSubmit={handleSubmit((values) => actions.settings.mutate(values))}
+-          >
+-            {(['maxObservers', 'roomTtlMinutes', 'notificationRetentionDays', 'mailDailyLimit'] as const).map(
+-              (key) => (
++        <section className="admin-ledger-sheet">
++          <h2 className="panel__title">{ru.admin.settings}</h2>
++          {settings.isLoading && (
++            <div className="skeleton-row" aria-hidden="true">
++              <span />
++              <span />
++              <span />
++            </div>
++          )}
++          {settings.error && (
++            <ZoneError message={ru.admin.settingsLoadError} onRetry={() => void settings.refetch()} />
++          )}
++          {settings.data && (
++            <form className="form" onSubmit={saveSettings}>
++              {(
++                [
++                  'maxObservers',
++                  'roomTtlMinutes',
++                  'notificationRetentionDays',
++                  'mailDailyLimit',
++                ] as const
++              ).map((key) => (
+                 <label className="field" key={key}>
+                   <span className="field__label">{ru.admin.settingKeys[key]}</span>
+-                  <input
+-                    className="field__input"
+-                    type="number"
+-                    {...register(key, { valueAsNumber: true })}
+-                  />
++                  <input className="field__input" type="number" {...register(key, { valueAsNumber: true })} />
+                 </label>
+-              ),
+-            )}
+-            <button className="button" type="submit" disabled={actions.settings.isPending}>
+-              {ru.profile.save}
+-            </button>
+-          </form>
+-        )}
+-        {actions.settings.isSuccess && (
+-          <p className="alert alert--success">{ru.profile.saved}</p>
+-        )}
+-        {actions.settings.error && (
+-          <p className="alert alert--error" role="alert">
+-            {ru.common.unknownError}
+-          </p>
+-        )}
+-      </section>
+-
+-      <section className="panel">
+-        <h2 className="panel__title">{ru.admin.stats}</h2>
+-        <div className="filter-form">
+-          <label className="field">
+-            <span className="field__label">{ru.admin.period}</span>
+-            <select
+-              className="field__input"
+-              value={period}
+-              onChange={(event) => setPeriod(event.target.value as typeof period)}
+-            >
+-              <option value="7">{ru.admin.periodDays(7)}</option>
+-              <option value="30">{ru.admin.periodDays(30)}</option>
+-              <option value="90">{ru.admin.periodDays(90)}</option>
+-              <option value="custom">{ru.admin.customPeriod}</option>
+-            </select>
+-          </label>
+-          {period === 'custom' && (
+-            <>
+-              <label className="field">
+-                <span className="field__label">{ru.admin.from}</span>
+-                <input
+-                  className="field__input"
+-                  type="date"
+-                  value={from}
+-                  onChange={(event) => setFrom(event.target.value)}
+-                />
+-              </label>
+-              <label className="field">
+-                <span className="field__label">{ru.admin.to}</span>
+-                <input
+-                  className="field__input"
+-                  type="date"
+-                  value={to}
+-                  onChange={(event) => setTo(event.target.value)}
+-                />
+-              </label>
+-            </>
++              ))}
++              <button className="button" type="submit" disabled={actions.settings.isPending}>
++                {ru.profile.save}
++              </button>
++            </form>
+           )}
+-        </div>
+-        {customIncomplete && <p className="room-hint">{ru.admin.periodHint}</p>}
+-        {stats.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-        {stats.error && (
+-          <p className="alert alert--error" role="alert">
+-            {ru.common.unknownError}
+-          </p>
+-        )}
+-        {!customIncomplete && stats.data && (
+-          <dl className="profile">
+-            <dt>{ru.admin.registrations}</dt>
+-            <dd>{stats.data.registrations}</dd>
+-            <dt>{ru.profile.games}</dt>
+-            <dd>{stats.data.games}</dd>
+-            <dt>{ru.admin.blocked}</dt>
+-            <dd>{stats.data.blocked}</dd>
+-          </dl>
+-        )}
+-      </section>
+-
+-      <section className="panel">
+-        <h2 className="panel__title">{ru.admin.audit}</h2>
+-        {audit.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-        {audit.error && (
+-          <p className="alert alert--error" role="alert">
+-            {ru.common.unknownError}
+-          </p>
+-        )}
+-        {audit.data?.length === 0 && <p className="room-hint">{ru.admin.empty}</p>}
+-        {audit.data?.map((entry) => (
+-          <div className="history-item" key={entry.id}>
+-            <span className="history-item__date" style={{ fontVariantNumeric: 'tabular-nums' }}>
+-              {entry.createdAt.slice(0, 16).replace('T', ' ')}
+-            </span>
+-            <span>{AUDIT_ACTIONS[entry.action] ?? entry.action}</span>
+-            <span className="history-item__meta">
+-              {entry.actorId} → {entry.targetId ?? '—'}
+-              {entry.reason ? ` · ${ru.admin.reason}: ${entry.reason}` : ''}
+-            </span>
+-          </div>
+-        ))}
+-      </section>
++          {actions.settings.isSuccess && (
++            <p className="alert alert--success">{ru.profile.saved}</p>
++          )}
++          {actions.settings.error && (
++            <ZoneError message={ru.admin.settingsError} onRetry={() => void saveSettings()} />
++          )}
++        </section>
++      </div>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/features/friends/ui/FriendsPanel.tsx` — изменён
+
+```diff
+@@ -1,372 +1,213 @@
++import type { FriendInvitationDto, FriendRequestDto } from '@chess/shared';
+ import { useState } from 'react';
+ import { useNavigate } from 'react-router-dom';
+ 
+-import { useSession } from '@/entities/user';
+ import {
+   useFriendActions,
+-  useFriendGames,
+   useFriends,
+-  useFriendSearch,
+   useInvitationActions,
+   useInvitations,
+   useRequests,
+ } from '@/features/friends/model/use-friends';
+ import { ru } from '@/shared/i18n';
+ 
+-type Tab = 'friends' | 'search' | 'requests' | 'invitations';
++import { ClubList } from './ClubList';
++import { InviteForm } from './InviteForm';
++import { SearchPanel } from './SearchPanel';
+ 
+-const TABS: { key: Tab; label: string }[] = [
+-  { key: 'friends', label: ru.friends.list },
+-  { key: 'search', label: ru.friends.search },
+-  { key: 'requests', label: ru.friends.requests },
+-  { key: 'invitations', label: ru.friends.invitations },
+-];
++type Section = 'door' | 'club' | 'awaiting' | 'closed';
++type InviteTarget = { id: string; username: string };
++
++type DoorEntry =
++  | { kind: 'request'; due: string; request: FriendRequestDto }
++  | { kind: 'invitation'; due: string; invitation: FriendInvitationDto };
+ 
+ export function FriendsPanel() {
+-  const [tab, setTab] = useState<Tab>('friends');
+-  const [query, setQuery] = useState('');
+-  const [selected, setSelected] = useState<string | null>(null);
+-  const [invitee, setInvitee] = useState('');
+-  const [inviteColor, setInviteColor] = useState<'w' | 'b'>('w');
+-  const [minutes, setMinutes] = useState(5);
+-  const [increment, setIncrement] = useState(3);
+-  const navigate = useNavigate();
+-  const { data: user } = useSession();
++  const [section, setSection] = useState<Section>('door');
++  const [inviteTarget, setInviteTarget] = useState<InviteTarget | null>(null);
++  const [searchOpen, setSearchOpen] = useState(false);
++
+   const friends = useFriends();
+   const incoming = useRequests('incoming');
+   const outgoing = useRequests('outgoing');
+-  const search = useFriendSearch(query);
+-  const games = useFriendGames(selected);
+-  const actions = useFriendActions();
+   const incomingInvites = useInvitations('incoming');
+   const outgoingInvites = useInvitations('outgoing');
+-  const inviteActions = useInvitationActions();
+ 
+-  return (
+-    <div className="friends">
+-      <div className="actions" role="tablist" aria-label={ru.friends.title}>
+-        {TABS.map(({ key, label }) => (
+-          <button
+-            key={key}
+-            id={`tab-${key}`}
+-            className={tab === key ? 'button' : 'button button--ghost'}
+-            type="button"
+-            role="tab"
+-            aria-selected={tab === key}
+-            aria-controls={`panel-${key}`}
+-            onClick={() => setTab(key)}
+-          >
+-            {label}
+-          </button>
+-        ))}
+-      </div>
++  const doorCount = (incoming.data?.length ?? 0) + (incomingInvites.data?.length ?? 0);
++  const clubCount = friends.data?.items.length ?? 0;
++  const awaitingCount = (outgoing.data?.length ?? 0) + (outgoingInvites.data?.length ?? 0);
++  const loaded = Boolean(
++    friends.data && incoming.data && outgoing.data && incomingInvites.data && outgoingInvites.data,
++  );
++  const isEmpty = loaded && !doorCount && !clubCount && !awaitingCount;
++  const loading =
++    friends.isLoading ||
++    incoming.isLoading ||
++    outgoing.isLoading ||
++    incomingInvites.isLoading ||
++    outgoingInvites.isLoading;
++  const error =
++    friends.error || incoming.error || outgoing.error || incomingInvites.error || outgoingInvites.error;
+ 
+-      {tab === 'friends' && (
+-        <div
+-          className="friend-list"
+-          id="panel-friends"
+-          role="tabpanel"
+-          aria-labelledby="tab-friends"
+-        >
+-          {friends.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-          {friends.error && (
+-            <p className="alert alert--error" role="alert">
+-              {ru.common.unknownError}
+-            </p>
+-          )}
+-          {friends.data?.items.length === 0 && (
+-            <div className="panel">
+-              <h3 className="panel__title">{ru.friends.list}</h3>
+-              <p className="room-hint">
+-                {ru.friends.empty}. {ru.friends.emptyHint}
+-              </p>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                onClick={() => setTab('search')}
+-              >
+-                {ru.friends.search}
+-              </button>
+-            </div>
+-          )}
+-          {friends.data?.items.map((friend) => (
+-            <div className="friend-row" key={friend.id}>
+-              <span className="friend-row__name">{friend.username}</span>
+-              <span className={`friend-row__status${friend.online ? ' friend-row__status--on' : ''}`}>
+-                {friend.inGame ? ru.friends.inGame : friend.online ? ru.friends.online : ru.friends.offline}
+-              </span>
+-              <div className="actions">
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  onClick={() => setSelected(friend.id)}
+-                >
+-                  {ru.friends.games}
+-                </button>
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  onClick={() => actions.block.mutate(friend.id)}
+-                >
+-                  {ru.friends.block}
+-                </button>
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  onClick={() => actions.remove.mutate(friend.id)}
+-                >
+-                  {ru.friends.remove}
+-                </button>
+-              </div>
+-            </div>
++  // The longer a note waits, the higher it sits in the queue.
++  const doorEntries: DoorEntry[] = [
++    ...(incoming.data ?? []).map((request): DoorEntry => ({
++      kind: 'request',
++      due: request.createdAt,
++      request,
++    })),
++    ...(incomingInvites.data ?? []).map((invitation): DoorEntry => ({
++      kind: 'invitation',
++      due: invitation.expiresAt ?? invitation.createdAt,
++      invitation,
++    })),
++  ].sort((a, b) => a.due.localeCompare(b.due));
++
++  const sections: { key: Section; label: string; count: number | null }[] = [
++    { key: 'door', label: ru.friends.atDoor, count: doorCount },
++    { key: 'club', label: ru.friends.clubList, count: clubCount },
++    { key: 'awaiting', label: ru.friends.awaiting, count: awaitingCount },
++    { key: 'closed', label: ru.friends.closedList, count: null },
++  ];
++
++  return (
++    <div className="friends club-book">
++      {!isEmpty && (
++        <nav className="club-toc" aria-label={ru.friends.bookTitle}>
++          {sections.map((item) => (
++            <button
++              key={item.key}
++              className="club-toc__item"
++              type="button"
++              aria-current={section === item.key ? 'location' : undefined}
++              aria-controls={`club-${item.key}`}
++              onClick={() => setSection(item.key)}
++            >
++              <span>{item.label}</span>
++              <span className="club-toc__count tnum">{item.count ?? '—'}</span>
++            </button>
+           ))}
+-          {selected && (
+-            <div className="panel">
+-              <h3 className="panel__title">{ru.friends.friendGames}</h3>
+-              {games.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-              {games.error && (
+-                <p className="alert alert--error" role="alert">
+-                  {ru.common.unknownError}
+-                </p>
+-              )}
+-              {games.data?.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
+-              {games.data?.map((game) => (
+-                <div key={game.id} className="history-item">
+-                  <span className="history-item__date">{game.startedAt?.slice(0, 10)}</span>
+-                  <span className="history-item__result">{ru.history[game.result]}</span>
+-                  <span className="history-item__meta">{game.category ?? '—'}</span>
+-                </div>
+-              ))}
+-            </div>
+-          )}
+-        </div>
++        </nav>
++      )}
++
++      {loading && <p className="page-loader">{ru.common.loading}</p>}
++      {error && (
++        <p className="alert alert--error" role="alert">
++          {ru.common.unknownError}
++        </p>
+       )}
+ 
+-      {tab === 'search' && (
+-        <div className="panel" id="panel-search" role="tabpanel" aria-labelledby="tab-search">
+-          <label className="field">
+-            <span className="field__label">{ru.friends.search}</span>
+-            <input
+-              className="field__input"
+-              value={query}
+-              onChange={(event) => setQuery(event.target.value)}
++      {isEmpty ? (
++        <div className="club-empty">
++          <h2 className="club-empty__title">{ru.friends.emptyBookTitle}</h2>
++          <p className="club-empty__text">{ru.friends.emptyBookHint}</p>
++          <button className="button" type="button" onClick={() => setSearchOpen(true)}>
++            {ru.friends.findPlayer}
++          </button>
++        </div>
++      ) : (
++        <>
++          {section === 'door' && <DoorSection entries={doorEntries} />}
++          {section === 'club' && (
++            <ClubList
++              friends={friends.data?.items ?? []}
++              onInvite={setInviteTarget}
++              onFind={() => setSearchOpen(true)}
+             />
+-          </label>
+-          {query.length >= 2 && search.isLoading && (
+-            <p className="page-loader">{ru.common.loading}</p>
+           )}
+-          {query.length >= 2 && search.error && (
+-            <p className="alert alert--error" role="alert">
+-              {ru.common.unknownError}
+-            </p>
++          {section === 'awaiting' && (
++            <AwaitingSection
++              requests={outgoing.data ?? []}
++              invitations={outgoingInvites.data ?? []}
++            />
+           )}
+-          {search.data?.items.map((item) => (
+-            <div className="friend-row" key={item.id}>
+-              <span className="friend-row__name">{item.username}</span>
+-              <span className="friend-row__status">
+-                {item.online ? ru.friends.online : ru.friends.offline}
+-              </span>
+-              <button
+-                className="button button--small"
+-                type="button"
+-                disabled={item.id === user?.id}
+-                onClick={() => actions.send.mutate(item.id)}
+-              >
+-                {ru.friends.add}
+-              </button>
+-            </div>
+-          ))}
+-          {(query.length < 2 || search.data?.items.length === 0) && (
+-            <div>
+-              <p className="room-hint">{ru.friends.emptyHint}</p>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                onClick={() => {
+-                  setQuery('');
+-                  setTab('friends');
+-                }}
+-              >
+-                {ru.friends.list}
+-              </button>
+-            </div>
++          {section === 'closed' && (
++            <section className="club-section" id="club-closed" aria-label={ru.friends.closedList}>
++              <h2 className="panel__title">{ru.friends.closedList}</h2>
++              <p className="room-hint">{ru.friends.closedHint}</p>
++            </section>
+           )}
+-        </div>
++        </>
+       )}
+ 
+-      {tab === 'requests' && (
+-        <div className="panel" id="panel-requests" role="tabpanel" aria-labelledby="tab-requests">
+-          {(incoming.isLoading || outgoing.isLoading) && (
+-            <p className="page-loader">{ru.common.loading}</p>
+-          )}
+-          {(incoming.error || outgoing.error) && (
+-            <p className="alert alert--error" role="alert">
+-              {ru.common.unknownError}
+-            </p>
+-          )}
+-          <h3 className="panel__title">{ru.friends.incoming}</h3>
+-          {incoming.data?.map((request) => (
+-            <div className="friend-row" key={request.id}>
+-              <span className="friend-row__name">
+-                {request.requesterName ?? request.requesterId}
+-              </span>
+-              <div className="actions">
++      {searchOpen && (
++        <SearchPanel onClose={() => setSearchOpen(false)} onInvite={setInviteTarget} />
++      )}
++      {inviteTarget && (
++        <InviteForm
++          key={inviteTarget.id}
++          target={inviteTarget}
++          friends={friends.data?.items ?? []}
++          onClose={() => setInviteTarget(null)}
++        />
++      )}
++    </div>
++  );
++}
++
++function DoorSection({ entries }: { entries: DoorEntry[] }) {
++  const navigate = useNavigate();
++  const requestActions = useFriendActions();
++  const inviteActions = useInvitationActions();
++
++  return (
++    <section className="club-section" id="club-door" aria-label={ru.friends.atDoor}>
++      <h2 className="panel__title">{ru.friends.atDoor}</h2>
++      {entries.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
++      <div className="club-notes">
++        {entries.map((entry) =>
++          entry.kind === 'request' ? (
++            <article className="notice notice--held club-note" key={`request-${entry.request.id}`}>
++              <div className="club-note__head">
++                <span className="club-note__name">
++                  {entry.request.requesterName ?? entry.request.requesterId}
++                </span>
++                <span className="club-note__kind">{ru.friends.requestLabel}</span>
++                <span className="club-note__when tnum">{entry.request.createdAt.slice(0, 10)}</span>
++              </div>
++              <div className="club-note__actions">
+                 <button
+                   className="button button--small"
+                   type="button"
+-                  onClick={() => actions.answer.mutate({ id: request.id, action: 'accept' })}
++                  onClick={() =>
++                    requestActions.answer.mutate({ id: entry.request.id, action: 'accept' })
++                  }
+                 >
+                   {ru.friends.accept}
+                 </button>
+                 <button
+                   className="button button--ghost button--small"
+                   type="button"
+-                  onClick={() => actions.answer.mutate({ id: request.id, action: 'decline' })}
++                  onClick={() =>
++                    requestActions.answer.mutate({ id: entry.request.id, action: 'decline' })
++                  }
+                 >
+                   {ru.friends.decline}
+                 </button>
+               </div>
+-            </div>
+-          ))}
+-          <h3 className="panel__title">{ru.friends.outgoing}</h3>
+-          {outgoing.data?.map((request) => (
+-            <div className="friend-row" key={request.id}>
+-              <span className="friend-row__name">
+-                {request.addresseeName ?? request.addresseeId}
+-              </span>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                onClick={() => actions.answer.mutate({ id: request.id, action: 'cancel' })}
+-              >
+-                {ru.friends.cancel}
+-              </button>
+-            </div>
+-          ))}
+-          {incoming.data?.length === 0 && outgoing.data?.length === 0 && (
+-            <div>
+-              <p className="room-hint">{ru.friends.emptyRequests}</p>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                onClick={() => setTab('invitations')}
+-              >
+-                {ru.friends.invitations}
+-              </button>
+-            </div>
+-          )}
+-        </div>
+-      )}
+-
+-      {tab === 'invitations' && (
+-        <div
+-          className="panel"
+-          id="panel-invitations"
+-          role="tabpanel"
+-          aria-labelledby="tab-invitations"
+-        >
+-          <h3 className="panel__title">{ru.friends.inviteTitle}</h3>
+-          <div className="invite-form">
+-            <label className="field">
+-              <span className="field__label">{ru.friends.list}</span>
+-              <select
+-                className="field__input"
+-                value={invitee}
+-                onChange={(event) => setInvitee(event.target.value)}
+-              >
+-                <option value="">—</option>
+-                {friends.data?.items.map((friend) => (
+-                  <option key={friend.id} value={friend.id}>
+-                    {friend.username}
+-                  </option>
+-                ))}
+-              </select>
+-            </label>
+-            <label className="field">
+-              <span className="field__label">{ru.room.color}</span>
+-              <select
+-                className="field__input"
+-                value={inviteColor}
+-                onChange={(event) => setInviteColor(event.target.value as 'w' | 'b')}
+-              >
+-                <option value="w">{ru.room.white}</option>
+-                <option value="b">{ru.room.black}</option>
+-              </select>
+-            </label>
+-            <label className="field">
+-              <span className="field__label">{ru.room.minutes}</span>
+-              <input
+-                className="field__input"
+-                type="number"
+-                min={1}
+-                max={180}
+-                value={minutes}
+-                onChange={(event) => setMinutes(Number(event.target.value))}
+-              />
+-            </label>
+-            <label className="field">
+-              <span className="field__label">{ru.room.increment}</span>
+-              <input
+-                className="field__input"
+-                type="number"
+-                min={0}
+-                max={60}
+-                value={increment}
+-                onChange={(event) => setIncrement(Number(event.target.value))}
+-              />
+-            </label>
+-            <button
+-              className="button"
+-              type="button"
+-              disabled={!invitee || inviteActions.send.isPending}
+-              onClick={() =>
+-                inviteActions.send.mutate({
+-                  userId: invitee,
+-                  color: inviteColor,
+-                  timeControl: { minutes, incrementSeconds: increment },
+-                })
+-              }
++            </article>
++          ) : (
++            <article
++              className="notice notice--held club-note"
++              key={`invitation-${entry.invitation.id}`}
+             >
+-              {ru.friends.invite}
+-            </button>
+-          </div>
+-          {inviteActions.send.isSuccess && (
+-            <p className="alert alert--success">{ru.friends.inviteSent}</p>
+-          )}
+-          {inviteActions.send.error && (
+-            <p className="alert alert--error" role="alert">
+-              {ru.common.unknownError}
+-            </p>
+-          )}
+-
+-          {(incomingInvites.isLoading || outgoingInvites.isLoading) && (
+-            <p className="page-loader">{ru.common.loading}</p>
+-          )}
+-          {(incomingInvites.error || outgoingInvites.error) && (
+-            <p className="alert alert--error" role="alert">
+-              {ru.common.unknownError}
+-            </p>
+-          )}
+-          <h3 className="panel__title">{ru.friends.incoming}</h3>
+-          {incomingInvites.data?.map((invite) => (
+-            <div className="friend-row" key={invite.id}>
+-              <span className="friend-row__name">
+-                {invite.inviterName ?? invite.inviterId}
+-              </span>
+-              <span
+-                className="friend-row__status"
+-                style={{ fontVariantNumeric: 'tabular-nums' }}
+-              >
+-                {ru.room.minutes}: {invite.timeControlMinutes ?? '—'} · {ru.room.increment}:{' '}
+-                {invite.timeControlIncrementSeconds ?? '—'}
+-              </span>
+-              <div className="actions">
++              <div className="club-note__head">
++                <span className="club-note__name">
++                  {entry.invitation.inviterName ?? entry.invitation.inviterId}
++                </span>
++                <span className="club-note__kind">{ru.friends.invitationLabel}</span>
++                <span className="club-note__when tnum">
++                  {ru.room.minutes} {entry.invitation.timeControlMinutes ?? '—'} · {ru.room.increment}{' '}
++                  {entry.invitation.timeControlIncrementSeconds ?? '—'}
++                </span>
++              </div>
++              <div className="club-note__actions">
+                 <button
+                   className="button button--small"
+                   type="button"
+                   onClick={() =>
+                     inviteActions.answer.mutate(
+-                      { id: invite.id, action: 'accept' },
++                      { id: entry.invitation.id, action: 'accept' },
+                       {
+                         onSuccess: (accepted) => {
+                           if (accepted.roomId) navigate(`/room/${accepted.roomId}`);
+@@ -375,60 +216,75 @@ export function FriendsPanel() {
+                     )
+                   }
+                 >
+-                  {ru.friends.acceptInvite}
++                  {ru.friends.acceptInviteAndEnter}
+                 </button>
+                 <button
+                   className="button button--ghost button--small"
+                   type="button"
+                   onClick={() =>
+-                    inviteActions.answer.mutate({ id: invite.id, action: 'decline' })
++                    inviteActions.answer.mutate({ id: entry.invitation.id, action: 'decline' })
+                   }
+                 >
+-                  {ru.friends.declineInvite}
++                  {ru.friends.decline}
+                 </button>
+               </div>
+-            </div>
+-          ))}
++            </article>
++          ),
++        )}
++      </div>
++    </section>
++  );
++}
+ 
+-          <h3 className="panel__title">{ru.friends.outgoing}</h3>
+-          {outgoingInvites.data?.map((invite) => (
+-            <div className="friend-row" key={invite.id}>
+-              <span className="friend-row__name">
+-                {invite.inviteeName ?? invite.inviteeId}
+-              </span>
+-              <span
+-                className="friend-row__status"
+-                style={{ fontVariantNumeric: 'tabular-nums' }}
+-              >
+-                {ru.room.minutes}: {invite.timeControlMinutes ?? '—'} · {ru.room.increment}:{' '}
+-                {invite.timeControlIncrementSeconds ?? '—'} ·{' '}
+-                {invite.expiresAt.slice(0, 16).replace('T', ' ')}
+-              </span>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                onClick={() =>
+-                  inviteActions.answer.mutate({ id: invite.id, action: 'cancel' })
+-                }
+-              >
+-                {ru.friends.cancelInvite}
+-              </button>
+-            </div>
+-          ))}
+-          {incomingInvites.data?.length === 0 && outgoingInvites.data?.length === 0 && (
+-            <div>
+-              <p className="room-hint">{ru.friends.emptyInvitations}</p>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                onClick={() => setTab('friends')}
+-              >
+-                {ru.friends.list}
+-              </button>
++function AwaitingSection({
++  requests,
++  invitations,
++}: {
++  requests: FriendRequestDto[];
++  invitations: FriendInvitationDto[];
++}) {
++  const requestActions = useFriendActions();
++  const inviteActions = useInvitationActions();
++
++  const rows = [
++    ...requests.map((request) => ({
++      id: `request-${request.id}`,
++      name: request.addresseeName ?? request.addresseeId,
++      kind: ru.friends.requestLabel,
++      when: request.createdAt.slice(0, 10),
++      cancelLabel: ru.friends.cancel,
++      cancel: () => requestActions.answer.mutate({ id: request.id, action: 'cancel' }),
++    })),
++    ...invitations.map((invite) => ({
++      id: `invitation-${invite.id}`,
++      name: invite.inviteeName ?? invite.inviteeId,
++      kind: ru.friends.invitationLabel,
++      when: `${ru.room.minutes} ${invite.timeControlMinutes ?? '—'} · ${ru.room.increment} ${invite.timeControlIncrementSeconds ?? '—'} · ${invite.expiresAt.slice(0, 16).replace('T', ' ')}`,
++      cancelLabel: ru.friends.cancelInvite,
++      cancel: () => inviteActions.answer.mutate({ id: invite.id, action: 'cancel' }),
++    })),
++  ];
++
++  return (
++    <section className="club-section" id="club-awaiting" aria-label={ru.friends.awaiting}>
++      <h2 className="panel__title">{ru.friends.awaiting}</h2>
++      {rows.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
++      <div className="club-register">
++        {rows.map((row) => (
++          <div className="friend-entry friend-entry--plain" key={row.id}>
++            <div className="friend-entry__row">
++              <span className="friend-entry__name-text">{row.name}</span>
++              <span className="friend-entry__kind">{row.kind}</span>
++              <span className="friend-entry__when tnum">{row.when}</span>
++              <div className="friend-entry__actions">
++                <button className="button button--ghost button--small" type="button" onClick={row.cancel}>
++                  {row.cancelLabel}
++                </button>
++              </div>
+             </div>
+-          )}
+-        </div>
+-      )}
+-    </div>
++          </div>
++        ))}
++      </div>
++    </section>
+   );
+ }
+```
+
+### `apps/client/src/features/friends/ui/ClubList.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,108 @@
++import type { FriendSummaryDto } from '@chess/shared';
++import { useState } from 'react';
++
++import { useFriendActions, useFriendGames } from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++type Props = {
++  friends: FriendSummaryDto[];
++  onInvite: (target: { id: string; username: string }) => void;
++  onFind: () => void;
++};
++
++export function ClubList({ friends, onInvite, onFind }: Props) {
++  const [expanded, setExpanded] = useState<string | null>(null);
++  const games = useFriendGames(expanded);
++  const actions = useFriendActions();
++
++  return (
++    <section className="club-section" id="club-club" aria-label={ru.friends.clubList}>
++      <h2 className="panel__title">{ru.friends.clubList}</h2>
++      {friends.length === 0 && (
++        <div className="club-empty club-empty--inline">
++          <p className="club-empty__text">{ru.friends.emptyHint}</p>
++          <button className="button button--ghost button--small" type="button" onClick={onFind}>
++            {ru.friends.findPlayer}
++          </button>
++        </div>
++      )}
++      <div className="club-register">
++        {friends.map((friend) => {
++          const presence = friend.inGame ? 'game' : friend.online ? 'on' : 'off';
++          const presenceLabel = friend.inGame
++            ? ru.friends.inGame
++            : friend.online
++              ? ru.friends.online
++              : ru.friends.offline;
++          const isOpen = expanded === friend.id;
++
++          return (
++            <div className="friend-entry" key={friend.id}>
++              <div className="friend-entry__row">
++                <button
++                  className="friend-entry__name"
++                  type="button"
++                  aria-expanded={isOpen}
++                  aria-controls={`games-${friend.id}`}
++                  onClick={() => setExpanded(isOpen ? null : friend.id)}
++                >
++                  {friend.username}
++                </button>
++                <span className={`friend-entry__presence friend-entry__presence--${presence}`}>
++                  <span className="friend-entry__dot" aria-hidden="true" />
++                  {presenceLabel}
++                </span>
++                <div className="friend-entry__actions">
++                  <button
++                    className="button button--ghost button--small"
++                    type="button"
++                    onClick={() => actions.remove.mutate(friend.id)}
++                  >
++                    {ru.friends.remove}
++                  </button>
++                  <button
++                    className="button button--ghost button--small"
++                    type="button"
++                    onClick={() => actions.block.mutate(friend.id)}
++                  >
++                    {ru.friends.block}
++                  </button>
++                </div>
++              </div>
++              {isOpen && (
++                <div className="friend-entry__detail" id={`games-${friend.id}`}>
++                  <div className="friend-entry__detail-head">
++                    <button
++                      className="button button--small"
++                      type="button"
++                      onClick={() => onInvite(friend)}
++                    >
++                      {ru.friends.invite}
++                    </button>
++                    <span className="friend-entry__detail-label">{ru.friends.friendGames}</span>
++                  </div>
++                  {games.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++                  {games.error && (
++                    <p className="alert alert--error" role="alert">
++                      {ru.common.unknownError}
++                    </p>
++                  )}
++                  {games.data?.length === 0 && <p className="room-hint">{ru.friends.noGames}</p>}
++                  {games.data?.map((game) => (
++                    <div className="friend-entry-game" key={game.id}>
++                      <span className="friend-entry-game__date tnum">
++                        {game.startedAt?.slice(0, 10)}
++                      </span>
++                      <span>{ru.history[game.result]}</span>
++                      <span className="friend-entry-game__meta">{game.category ?? '—'}</span>
++                    </div>
++                  ))}
++                </div>
++              )}
++            </div>
++          );
++        })}
++      </div>
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/InviteForm.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,103 @@
++import type { FriendSummaryDto } from '@chess/shared';
++import { useState } from 'react';
++
++import { useInvitationActions } from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++type Props = {
++  target: { id: string; username: string };
++  friends: FriendSummaryDto[];
++  onClose: () => void;
++};
++
++export function InviteForm({ target, friends, onClose }: Props) {
++  const [invitee, setInvitee] = useState(target.id);
++  const [color, setColor] = useState<'w' | 'b'>('w');
++  const [minutes, setMinutes] = useState(5);
++  const [increment, setIncrement] = useState(3);
++  const send = useInvitationActions().send;
++
++  return (
++    <section className="panel club-invite" aria-label={ru.friends.inviteTitle}>
++      <div className="club-invite__head">
++        <h2 className="panel__title">{ru.friends.inviteTitle}</h2>
++        <button className="button button--ghost button--small" type="button" onClick={onClose}>
++          {ru.common.dismiss}
++        </button>
++      </div>
++      <form
++        className="invite-form"
++        onSubmit={(event) => {
++          event.preventDefault();
++          if (!invitee) return;
++          send.mutate({
++            userId: invitee,
++            color,
++            timeControl: { minutes, incrementSeconds: increment },
++          });
++        }}
++      >
++        <label className="field">
++          <span className="field__label">{ru.friends.clubList}</span>
++          <select
++            className="field__input"
++            value={invitee}
++            onChange={(event) => setInvitee(event.target.value)}
++          >
++            <option value="">—</option>
++            {!friends.some((friend) => friend.id === target.id) && (
++              <option value={target.id}>{target.username}</option>
++            )}
++            {friends.map((friend) => (
++              <option key={friend.id} value={friend.id}>
++                {friend.username}
++              </option>
++            ))}
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.room.color}</span>
++          <select
++            className="field__input"
++            value={color}
++            onChange={(event) => setColor(event.target.value as 'w' | 'b')}
++          >
++            <option value="w">{ru.room.white}</option>
++            <option value="b">{ru.room.black}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.room.minutes}</span>
++          <input
++            className="field__input tnum"
++            type="number"
++            min={1}
++            max={180}
++            value={minutes}
++            onChange={(event) => setMinutes(Number(event.target.value))}
++          />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.room.increment}</span>
++          <input
++            className="field__input tnum"
++            type="number"
++            min={0}
++            max={60}
++            value={increment}
++            onChange={(event) => setIncrement(Number(event.target.value))}
++          />
++        </label>
++        <button className="button" type="submit" disabled={!invitee || send.isPending}>
++          {ru.friends.invite}
++        </button>
++      </form>
++      {send.isSuccess && <p className="alert alert--success">{ru.friends.inviteSent}</p>}
++      {send.error && (
++        <p className="alert alert--error" role="alert">
++          {ru.common.unknownError}
++        </p>
++      )}
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/SearchPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,77 @@
++import { useState } from 'react';
++
++import { useSession } from '@/entities/user';
++import { useFriendActions, useFriendSearch } from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++type Props = {
++  onClose: () => void;
++  onInvite: (target: { id: string; username: string }) => void;
++};
++
++export function SearchPanel({ onClose, onInvite }: Props) {
++  const [query, setQuery] = useState('');
++  const { data: user } = useSession();
++  const search = useFriendSearch(query);
++  const actions = useFriendActions();
++  const started = query.length >= 2;
++
++  return (
++    <section className="panel club-search" aria-label={ru.friends.search}>
++      <div className="club-search__head">
++        <h2 className="panel__title">{ru.friends.findPlayer}</h2>
++        <button className="button button--ghost button--small" type="button" onClick={onClose}>
++          {ru.common.dismiss}
++        </button>
++      </div>
++      <label className="field">
++        <span className="field__label">{ru.friends.search}</span>
++        <input
++          autoFocus
++          className="field__input"
++          value={query}
++          onChange={(event) => setQuery(event.target.value)}
++        />
++      </label>
++      {!started && <p className="room-hint">{ru.friends.searchHint}</p>}
++      {started && search.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++      {started && search.error && (
++        <p className="alert alert--error" role="alert">
++          {ru.common.unknownError}
++        </p>
++      )}
++      {started && search.data?.items.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
++      <div className="club-register">
++        {search.data?.items.map((item) => (
++          <div className="friend-entry friend-entry--plain" key={item.id}>
++            <div className="friend-entry__row">
++              <span className="friend-entry__name-text">{item.username}</span>
++              <span className="friend-entry__presence">
++                <span className="friend-entry__dot" aria-hidden="true" />
++                {item.online ? ru.friends.online : ru.friends.offline}
++              </span>
++              <div className="friend-entry__actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  disabled={item.id === user?.id}
++                  onClick={() => actions.send.mutate(item.id)}
++                >
++                  {ru.friends.add}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  disabled={item.id === user?.id}
++                  onClick={() => onInvite(item)}
++                >
++                  {ru.friends.invite}
++                </button>
++              </div>
++            </div>
++          </div>
++        ))}
++      </div>
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/history/index.ts` — изменён
+
+```diff
+@@ -1,3 +1,4 @@
++export * from './model/journal';
+ export * from './model/use-history';
+ export * from './ui/HistoryList';
+ export * from './ui/HistoryViewer';
+```
+
+### `apps/client/src/features/history/model/journal.ts` — новый файл
+
+```diff
+@@ -0,0 +1,68 @@
++import type { GameHistoryItemDto } from '@chess/shared';
++
++import type { HistoryListParams } from '@/entities/history';
++
++export function parseListParams(search: string): HistoryListParams {
++  const source = new URLSearchParams(search);
++  const params: HistoryListParams = {};
++  const page = Number(source.get('page'));
++  if (Number.isInteger(page) && page > 1) params.page = page;
++
++  const result = source.get('result');
++  if (result === 'win' || result === 'loss' || result === 'draw') params.result = result;
++
++  const category = source.get('category');
++  if (category === 'bullet' || category === 'blitz' || category === 'rapid') params.category = category;
++
++  const color = source.get('color');
++  if (color === 'w' || color === 'b') params.color = color;
++
++  for (const key of ['opponent', 'from', 'to'] as const) {
++    const value = source.get(key);
++    if (value) params[key] = value;
++  }
++  return params;
++}
++
++export function serializeListParams(params: HistoryListParams): string {
++  const search = new URLSearchParams();
++  for (const [key, value] of Object.entries(params)) {
++    if (value !== undefined && value !== '' && !(key === 'page' && value === 1)) {
++      search.set(key, String(value));
++    }
++  }
++  return search.toString();
++}
++
++export interface MonthGroup {
++  key: string;
++  label: string;
++  items: GameHistoryItemDto[];
++}
++
++export function groupByMonth(
++  items: GameHistoryItemDto[],
++  locale: string,
++  undatedLabel: string,
++): MonthGroup[] {
++  const groups: MonthGroup[] = [];
++  for (const item of items) {
++    const key = item.startedAt?.slice(0, 7) ?? '';
++    let group = groups.find((entry) => entry.key === key);
++    if (!group) {
++      const label = key
++        ? new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(
++            new Date(`${key}-01T00:00:00`),
++          )
++        : undatedLabel;
++      group = { key, label, items: [] };
++      groups.push(group);
++    }
++    group.items.push(item);
++  }
++  return groups;
++}
++
++export function shortDate(iso?: string): string {
++  return iso ? iso.slice(5, 10).replace('-', '.') : '—';
++}
+```
+
+### `apps/client/src/features/history/model/journal.test.ts` — новый файл
+
+```diff
+@@ -0,0 +1,49 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++
++import type { GameHistoryItemDto } from '@chess/shared';
++
++import { groupByMonth, parseListParams, serializeListParams, shortDate } from './journal.ts';
++
++function item(id: string, startedAt?: string): GameHistoryItemDto {
++  return {
++    id,
++    whitePlayerId: 'w',
++    winner: 'w',
++    result: 'win',
++    myColor: 'w',
++    isImported: false,
++    plies: 0,
++    startedAt,
++  };
++}
++
++test('URL-параметры журнала фильтруют неизвестные значения и сохраняют страницу', () => {
++  const parsed = parseListParams('page=3&result=win&category=blitz&color=b&from=2026-01-01&junk=1');
++  assert.deepEqual(parsed, {
++    page: 3,
++    result: 'win',
++    category: 'blitz',
++    color: 'b',
++    from: '2026-01-01',
++  });
++  assert.equal(serializeListParams(parsed), 'page=3&result=win&category=blitz&color=b&from=2026-01-01');
++  assert.equal(serializeListParams(parseListParams('page=1&result=draw&result=win')), 'result=draw');
++});
++
++test('записи группируются по месяцам в порядке появления, без даты — отдельной группой', () => {
++  const groups = groupByMonth(
++    [item('a', '2026-03-14T10:00:00Z'), item('b'), item('c', '2026-03-02T10:00:00Z')],
++    'ru-RU',
++    'Без даты',
++  );
++  assert.deepEqual(
++    groups.map((group) => [group.label, group.items.map((entry) => entry.id)]),
++    [
++      ['март 2026 г.', ['a', 'c']],
++      ['Без даты', ['b']],
++    ],
++  );
++  assert.equal(shortDate('2026-03-14T10:00:00Z'), '03.14');
++  assert.equal(shortDate(), '—');
++});
+```
+
+### `apps/client/src/features/history/model/use-history.ts` — изменён
+
+```diff
+@@ -1,4 +1,4 @@
+-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+ 
+ import {
+   getGameHistory,
+@@ -17,6 +17,15 @@ export function useHistory(params: HistoryListParams) {
+   });
+ }
+ 
++export function useHistoryPages(params: HistoryListParams) {
++  return useInfiniteQuery({
++    queryKey: [...historyKey(params), 'pages'],
++    queryFn: ({ pageParam }) => getHistory({ ...params, page: pageParam }),
++    initialPageParam: 1,
++    getNextPageParam: (last) => (last.page < last.pages ? last.page + 1 : undefined),
++  });
++}
++
+ export function useGameHistory(id: string) {
+   return useQuery({
+     queryKey: gameHistoryKey(id),
+```
+
+### `apps/client/src/features/history/ui/HistoryList.tsx` — изменён
+
+```diff
+@@ -1,10 +1,17 @@
+-import { useState } from 'react';
++import type { GameHistoryItemDto } from '@chess/shared';
++import { useEffect, useMemo, useRef, useState } from 'react';
+ import { useForm } from 'react-hook-form';
+-import { Link } from 'react-router-dom';
++import { Link, useSearchParams } from 'react-router-dom';
+ 
+ import { exportAllPgn, type HistoryListParams } from '@/entities/history';
+-import { useHistory, useImportPgn } from '@/features/history/model/use-history';
+-import { ru } from '@/shared/i18n';
++import {
++  groupByMonth,
++  parseListParams,
++  serializeListParams,
++  shortDate,
++} from '@/features/history/model/journal';
++import { useHistoryPages, useImportPgn } from '@/features/history/model/use-history';
++import { getLocale, ru } from '@/shared/i18n';
+ 
+ type Filters = {
+   result: '' | 'win' | 'loss' | 'draw';
+@@ -15,6 +22,19 @@ type Filters = {
+   to: string;
+ };
+ 
++type FilterKey = Exclude<keyof HistoryListParams, 'page'>;
++
++function toFilters(params: HistoryListParams): Filters {
++  return {
++    result: params.result ?? '',
++    category: params.category ?? '',
++    color: params.color ?? '',
++    opponent: params.opponent ?? '',
++    from: params.from ?? '',
++    to: params.to ?? '',
++  };
++}
++
+ function download(text: string, name: string): void {
+   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+   const anchor = document.createElement('a');
+@@ -24,194 +44,300 @@ function download(text: string, name: string): void {
+   URL.revokeObjectURL(url);
+ }
+ 
++function opponentName(game: GameHistoryItemDto): string {
++  return game.myColor === 'w'
++    ? (game.blackName ?? game.blackPlayerId ?? '—')
++    : (game.whiteName ?? game.whitePlayerId ?? '—');
++}
++
+ export function HistoryList() {
+-  const [params, setParams] = useState<HistoryListParams>({ page: 1 });
+-  const { register, handleSubmit, reset } = useForm<Filters>({
+-    defaultValues: {
+-      result: '',
+-      category: '',
+-      color: '',
+-      opponent: '',
+-      from: '',
+-      to: '',
+-    },
+-  });
+-  const { data, isLoading, error } = useHistory(params);
++  const [searchParams, setSearchParams] = useSearchParams();
++  const search = searchParams.toString();
++  const params = useMemo(() => parseListParams(search), [search]);
++  const page = params.page ?? 1;
++  const { register, handleSubmit, reset } = useForm<Filters>({ defaultValues: toFilters(params) });
++  const list = useHistoryPages(params);
+   const importing = useImportPgn();
+   const [pgn, setPgn] = useState('');
+   const [exportError, setExportError] = useState('');
++  const filtersRef = useRef<HTMLDetailsElement>(null);
++  const importRef = useRef<HTMLDetailsElement>(null);
++
++  useEffect(() => reset(toFilters(params)), [params, reset]);
++
++  const { data, hasNextPage, isFetchingNextPage, isLoading, error, fetchNextPage } = list;
++  useEffect(() => {
++    if (data && hasNextPage && !isFetchingNextPage && data.pages.length < page) {
++      void fetchNextPage();
++    }
++  }, [data, hasNextPage, isFetchingNextPage, fetchNextPage, page]);
+ 
+   const apply = handleSubmit((values) => {
+-    setParams({
+-      page: 1,
+-      result: values.result || undefined,
+-      category: values.category || undefined,
+-      color: values.color || undefined,
+-      opponent: values.opponent || undefined,
+-      from: values.from || undefined,
+-      to: values.to || undefined,
+-    });
++    setSearchParams(
++      serializeListParams({
++        ...params,
++        page: 1,
++        result: values.result || undefined,
++        category: values.category || undefined,
++        color: values.color || undefined,
++        opponent: values.opponent || undefined,
++        from: values.from || undefined,
++        to: values.to || undefined,
++      }),
++    );
++    if (filtersRef.current) filtersRef.current.open = false;
+   });
+ 
+-  return (
+-    <div className="history">
+-      <form className="filter-form" onSubmit={apply}>
+-        <label className="field">
+-          <span className="field__label">{ru.history.result}</span>
+-          <select className="field__input" {...register('result')}>
+-            <option value="">{ru.history.all}</option>
+-            <option value="win">{ru.history.win}</option>
+-            <option value="loss">{ru.history.loss}</option>
+-            <option value="draw">{ru.history.draw}</option>
+-          </select>
+-        </label>
+-        <label className="field">
+-          <span className="field__label">{ru.history.category}</span>
+-          <select className="field__input" {...register('category')}>
+-            <option value="">{ru.history.all}</option>
+-            <option value="bullet">Bullet</option>
+-            <option value="blitz">Blitz</option>
+-            <option value="rapid">Rapid</option>
+-          </select>
+-        </label>
+-        <label className="field">
+-          <span className="field__label">{ru.history.color}</span>
+-          <select className="field__input" {...register('color')}>
+-            <option value="">{ru.history.all}</option>
+-            <option value="w">{ru.room.white}</option>
+-            <option value="b">{ru.room.black}</option>
+-          </select>
+-        </label>
+-        <label className="field">
+-          <span className="field__label">{ru.history.opponent}</span>
+-          <input className="field__input" {...register('opponent')} />
+-        </label>
+-        <label className="field">
+-          <span className="field__label">{ru.history.from}</span>
+-          <input className="field__input" type="date" {...register('from')} />
+-        </label>
+-        <label className="field">
+-          <span className="field__label">{ru.history.to}</span>
+-          <input className="field__input" type="date" {...register('to')} />
+-        </label>
+-        <div className="actions">
+-          <button className="button" type="submit">
+-            {ru.history.apply}
+-          </button>
+-          <button
+-            className="button button--ghost"
+-            type="button"
+-            onClick={() => {
+-              reset();
+-              setParams({ page: 1 });
+-            }}
+-          >
+-            {ru.history.reset}
+-          </button>
+-          <button
+-            className="button button--ghost"
+-            type="button"
+-            onClick={() =>
+-              exportAllPgn(params)
+-                .then((text) => download(text, 'games.pgn'))
+-                .catch(() => setExportError(ru.common.unknownError))
+-            }
+-          >
+-            {ru.history.exportAll}
+-          </button>
+-        </div>
+-      </form>
++  const removeFilter = (key: FilterKey) => {
++    const next: HistoryListParams = { ...params, page: 1 };
++    delete next[key];
++    setSearchParams(serializeListParams(next));
++  };
+ 
+-      {exportError && <p className="alert alert--error" role="alert">{exportError}</p>}
+-      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-      {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++  const chips: { key: FilterKey; label: string }[] = [];
++  if (params.result) chips.push({ key: 'result', label: ru.history[params.result] });
++  if (params.category) {
++    chips.push({
++      key: 'category',
++      label: `${ru.history.category}: ${ru.profile[params.category]}`,
++    });
++  }
++  if (params.color) {
++    chips.push({
++      key: 'color',
++      label: `${ru.history.color}: ${params.color === 'w' ? ru.room.white : ru.room.black}`,
++    });
++  }
++  if (params.opponent) {
++    chips.push({ key: 'opponent', label: `${ru.history.opponent}: ${params.opponent}` });
++  }
++  if (params.from) chips.push({ key: 'from', label: `${ru.history.from}: ${params.from}` });
++  if (params.to) chips.push({ key: 'to', label: `${ru.history.to}: ${params.to}` });
+ 
+-      {data && (
+-        <>
+-          <div className="history-list">
+-            {data.items.length === 0 && <p className="room-hint">{ru.history.empty}</p>}
+-            {data.items.map((game) => (
+-              <Link className="history-item" key={game.id} to={`/history/${game.id}`}>
+-                <span className="history-item__date">
+-                  {game.startedAt ? game.startedAt.slice(0, 10) : '—'}
+-                </span>
+-                <span className="history-item__side">
+-                  {game.myColor === 'w' ? ru.room.white : ru.room.black}
+-                </span>
+-                <span className="history-item__opponent">
+-                  {game.myColor === 'w'
+-                    ? game.blackName ?? game.blackPlayerId ?? '—'
+-                    : game.whiteName ?? game.whitePlayerId ?? '—'}
+-                </span>
+-                <span className="history-item__result">{ru.history[game.result]}</span>
+-                <span className="history-item__meta">
+-                  {game.category ?? '—'} · {game.plies} {ru.history.plies}
+-                </span>
+-                {game.isImported && <span className="badge">{ru.history.imported}</span>}
+-              </Link>
+-            ))}
+-          </div>
+-          {data.pages > 1 && (
+-            <div className="actions">
++  const items = data?.pages.flatMap((result) => result.items) ?? [];
++  const groups = groupByMonth(
++    items,
++    getLocale() === 'ru' ? 'ru-RU' : 'en-US',
++    ru.history.undated,
++  );
++  const back = serializeListParams(params);
++  const detailPath = (id: string) =>
++    `/history/${id}${back ? `?back=${encodeURIComponent(back)}` : ''}`;
++
++  return (
++    <div className="journal-games-page">
++      <div className="journal-toolbar">
++        <details className="journal-filter" ref={filtersRef}>
++          <summary className="journal-filter__toggle">
++            {ru.history.filters}
++            {chips.length > 0 && <span className="journal-filter__count">{chips.length}</span>}
++          </summary>
++          <form className="journal-filter__form" onSubmit={apply}>
++            <label className="field">
++              <span className="field__label">{ru.history.result}</span>
++              <select className="field__input" {...register('result')}>
++                <option value="">{ru.history.all}</option>
++                <option value="win">{ru.history.win}</option>
++                <option value="loss">{ru.history.loss}</option>
++                <option value="draw">{ru.history.draw}</option>
++              </select>
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.history.category}</span>
++              <select className="field__input" {...register('category')}>
++                <option value="">{ru.history.all}</option>
++                <option value="bullet">{ru.profile.bullet}</option>
++                <option value="blitz">{ru.profile.blitz}</option>
++                <option value="rapid">{ru.profile.rapid}</option>
++              </select>
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.history.color}</span>
++              <select className="field__input" {...register('color')}>
++                <option value="">{ru.history.all}</option>
++                <option value="w">{ru.room.white}</option>
++                <option value="b">{ru.room.black}</option>
++              </select>
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.history.opponent}</span>
++              <input className="field__input" {...register('opponent')} />
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.history.from}</span>
++              <input className="field__input" type="date" {...register('from')} />
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.history.to}</span>
++              <input className="field__input" type="date" {...register('to')} />
++            </label>
++            <div className="actions journal-filter__actions">
++              <button className="button button--small" type="submit">
++                {ru.history.apply}
++              </button>
+               <button
+                 className="button button--ghost button--small"
+                 type="button"
+-                disabled={(params.page ?? 1) === 1}
+-                onClick={() => setParams((current) => ({ ...current, page: (current.page ?? 1) - 1 }))}
++                onClick={() => {
++                  reset(toFilters({}));
++                  setSearchParams('');
++                }}
+               >
+-                {ru.history.prev}
++                {ru.history.reset}
+               </button>
+-              <span className="history-page">
+-                {params.page} / {data.pages}
+-              </span>
+               <button
+                 className="button button--ghost button--small"
+                 type="button"
+-                disabled={(params.page ?? 1) >= data.pages}
+-                onClick={() => setParams((current) => ({ ...current, page: (current.page ?? 1) + 1 }))}
++                onClick={() =>
++                  exportAllPgn(params)
++                    .then((text) => download(text, 'games.pgn'))
++                    .catch(() => setExportError(ru.common.unknownError))
++                }
+               >
+-                {ru.history.next}
++                {ru.history.exportAll}
+               </button>
+             </div>
+-          )}
+-        </>
++          </form>
++        </details>
++
++        <details className="journal-import" ref={importRef}>
++          <summary className="journal-import__toggle">{ru.history.importTitle}</summary>
++          <div className="journal-import__body">
++            <textarea
++              className="field__input journal-import__text"
++              value={pgn}
++              onChange={(event) => setPgn(event.target.value)}
++              placeholder={ru.history.importHint}
++              rows={4}
++            />
++            <input
++              className="field__input"
++              type="file"
++              accept=".pgn,.txt,text/plain"
++              onChange={(event) => {
++                const file = event.target.files?.[0];
++                if (file) void file.text().then(setPgn);
++              }}
++            />
++            <button
++              className="button button--small"
++              type="button"
++              disabled={importing.isPending || !pgn.trim()}
++              onClick={() => importing.mutate(pgn.trim(), { onSuccess: () => setPgn('') })}
++            >
++              {ru.history.import}
++            </button>
++            {importing.data && (
++              <p className="alert alert--success" role="status">
++                {ru.history.importedCount}: {importing.data.imported}
++                {importing.data.errors.length > 0 &&
++                  ` · ${importing.data.errors.map((issue) => `${issue.game}${issue.move ? `:${issue.move}` : ''}`).join(', ')}`}
++              </p>
++            )}
++            {importing.error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++          </div>
++        </details>
++      </div>
++
++      {chips.length > 0 && (
++        <ul className="journal-chips" aria-label={ru.history.appliedFilters}>
++          {chips.map((chip) => (
++            <li key={chip.key}>
++              <button
++                className="journal-chip"
++                type="button"
++                aria-label={`${ru.history.removeFilter}: ${chip.label}`}
++                onClick={() => removeFilter(chip.key)}
++              >
++                {chip.label}
++                <span aria-hidden="true">×</span>
++              </button>
++            </li>
++          ))}
++          <li>
++            <button className="journal-chip journal-chip--reset" type="button" onClick={() => {
++              reset(toFilters({}));
++              setSearchParams('');
++            }}>
++              {ru.history.resetAll}
++            </button>
++          </li>
++        </ul>
+       )}
+ 
+-      <section className="panel">
+-        <h2 className="panel__title">{ru.history.importTitle}</h2>
+-        <textarea
+-          className="field__input history-import"
+-          value={pgn}
+-          onChange={(event) => setPgn(event.target.value)}
+-          placeholder={ru.history.importHint}
+-          rows={6}
+-        />
+-        <input
+-          className="field__input"
+-          type="file"
+-          accept=".pgn,.txt,text/plain"
+-          onChange={(event) => {
+-            const file = event.target.files?.[0];
+-            if (file) void file.text().then(setPgn);
+-          }}
+-        />
+-        <button
+-          className="button"
+-          type="button"
+-          disabled={importing.isPending || !pgn.trim()}
+-          onClick={() => importing.mutate(pgn)}
+-        >
+-          {ru.history.import}
+-        </button>
+-        {importing.data && (
+-          <p className="alert alert--success" role="status">
+-            {ru.history.importedCount}: {importing.data.imported}
+-            {importing.data.errors.length > 0 &&
+-              ` · ${importing.data.errors.map((issue) => `${issue.game}${issue.move ? `:${issue.move}` : ''}`).join(', ')}`}
+-          </p>
+-        )}
+-        {importing.error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
+-      </section>
++      {exportError && <p className="alert alert--error" role="alert">{exportError}</p>}
++      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++      {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++
++      {data && items.length === 0 && !isLoading && (
++        <section className="journal-blank">
++          <h2 className="journal-blank__title">{ru.history.emptyTitle}</h2>
++          <p className="journal-blank__hint">{ru.history.emptyHint}</p>
++          <div className="actions">
++            <Link className="button" to="/room">
++              {ru.history.playGame}
++            </Link>
++            <button
++              className="button button--ghost"
++              type="button"
++              onClick={() => {
++                if (importRef.current) importRef.current.open = true;
++              }}
++            >
++              {ru.history.importTitle}
++            </button>
++          </div>
++        </section>
++      )}
++
++      {data && items.length > 0 && (
++        <div className="journal-games">
++          {groups.map((group) => (
++            <section className="journal-month" key={group.key}>
++              <h2 className="journal-month__label">{group.label}</h2>
++              <div className="journal-month__entries">
++                {group.items.map((game, index) => (
++                  <Link
++                    className={`journal-game journal-game--${game.result}${index === 0 ? ' journal-game--lead' : ''}`}
++                    key={game.id}
++                    to={detailPath(game.id)}
++                  >
++                    <time className="journal-game__date" dateTime={game.startedAt}>
++                      {shortDate(game.startedAt)}
++                    </time>
++                    <span className="journal-game__body">
++                      <span className="journal-game__top">
++                        <strong className="journal-game__opponent">{opponentName(game)}</strong>
++                        <span className={`journal-game__result journal-game__result--${game.result}`}>
++                          {ru.history[game.result]}
++                        </span>
++                      </span>
++                      <span className="journal-game__meta">
++                        {game.myColor === 'w' ? ru.room.white : ru.room.black} ·{' '}
++                        {game.category ? ru.profile[game.category] : '—'} · {game.plies}{' '}
++                        {ru.history.plies}
++                        {game.isImported && (
++                          <span className="journal-game__imported"> · {ru.history.importedNote}</span>
++                        )}
++                      </span>
++                    </span>
++                  </Link>
++                ))}
++              </div>
++            </section>
++          ))}
++          {hasNextPage && (
++            <button
++              className="button button--ghost journal-more"
++              type="button"
++              disabled={isFetchingNextPage}
++              onClick={() => setSearchParams(serializeListParams({ ...params, page: page + 1 }))}
++            >
++              {ru.history.showMore(data.pages[0]?.total ?? 0)}
++            </button>
++          )}
++        </div>
++      )}
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/features/history/ui/HistoryViewer.tsx` — изменён
+
+```diff
+@@ -1,5 +1,6 @@
+ import type { Color, GameHistoryDetailDto } from '@chess/shared';
+ import { useEffect, useState } from 'react';
++import { useNavigate } from 'react-router-dom';
+ 
+ import {
+   formatClock,
+@@ -9,6 +10,8 @@ import {
+   squareName,
+ } from '@/entities/game';
+ import { exportPgn } from '@/entities/history';
++import { parseListParams, serializeListParams } from '@/features/history/model/journal';
++import { useHistory } from '@/features/history/model/use-history';
+ import { getLocale, ru } from '@/shared/i18n';
+ import { Piece } from '@/shared/ui';
+ 
+@@ -39,9 +42,11 @@ function arrowPoint(index: number, flipped: boolean): { x: number; y: number } {
+ 
+ interface HistoryViewerProps {
+   detail: GameHistoryDetailDto;
++  back: string;
+ }
+ 
+-export function HistoryViewer({ detail }: HistoryViewerProps) {
++export function HistoryViewer({ detail, back }: HistoryViewerProps) {
++  const navigate = useNavigate();
+   const [ply, setPly] = useState(detail.state.moves.length);
+   const [flipped, setFlipped] = useState(false);
+   const [playing, setPlaying] = useState(false);
+@@ -52,6 +57,11 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
+   const [arrowFrom, setArrowFrom] = useState<number | null>(null);
+   const [arrow, setArrow] = useState<{ from: number; to: number } | null>(null);
+   const moves = detail.state.moves;
++  const backQuery = serializeListParams(parseListParams(back));
++  const list = useHistory(parseListParams(back));
++  const index = list.data?.items.findIndex((item) => item.id === detail.id) ?? -1;
++  const previous = index > 0 ? list.data?.items[index - 1] : undefined;
++  const next = index >= 0 ? list.data?.items[index + 1] : undefined;
+ 
+   useEffect(() => setPly(moves.length), [detail.id, moves.length]);
+   useEffect(() => {
+@@ -134,6 +144,11 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
+     setArrowFrom(null);
+   };
+ 
++  const goTo = (id?: string) => {
++    if (!id) return;
++    navigate(`/history/${id}${backQuery ? `?back=${encodeURIComponent(backQuery)}` : ''}`);
++  };
++
+   const start = arrow ? arrowPoint(arrow.from, flipped) : null;
+   const end = arrow ? arrowPoint(arrow.to, flipped) : null;
+ 
+@@ -147,20 +162,46 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
+   };
+ 
+   return (
+-    <div className="match-card match-card--live">
+-      <div className="match-board-column">
+-        <div className="clocks">
+-          <div className="clock clock--w">
+-            <span className="clock__swatch" />
+-            <span className="clock__name">{detail.whiteName ?? detail.whitePlayerId}</span>
+-            <span className="clock__time">{formatClock(clockFor('w'))}</span>
+-          </div>
+-          <div className="clock clock--b">
+-            <span className="clock__swatch" />
+-            <span className="clock__name">{detail.blackName ?? detail.blackPlayerId}</span>
+-            <span className="clock__time">{formatClock(clockFor('b'))}</span>
+-          </div>
++    <div className="journal-detail match-card">
++      <div className="journal-detail__head">
++        <div className="journal-detail__headline">
++          <h2 className="journal-detail__title">{ru.history.record}</h2>
++          <p className="journal-detail__meta">
++            <time className="journal-detail__date" dateTime={detail.startedAt}>
++              {detail.startedAt?.slice(0, 10) ?? ru.history.undated}
++            </time>
++            <span className={`journal-detail__result journal-detail__result--${detail.result}`}>
++              {ru.history[detail.result]}
++            </span>
++            <span className="journal-detail__control">
++              {ru.history.timeControl}:{' '}
++              {detail.timeControl
++                ? `${detail.timeControl.minutes}+${detail.timeControl.incrementSeconds}`
++                : '—'}
++            </span>
++          </p>
++        </div>
++        <div className="journal-detail__nav" role="group" aria-label={ru.history.recordNav}>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={!previous}
++            onClick={() => goTo(previous?.id)}
++          >
++            ← {ru.history.prevRecord}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={!next}
++            onClick={() => goTo(next?.id)}
++          >
++            {ru.history.nextRecord} →
++          </button>
+         </div>
++      </div>
++
++      <div className="match-board-column">
+         <div className="match-board-wrap">
+           <div className="match-board" aria-label={ru.game.boardLabel}>
+             {order.map((index) => {
+@@ -210,23 +251,34 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
+                     markerHeight="5"
+                     orient="auto"
+                   >
+-                    <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
++                    <path className="journal-detail__arrow-head" d="M 0 0 L 10 5 L 0 10 z" />
+                   </marker>
+                 </defs>
+                 <line
++                  className="journal-detail__arrow"
+                   x1={start.x}
+                   y1={start.y}
+                   x2={end.x}
+                   y2={end.y}
+-                  stroke="var(--accent)"
+-                  strokeWidth="2.5"
+-                  strokeLinecap="round"
+                   markerEnd="url(#history-arrow-head)"
+                 />
+               </>
+             )}
+           </svg>
+         </div>
++        <p className="journal-detail__final">
++          <span className="journal-detail__final-label">{ru.history.finalTime}</span>
++          <span className="journal-detail__final-clock">
++            <span className="journal-detail__swatch" />
++            {detail.whiteName ?? detail.whitePlayerId}
++            <strong>{formatClock(clockFor('w'))}</strong>
++          </span>
++          <span className="journal-detail__final-clock">
++            <span className="journal-detail__swatch journal-detail__swatch--black" />
++            {detail.blackName ?? detail.blackPlayerId}
++            <strong>{formatClock(clockFor('b'))}</strong>
++          </span>
++        </p>
+         <div className="actions">
+           <button
+             className="button button--ghost button--small"
+@@ -291,7 +343,8 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
+ 
+       <div className="match-panel">
+         <p className="room-hint">
+-          {detail.category ?? '—'} · {detail.startedAt?.slice(0, 10) ?? '—'}
++          {detail.category ? ru.profile[detail.category] : '—'} ·{' '}
++          {detail.startedAt?.slice(0, 10) ?? ru.history.undated}
+         </p>
+         <div className="moves-head">
+           <h3 className="field__label">{ru.game.moves}</h3>
+@@ -312,12 +365,13 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
+             </button>
+           </div>
+         </div>
+-        <ol className="moves">
++        <ol className="journal-moves">
+           {moves.map((move, index) => (
+             <li key={move.halfmove}>
+               <button
+-                className={index + 1 === ply ? 'moves__active' : undefined}
++                className={index + 1 === ply ? 'journal-moves__active' : undefined}
+                 type="button"
++                aria-current={index + 1 === ply ? 'step' : undefined}
+                 onClick={() => {
+                   setPlaying(false);
+                   setPly(index + 1);
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -1059,6 +1059,49 @@ select {
+   }
+ }
+ 
++.room-hub {
++  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
++  gap: 24px;
++}
++
++.room-hub .hub-heading {
++  grid-column: 1 / -1;
++  display: grid;
++  justify-content: start;
++  gap: 8px;
++}
++
++.room-hub__create,
++.room-hub__join {
++  display: grid;
++  align-content: start;
++  gap: 12px;
++}
++
++.room-hub__join {
++  padding-left: 24px;
++  border-left: 1px solid var(--border);
++}
++
++.sessions__item {
++  padding: 12px 0;
++  border: 0;
++  border-bottom: 1px solid var(--border);
++  border-radius: 0;
++}
++
++@media (max-width: 900px) {
++  .room-hub {
++    grid-template-columns: 1fr;
++  }
++
++  .room-hub__join {
++    padding: 16px 0 0;
++    border-top: 1px solid var(--border);
++    border-left: 0;
++  }
++}
++
+ .match-board-column {
+   display: grid;
+   gap: 12px;
+@@ -1693,200 +1736,911 @@ select {
+   font-size: 0.85rem;
+ }
+ 
+-.friend-row__name {
++/* Game journal: paper ledger, brass only for active state. */
++.journal-games-page {
++  display: grid;
++  gap: 20px;
++}
++
++.journal-toolbar {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
++  align-items: start;
++  gap: 12px;
++}
++
++.journal-filter__toggle,
++.journal-import__toggle {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  padding: 10px 14px;
+   font-weight: 600;
++  color: var(--text);
++  cursor: pointer;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
+ }
+ 
+-.friend-row__status {
+-  font-size: 0.85rem;
+-  color: var(--muted);
++.journal-filter__toggle:hover,
++.journal-import__toggle:hover {
++  background: var(--surface-alt);
+ }
+ 
+-.friend-row__status--on {
+-  color: var(--success);
++.journal-filter[open] > .journal-filter__toggle,
++.journal-import[open] > .journal-import__toggle {
++  background: var(--accent-soft);
++  border-color: var(--accent);
+ }
+ 
+-.profile-layout {
+-  display: grid;
+-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+-  gap: 24px;
++.journal-filter__count {
++  min-width: 20px;
++  padding: 0 6px;
++  font-size: 0.78rem;
++  text-align: center;
++  font-variant-numeric: tabular-nums;
++  color: var(--text);
++  background: var(--surface);
++  border: 1px solid var(--accent);
++  border-radius: 999px;
+ }
+ 
+-.profile-card {
++.journal-filter__form,
++.journal-import__body {
+   display: grid;
+-  align-content: start;
+-  gap: 16px;
+-  padding: 24px;
++  gap: 12px;
++  margin-top: 8px;
++  padding: 16px;
+   background: var(--surface);
+   border: 1px solid var(--border);
+-  border-radius: 16px;
+-  box-shadow: var(--shadow);
++  border-radius: 12px;
+ }
+ 
+-.profile-categories {
+-  display: flex;
+-  flex-wrap: wrap;
+-  gap: 8px;
++.journal-filter__form {
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+ }
+ 
+-.profile-colors {
+-  display: grid;
+-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+-  gap: 12px;
+-  margin-top: 12px;
++.journal-filter__actions {
++  grid-column: 1 / -1;
+ }
+ 
+-.color-stats {
++.journal-import__text {
++  min-height: 88px;
++  resize: vertical;
++  font-size: 0.85rem;
++}
++
++.journal-filter__toggle::after,
++.journal-import__toggle::after {
++  content: '';
++  width: 6px;
++  height: 6px;
++  margin-left: auto;
++  border-right: 2px solid var(--accent);
++  border-bottom: 2px solid var(--accent);
++  transform: rotate(45deg) translateY(-2px);
++}
++
++.journal-filter[open] > .journal-filter__toggle::after,
++.journal-import[open] > .journal-import__toggle::after {
++  transform: rotate(225deg) translateY(-2px);
++}
++
++.journal-chips {
+   display: flex;
+-  flex-direction: column;
+-  gap: 4px;
+-  padding: 10px 12px;
+-  border: 1px solid var(--border);
+-  border-radius: 12px;
++  gap: 8px;
++  margin: 0;
++  padding: 2px 0;
++  list-style: none;
++  overflow-x: auto;
+ }
+ 
+-.danger-zone {
+-  border-color: var(--danger, #b23a3a);
++.journal-chip {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  padding: 5px 10px;
++  font-size: 0.85rem;
++  white-space: nowrap;
++  color: var(--text);
++  background: var(--accent-soft);
++  border: 1px solid var(--accent);
++  border-radius: 999px;
++  cursor: pointer;
+ }
+ 
+-.moves button {
+-  padding: 2px 6px;
+-  font: inherit;
+-  color: inherit;
++.journal-chip:hover {
++  background: var(--surface-alt);
++}
++
++.journal-chip--reset {
++  color: var(--muted);
+   background: transparent;
+-  border: 0;
+-  border-radius: 6px;
+-  cursor: pointer;
++  border-color: var(--border);
+ }
+ 
+-.moves button:hover,
+-.moves button.moves__active {
+-  color: var(--primary-text);
+-  background: var(--primary);
++.journal-games {
++  display: grid;
++  gap: 28px;
+ }
+ 
+-.admin {
++.journal-month {
+   display: grid;
+-  gap: 16px;
++  gap: 6px;
+ }
+ 
+-.notifications-journal {
++.journal-month__label {
++  font-size: 1.15rem;
++  font-weight: 600;
++  letter-spacing: -0.01em;
++}
++
++.journal-month__entries {
+   display: grid;
+-  gap: 0;
+ }
+ 
+-.journal-head {
+-  display: flex;
+-  align-items: start;
+-  justify-content: space-between;
++.journal-game {
++  display: grid;
++  grid-template-columns: 88px minmax(0, 1fr);
+   gap: 16px;
+-  padding-bottom: 14px;
++  padding: 12px 8px;
++  color: var(--text);
++  text-decoration: none;
+   border-bottom: 1px solid var(--border);
+ }
+ 
+-.journal-count {
+-  margin: 4px 0 0;
+-  color: var(--muted);
+-  font-size: 0.875rem;
++.journal-game:hover {
++  text-decoration: none;
++  background: var(--surface-alt);
+ }
+ 
+-.journal-empty {
+-  margin: 0;
+-  padding: 24px 0;
++.journal-game--lead {
++  padding-top: 16px;
++  padding-bottom: 14px;
++  border-top: 1px solid var(--border);
++}
++
++.journal-game__date {
++  font-size: 0.9rem;
++  font-variant-numeric: tabular-nums;
+   color: var(--muted);
+-  border-bottom: 1px solid var(--border);
+ }
+ 
+-.journal-row {
++.journal-game__body {
+   display: grid;
+-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+-  align-items: center;
+-  gap: 16px;
+-  padding: 14px 8px;
+-  border-bottom: 1px solid var(--border);
++  gap: 2px;
++  min-width: 0;
+ }
+ 
+-.journal-row--unread {
+-  background: var(--accent-soft);
+-  padding-left: 8px;
+-  padding-right: 8px;
++.journal-game__top {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 4px 16px;
+ }
+ 
+-.journal-row__dot {
+-  width: 8px;
+-  height: 8px;
+-  border: 1px solid var(--border);
+-  border-radius: 50%;
++.journal-game__opponent {
++  font-weight: 500;
+ }
+ 
+-.journal-row--unread .journal-row__dot {
+-  background: var(--accent);
+-  border-color: var(--accent);
++.journal-game--lead .journal-game__opponent {
++  font-weight: 600;
+ }
+ 
+-.journal-row__body strong {
++.journal-game__result {
++  font-size: 0.9rem;
+   font-weight: 600;
+ }
+ 
+-.journal-row__body p {
+-  margin: 2px 0 0;
+-  color: var(--muted);
++.journal-game__result--win {
++  color: var(--success);
+ }
+ 
+-.journal-row__time {
+-  color: var(--muted);
+-  font-size: 0.75rem;
++.journal-game__result--loss {
++  color: var(--danger);
++}
++
++.journal-game__result--draw {
++  color: var(--text);
++}
++
++.journal-game__meta {
++  font-size: 0.85rem;
+   font-variant-numeric: tabular-nums;
+-  white-space: nowrap;
++  color: var(--muted);
+ }
+ 
+-.journal-row__actions {
+-  display: flex;
+-  gap: 8px;
++.journal-game__imported {
++  font-style: italic;
+ }
+ 
+-.notification-settings {
++.journal-more {
++  justify-self: start;
++}
++
++.journal-blank {
+   display: grid;
+   gap: 12px;
+-  padding-top: 16px;
++  padding: 48px 16px;
++  text-align: center;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
+ }
+ 
+-.notification-settings > summary {
++.journal-blank__title {
++  font-size: 1.15rem;
+   font-weight: 600;
+-  cursor: pointer;
+ }
+ 
+-.settings-grid {
+-  display: grid;
+-  grid-template-columns: repeat(2, minmax(0, 1fr));
+-  gap: 8px 16px;
++.journal-blank__hint {
++  color: var(--muted);
+ }
+ 
+-@media (max-width: 900px) {
+-  .journal-row {
+-    grid-template-columns: auto minmax(0, 1fr);
+-    gap: 4px 12px;
+-  }
+-
+-  .journal-row__time,
+-  .journal-row__actions {
+-    grid-column: 2;
+-  }
+-
+-  .journal-row__actions {
+-    flex-wrap: wrap;
+-  }
+-
+-  .settings-grid {
+-    grid-template-columns: 1fr;
+-  }
++.journal-blank .actions {
++  justify-content: center;
+ }
+ 
+-.notification-bell {
+-  display: inline-flex;
+-  align-items: center;
+-  gap: 6px;
+-  font-weight: 600;
++.journal-detail__head {
++  grid-column: 1 / -1;
++  display: flex;
++  flex-wrap: wrap;
++  align-items: start;
++  justify-content: space-between;
++  gap: 12px 24px;
++  padding-bottom: 14px;
++  border-bottom: 1px solid var(--border);
++}
++
++.journal-detail__headline {
++  display: grid;
++  gap: 4px;
++}
++
++.journal-detail__title {
++  font-size: 1.15rem;
++  font-weight: 600;
++}
++
++.journal-detail__meta {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 4px 16px;
++  font-size: 0.875rem;
++  color: var(--muted);
++}
++
++.journal-detail__date,
++.journal-detail__control {
++  font-variant-numeric: tabular-nums;
++}
++
++.journal-detail__result {
++  font-weight: 600;
++}
++
++.journal-detail__result--win {
++  color: var(--success);
++}
++
++.journal-detail__result--loss {
++  color: var(--danger);
++}
++
++.journal-detail__result--draw {
++  color: var(--text);
++}
++
++.journal-detail__nav {
++  display: flex;
++  gap: 8px;
++  align-items: center;
++}
++
++.journal-detail__final {
++  display: grid;
++  gap: 4px;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.journal-detail__final-label {
++  font-size: 0.75rem;
++  letter-spacing: 0.06em;
++  text-transform: uppercase;
++}
++
++.journal-detail__final-clock {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  color: var(--text);
++}
++
++.journal-detail__final-clock strong {
++  margin-left: auto;
++  font-variant-numeric: tabular-nums;
++}
++
++.journal-detail__swatch {
++  width: 10px;
++  height: 10px;
++  background: var(--board-light);
++  border: 1px solid var(--border);
++  border-radius: 50%;
++}
++
++.journal-detail__swatch--black {
++  background: var(--board-dark);
++}
++
++.journal-detail__arrow {
++  stroke: var(--accent);
++  stroke-width: 2.5;
++  stroke-linecap: round;
++}
++
++.journal-detail__arrow-head {
++  fill: var(--accent);
++}
++
++.journal-moves {
++  display: grid;
++  gap: 2px;
++  max-height: 320px;
++  overflow: auto;
++  padding: 8px;
++  font-size: 0.9rem;
++  font-variant-numeric: tabular-nums;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.journal-moves button {
++  padding: 4px 8px;
++  font: inherit;
++  color: inherit;
++  text-align: left;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.journal-moves button:hover {
++  background: var(--surface-alt);
++}
++
++.journal-moves button.journal-moves__active {
++  font-weight: 700;
++  color: var(--text);
++  background: var(--accent-soft);
++  box-shadow: inset 0 0 0 1px var(--accent);
++}
++
++@media (max-width: 720px) {
++  .journal-toolbar,
++  .journal-filter__form {
++    grid-template-columns: 1fr;
++  }
++
++  .journal-chips {
++    flex-wrap: nowrap;
++  }
++
++  .journal-chip {
++    flex: 0 0 auto;
++  }
++
++  .journal-game {
++    grid-template-columns: 56px minmax(0, 1fr);
++    gap: 12px;
++    padding: 10px 4px;
++  }
++
++  .journal-game__top {
++    flex-wrap: nowrap;
++  }
++
++  .journal-game__opponent {
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++  }
++
++  .journal-detail__nav {
++    width: 100%;
++  }
++}
++
++.friend-row__name {
++  font-weight: 600;
++}
++
++.friend-row__status {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-row__status--on {
++  color: var(--success);
++}
++
++.profile-layout {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  gap: 24px;
++}
++
++.profile-card {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.profile-categories {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.profile-colors {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
++  gap: 12px;
++  margin-top: 12px;
++}
++
++.color-stats {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  padding: 10px 12px;
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++.danger-zone {
++  border-color: var(--danger, #b23a3a);
++}
++
++.moves button {
++  padding: 2px 6px;
++  font: inherit;
++  color: inherit;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.moves button:hover,
++.moves button.moves__active {
++  color: var(--primary-text);
++  background: var(--primary);
++}
++
++.admin-ledger {
++  display: grid;
++  gap: 16px;
++}
++
++.tnum {
++  font-variant-numeric: tabular-nums;
++}
++
++.admin-ledger-summary {
++  display: grid;
++  grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(0, 1fr));
++  align-items: center;
++  border-top: 1px solid var(--border);
++  border-bottom: 1px solid var(--border);
++}
++
++.admin-ledger-summary__cell {
++  display: grid;
++  gap: 2px;
++  min-width: 0;
++  padding: 12px 16px;
++  border-right: 1px solid var(--border);
++}
++
++.admin-ledger-summary__cell:first-child {
++  padding-left: 0;
++}
++
++.admin-ledger-summary__cell:last-child {
++  border-right: 0;
++}
++
++.admin-ledger-summary__label {
++  color: var(--muted);
++  font-size: 0.75rem;
++}
++
++.admin-ledger-summary__value {
++  font-weight: 600;
++}
++
++.admin-ledger-summary__select {
++  padding: 6px 10px;
++}
++
++.admin-ledger-summary__dates {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++}
++
++.admin-ledger-summary__dates .field__input {
++  min-width: 0;
++  padding: 6px 8px;
++}
++
++.admin-ledger-skeleton {
++  display: inline-block;
++  width: 40px;
++  height: 1em;
++  border-radius: 6px;
++  background: var(--surface-alt);
++}
++
++.admin-ledger-canvas {
++  display: grid;
++  grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
++  align-items: start;
++  gap: 24px;
++}
++
++.admin-ledger-journal {
++  min-width: 0;
++}
++
++.admin-ledger-sheet {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++.admin-tabs {
++  display: flex;
++  border-bottom: 1px solid var(--border);
++}
++
++.admin-tabs__tab {
++  margin-bottom: -1px;
++  padding: 10px 14px;
++  font: inherit;
++  font-size: 0.9rem;
++  color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-bottom: 2px solid transparent;
++  cursor: pointer;
++}
++
++.admin-tabs__tab--active {
++  color: var(--text);
++  font-weight: 600;
++  border-bottom-color: var(--accent);
++}
++
++.confirm-bar {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(140px, 240px) auto auto;
++  align-items: center;
++  gap: 12px;
++  height: 56px;
++  margin: 12px 0;
++  padding: 0 12px;
++  background: var(--accent-soft);
++  border: 1px solid var(--accent);
++  border-radius: 10px;
++}
++
++.confirm-bar__label {
++  min-width: 0;
++  overflow: hidden;
++  font-size: 0.875rem;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.confirm-bar__reason {
++  padding: 8px 10px;
++}
++
++.confirm-bar__error {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  color: var(--danger);
++}
++
++.admin-ledger-head,
++.admin-ledger-row,
++.skeleton-row {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) 130px minmax(0, auto);
++  align-items: center;
++  gap: 16px;
++  min-height: 48px;
++  padding: 10px 8px;
++  border-bottom: 1px solid var(--border);
++}
++
++.admin-ledger-head {
++  min-height: 32px;
++  color: var(--muted);
++  font-size: 0.75rem;
++}
++
++.admin-ledger-head--audit,
++.admin-ledger-row--audit {
++  grid-template-columns: 150px 130px minmax(0, 1fr);
++}
++
++.admin-ledger-row__player {
++  overflow-wrap: anywhere;
++  font-weight: 600;
++}
++
++.admin-ledger-row__status,
++.admin-ledger-row__date,
++.admin-ledger-row__details {
++  color: var(--muted);
++  font-size: 0.875rem;
++}
++
++.admin-ledger-row__status--blocked {
++  color: var(--danger);
++}
++
++.admin-ledger-row__actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.admin-ledger-row__details {
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++
++.skeleton-row > span {
++  display: block;
++  height: 12px;
++  border-radius: 6px;
++  background: var(--surface-alt);
++}
++
++.skeleton-row > span:nth-child(2) {
++  width: 60%;
++}
++
++.skeleton-row > span:nth-child(3) {
++  width: 80%;
++}
++
++.admin-ledger-empty,
++.admin-ledger-error {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 16px 8px;
++  color: var(--muted);
++  border-bottom: 1px solid var(--border);
++}
++
++.admin-ledger-error {
++  color: var(--danger);
++}
++
++.admin-ledger-pager {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  padding: 12px 8px 0;
++}
++
++@media (max-width: 900px) {
++  .admin-ledger-canvas {
++    grid-template-columns: 1fr;
++  }
++
++  .admin-ledger-summary {
++    grid-template-columns: 1fr 1fr;
++  }
++
++  .admin-ledger-summary__cell--period {
++    grid-column: 1 / -1;
++    border-right: 0;
++    border-bottom: 1px solid var(--border);
++  }
++}
++
++@media (max-width: 560px) {
++  .admin-ledger-summary {
++    grid-template-columns: 1fr;
++  }
++
++  .admin-ledger-summary__cell {
++    border-right: 0;
++    border-bottom: 1px solid var(--border);
++  }
++
++  .admin-ledger-summary__cell:last-child {
++    border-bottom: 0;
++  }
++
++  .confirm-bar {
++    height: 112px;
++    grid-template-columns: 1fr 1fr;
++    align-content: center;
++    padding: 10px 12px;
++  }
++
++  .confirm-bar__label {
++    grid-column: 1 / -1;
++    white-space: normal;
++  }
++
++  .confirm-bar__reason {
++    grid-column: 1 / -1;
++  }
++
++  .admin-ledger-head {
++    display: none;
++  }
++
++  .admin-ledger-row,
++  .admin-ledger-row--audit,
++  .skeleton-row {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 4px;
++  }
++
++  .admin-ledger-empty,
++  .admin-ledger-error {
++    flex-wrap: wrap;
++  }
++
++  .admin-ledger-sheet {
++    padding: 20px 16px;
++  }
++}
++
++.notifications-journal {
++  display: grid;
++  gap: 0;
++}
++
++.journal-head {
++  display: flex;
++  align-items: start;
++  justify-content: space-between;
++  gap: 16px;
++  padding-bottom: 14px;
++  border-bottom: 1px solid var(--border);
++}
++
++.journal-count {
++  margin: 4px 0 0;
++  color: var(--muted);
++  font-size: 0.875rem;
++}
++
++.journal-empty {
++  margin: 0;
++  padding: 24px 0;
++  color: var(--muted);
++  border-bottom: 1px solid var(--border);
++}
++
++.journal-row {
++  display: grid;
++  grid-template-columns: auto minmax(0, 1fr) auto auto;
++  align-items: center;
++  gap: 16px;
++  padding: 14px 8px;
++  border-bottom: 1px solid var(--border);
++}
++
++.journal-row--unread {
++  background: var(--accent-soft);
++  padding-left: 8px;
++  padding-right: 8px;
++}
++
++.journal-row__dot {
++  width: 8px;
++  height: 8px;
++  border: 1px solid var(--border);
++  border-radius: 50%;
++}
++
++.journal-row--unread .journal-row__dot {
++  background: var(--accent);
++  border-color: var(--accent);
++}
++
++.journal-row__body strong {
++  font-weight: 600;
++}
++
++.journal-row__body p {
++  margin: 2px 0 0;
++  color: var(--muted);
++}
++
++.journal-row__time {
++  color: var(--muted);
++  font-size: 0.75rem;
++  font-variant-numeric: tabular-nums;
++  white-space: nowrap;
++}
++
++.journal-row__actions {
++  display: flex;
++  gap: 8px;
++}
++
++.notification-settings {
++  display: grid;
++  gap: 12px;
++  padding-top: 16px;
++}
++
++.notification-settings > summary {
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.settings-grid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 8px 16px;
++}
++
++@media (max-width: 900px) {
++  .journal-row {
++    grid-template-columns: auto minmax(0, 1fr);
++    gap: 4px 12px;
++  }
++
++  .journal-row__time,
++  .journal-row__actions {
++    grid-column: 2;
++  }
++
++  .journal-row__actions {
++    flex-wrap: wrap;
++  }
++
++  .settings-grid {
++    grid-template-columns: 1fr;
++  }
++}
++
++.notification-bell {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-weight: 600;
+   color: var(--text);
+   text-decoration: none;
+ }
+@@ -1944,3 +2698,299 @@ select {
+     border-width: 6px;
+   }
+ }
++
++/* Club book: one paper ledger instead of four equal panels. */
++.tnum {
++  font-variant-numeric: tabular-nums;
++}
++
++.club-book {
++  display: grid;
++  gap: 16px;
++}
++
++.club-toc {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++  padding-bottom: 10px;
++  border-bottom: 1px solid var(--border);
++}
++
++.club-toc__item {
++  display: inline-flex;
++  align-items: center;
++  gap: 10px;
++  min-height: 44px;
++  padding: 8px 14px;
++  font: inherit;
++  color: var(--text);
++  background: transparent;
++  border: 1px solid transparent;
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.club-toc__item:hover {
++  border-color: var(--border);
++}
++
++.club-toc__item[aria-current='location'] {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.club-toc__count {
++  font-weight: 700;
++  color: var(--text);
++}
++
++.club-section {
++  display: grid;
++  gap: 12px;
++  align-content: start;
++}
++
++.club-notes {
++  display: grid;
++  gap: 8px;
++}
++
++.club-note {
++  gap: 8px;
++}
++
++.club-note__head,
++.club-note__actions {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  gap: 4px 12px;
++}
++
++.club-note__name {
++  font-weight: 600;
++  overflow-wrap: anywhere;
++}
++
++.club-note__kind,
++.club-note__when {
++  font-size: 0.85rem;
++  color: var(--text);
++}
++
++.club-note__when {
++  margin-left: auto;
++}
++
++.club-note__actions {
++  align-items: center;
++  gap: 8px;
++}
++
++.club-note__actions .button {
++  min-height: 44px;
++}
++
++.club-register {
++  display: grid;
++}
++
++.friend-entry {
++  padding: 10px 0;
++  border-bottom: 1px solid var(--border);
++}
++
++.friend-entry:first-child {
++  border-top: 1px solid var(--border);
++}
++
++.friend-entry__row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 6px 16px;
++  min-height: 44px;
++}
++
++.friend-entry__name,
++.friend-entry__name-text {
++  font: inherit;
++  font-weight: 600;
++  color: var(--text);
++}
++
++.friend-entry__name {
++  min-height: 44px;
++  padding: 6px 0;
++  text-align: left;
++  background: transparent;
++  border: 0;
++  cursor: pointer;
++}
++
++.friend-entry__name:hover {
++  color: var(--primary);
++  text-decoration: underline;
++}
++
++.friend-entry__name-text {
++  overflow-wrap: anywhere;
++}
++
++.friend-entry__presence {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-entry__dot {
++  width: 8px;
++  height: 8px;
++  background: var(--muted);
++  border-radius: 50%;
++}
++
++.friend-entry__presence--on .friend-entry__dot {
++  background: var(--success);
++}
++
++.friend-entry__presence--game {
++  color: var(--text);
++}
++
++.friend-entry__presence--game .friend-entry__dot {
++  background: var(--accent);
++}
++
++.friend-entry__kind,
++.friend-entry__when {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-entry__when {
++  margin-left: auto;
++  overflow-wrap: anywhere;
++}
++
++.friend-entry__actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++  margin-left: auto;
++  opacity: 0;
++  transition: opacity 150ms ease-out;
++}
++
++.friend-entry:hover .friend-entry__actions,
++.friend-entry:focus-within .friend-entry__actions,
++.friend-entry--plain .friend-entry__actions {
++  opacity: 1;
++}
++
++.friend-entry__actions .button {
++  min-height: 44px;
++}
++
++.friend-entry__detail {
++  display: grid;
++  gap: 8px;
++  padding: 4px 0 10px;
++}
++
++.friend-entry__detail-head {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 8px 12px;
++}
++
++.friend-entry__detail-label {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-entry-game {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px 16px;
++  padding: 6px 0;
++  font-size: 0.875rem;
++  border-top: 1px solid var(--border);
++}
++
++.friend-entry-game__date,
++.friend-entry-game__meta {
++  color: var(--muted);
++}
++
++.friend-entry-game__meta {
++  margin-left: auto;
++  font-size: 0.85rem;
++}
++
++.club-empty {
++  display: grid;
++  justify-items: start;
++  gap: 12px;
++  max-width: 60ch;
++  padding: 16px 0 24px;
++}
++
++.club-empty--inline {
++  padding: 0 0 12px;
++}
++
++.club-empty__title {
++  font-size: 1.15rem;
++}
++
++.club-empty__text {
++  color: var(--muted);
++}
++
++.club-search,
++.club-invite {
++  gap: 16px;
++}
++
++.club-search__head,
++.club-invite__head {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 8px 16px;
++}
++
++.club-search .button,
++.club-invite .button {
++  min-height: 44px;
++}
++
++@media (max-width: 640px) {
++  .club-toc {
++    flex-wrap: nowrap;
++    overflow-x: auto;
++  }
++
++  .club-toc__item {
++    flex: 0 0 auto;
++    white-space: nowrap;
++  }
++
++  .club-note__when,
++  .friend-entry__when,
++  .friend-entry-game__meta {
++    margin-left: 0;
++  }
++
++  .friend-entry__actions {
++    flex-basis: 100%;
++    margin-left: 0;
++    opacity: 1;
++  }
++}
+```
+
+### `apps/client/src/pages/admin/ui/AdminPage.tsx` — изменён
+
+```diff
+@@ -1,10 +1,8 @@
+ import { AdminPanel } from '@/features/admin';
+-import { ru } from '@/shared/i18n';
+ 
+ export function AdminPage() {
+   return (
+     <div className="page page--wide">
+-      <h1 className="page-title">{ru.admin.title}</h1>
+       <AdminPanel />
+     </div>
+   );
+```
+
+### `apps/client/src/pages/friends/ui/FriendsPage.tsx` — изменён
+
+```diff
+@@ -4,7 +4,7 @@ import { ru } from '@/shared/i18n';
+ export function FriendsPage() {
+   return (
+     <div className="page page--wide">
+-      <h1 className="page-title">{ru.friends.title}</h1>
++      <h1 className="page-title">{ru.friends.bookTitle}</h1>
+       <FriendsPanel />
+     </div>
+   );
+```
+
+### `apps/client/src/pages/history/ui/HistoryPage.tsx` — изменён
+
+```diff
+@@ -4,7 +4,7 @@ import { ru } from '@/shared/i18n';
+ export function HistoryPage() {
+   return (
+     <div className="page page--wide">
+-      <h1 className="page-title">{ru.history.title}</h1>
++      <h1 className="page-title">{ru.history.journalTitle}</h1>
+       <HistoryList />
+     </div>
+   );
+```
+
+### `apps/client/src/pages/history-detail/ui/HistoryDetailPage.tsx` — изменён
+
+```diff
+@@ -1,10 +1,17 @@
+-import { Link, useParams } from 'react-router-dom';
++import { Link, useParams, useSearchParams } from 'react-router-dom';
+ 
+-import { HistoryViewer,useGameHistory } from '@/features/history';
++import {
++  HistoryViewer,
++  parseListParams,
++  serializeListParams,
++  useGameHistory,
++} from '@/features/history';
+ import { ru } from '@/shared/i18n';
+ 
+ export function HistoryDetailPage() {
+   const { id = '' } = useParams();
++  const [searchParams] = useSearchParams();
++  const back = serializeListParams(parseListParams(searchParams.get('back') ?? ''));
+   const { data, isLoading, error } = useGameHistory(id);
+ 
+   if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
+@@ -14,11 +21,11 @@ export function HistoryDetailPage() {
+     <div className="page page--wide">
+       <div className="match-heading">
+         <h1 className="page-title">{ru.history.viewer}</h1>
+-        <Link className="button button--ghost button--small" to="/history">
++        <Link className="button button--ghost button--small" to={`/history${back ? `?${back}` : ''}`}>
+           {ru.history.back}
+         </Link>
+       </div>
+-      <HistoryViewer detail={data} />
++      <HistoryViewer detail={data} back={back} />
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/pages/room/ui/RoomPage.tsx` — изменён
+
+```diff
+@@ -4,22 +4,22 @@ import { ru } from '@/shared/i18n';
+ 
+ export function RoomPage() {
+   return (
+-    <div className="page page--wide">
++    <div className="page page--wide room-hub" data-mode="board">
+       <div className="hub-heading">
+         <h1 className="page-title">{ru.room.hubTitle}</h1>
+         <p className="hub-subtitle">{ru.room.hubSubtitle}</p>
+       </div>
+-      <div className="match-card match-card--setup">
+-        <section className="match-panel">
+-          <h2 className="panel__title">{ru.room.create}</h2>
+-          <CreateRoomForm />
+-        </section>
+-        <section className="match-panel">
+-          <h2 className="panel__title">{ru.room.joinByCode}</h2>
+-          <JoinRoomForm />
+-          <p className="room-hint">{ru.room.waitingHint}</p>
+-        </section>
+-      </div>
++
++      <section className="room-hub__create">
++        <h2 className="panel__title">{ru.room.create}</h2>
++        <CreateRoomForm />
++      </section>
++
++      <section className="room-hub__join">
++        <h2 className="panel__title">{ru.room.joinByCode}</h2>
++        <JoinRoomForm />
++        <p className="room-hint">{ru.room.waitingHint}</p>
++      </section>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -241,9 +241,42 @@ export const en = {
+     viewer: 'Game viewer',
+     plies: 'plies',
+     keyboardHint: 'Keys: ←/→ — move, Home/End — start and end',
++    journalTitle: 'Game journal',
++    filters: 'Filters',
++    appliedFilters: 'Applied filters',
++    removeFilter: 'Remove filter',
++    resetAll: 'Clear all',
++    showMore: (count: number) => `Show more · ${count} total`,
++    undated: 'Undated',
++    importedNote: 'imported',
++    emptyTitle: 'The journal is empty',
++    emptyHint: 'Play a game or import existing games from PGN.',
++    playGame: 'Play a game',
++    record: 'Record',
++    recordNav: 'Journal records',
++    prevRecord: 'Previous record',
++    nextRecord: 'Next record',
++    timeControl: 'Time control',
++    finalTime: 'Final time',
+   },
+   friends: {
+     title: 'Friends',
++    bookTitle: 'The club book',
++    atDoor: 'At the door',
++    clubList: 'Club list',
++    awaiting: 'Awaiting reply',
++    closedList: 'Closed list',
++    closedHint:
++      'The block list is unavailable: the server does not return it. Closed entries will appear here once there is a request for them.',
++    findPlayer: 'Find a player',
++    searchHint: 'Enter a name — search starts at two characters.',
++    requestLabel: 'Request',
++    invitationLabel: 'Invitation',
++    acceptInviteAndEnter: 'Accept and enter the room',
++    emptyBookTitle: 'The book is empty',
++    emptyBookHint:
++      'Find a player and send a request — the first entry will appear here. A game invitation will wait for a reply too.',
++    noGames: 'No games yet',
+     list: 'My friends',
+     search: 'Find players',
+     requests: 'Requests',
+@@ -325,6 +358,21 @@ export const en = {
+     empty: 'No records',
+     periodHint: 'Provide both dates or choose a preset period',
+     reasonHint: 'A reason is required and will be written to the audit log',
++    journal: 'Journal',
++    player: 'Player',
++    status: 'Status',
++    actionLabel: 'Action',
++    date: 'Date',
++    details: 'Details',
++    confirmHint: 'Choose an action in the journal',
++    retry: 'Retry',
++    emptyFor: (period: string) => `No records for ${period}`,
++    statsError: 'Could not load the summary',
++    usersError: 'Could not load users',
++    auditError: 'Could not load the action log',
++    settingsLoadError: 'Could not load settings',
++    settingsError: 'Could not save settings',
++    actionError: 'Action failed',
+   },
+   notifications: {
+     title: 'Notifications',
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -239,9 +239,42 @@ export const ru = {
+     viewer: 'Просмотр партии',
+     plies: 'полуходов',
+     keyboardHint: 'Клавиши: ←/→ — ход, Home/End — начало и конец',
++    journalTitle: 'Журнал партий',
++    filters: 'Фильтры',
++    appliedFilters: 'Применённые фильтры',
++    removeFilter: 'Снять фильтр',
++    resetAll: 'Снять все',
++    showMore: (count: number) => `Показать ещё · всего ${count}`,
++    undated: 'Без даты',
++    importedNote: 'импортированная',
++    emptyTitle: 'В журнале пока пусто',
++    emptyHint: 'Сыграйте партию или перенесите в журнал партии из PGN.',
++    playGame: 'Сыграть партию',
++    record: 'Запись',
++    recordNav: 'Записи журнала',
++    prevRecord: 'Предыдущая запись',
++    nextRecord: 'Следующая запись',
++    timeControl: 'Контроль времени',
++    finalTime: 'Финальное время',
+   },
+   friends: {
+     title: 'Друзья',
++    bookTitle: 'Клубная книга',
++    atDoor: 'У входа',
++    clubList: 'Список клуба',
++    awaiting: 'Ожидают ответа',
++    closedList: 'Закрытый список',
++    closedHint:
++      'Список блокировок недоступен: сервер не отдаёт его. Закрытые записи появятся здесь, когда для них будет запрос.',
++    findPlayer: 'Найти игрока',
++    searchHint: 'Введите имя — поиск начнётся с двух символов.',
++    requestLabel: 'Заявка',
++    invitationLabel: 'Приглашение',
++    acceptInviteAndEnter: 'Принять и войти в комнату',
++    emptyBookTitle: 'В книге пока пусто',
++    emptyBookHint:
++      'Найдите игрока и отправьте заявку — первая запись появится здесь. Приглашение на партию тоже будет ждать ответа.',
++    noGames: 'Партий пока нет',
+     list: 'Мои друзья',
+     search: 'Поиск игроков',
+     requests: 'Заявки',
+@@ -323,6 +356,21 @@ export const ru = {
+     empty: 'Записей нет',
+     periodHint: 'Укажите обе даты или выберите готовый период',
+     reasonHint: 'Причина обязательна и попадёт в журнал аудита',
++    journal: 'Журнал',
++    player: 'Игрок',
++    status: 'Статус',
++    actionLabel: 'Действие',
++    date: 'Дата',
++    details: 'Подробности',
++    confirmHint: 'Выберите действие в журнале',
++    retry: 'Повторить',
++    emptyFor: (period: string) => `Нет записей за ${period}`,
++    statsError: 'Не удалось загрузить сводку',
++    usersError: 'Не удалось загрузить учётные записи',
++    auditError: 'Не удалось загрузить журнал действий',
++    settingsLoadError: 'Не удалось загрузить настройки',
++    settingsError: 'Не удалось сохранить настройки',
++    actionError: 'Действие не выполнено',
+   },
+   notifications: {
+     title: 'Уведомления',
+```
+
+### `docs/social-history-admin-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,21 @@
++# Дизайн оставшихся приватных экранов
++
++## Друзья — «Клубная книга»
++
++Оглавление по срочности со счётчиками заменяет четыре равные вкладки. Входящие заявки и приглашения слиты в одну латунную очередь «У входа» с разными действиями принятия. Друзья — плотный реестр без карточек, присутствие компактной точкой, раскрытие строки показывает партии и «Пригласить» рядом с именем. Форма приглашения открывается только по действию. Пусто — одна осмысленная страница с призывом найти игрока.
++
++## История — «Журнал партий»
++
++Список открывается с журнала; фильтры скрыты в disclosure, применённые условия — снимаемые чипсы, импорт PGN — раскрывающееся действие. Записи сгруппированы по месяцам, дата табулярными цифрами в левом поле, результат различается цветом. Деталь больше не притворяется живой партией: нет `match-card--live`, тикающих часов и зелёного активного хода; часы стали подписью, активный ход — латунью. В шапке — дата, результат, контроль времени и стрелки соседних записей.
++
++## Администрирование — сводка и ледгер
++
++Первое в поле зрения — сводка одной строкой с period и табулярными числами. Ниже сетка 8/4: журнал учётных записей и аудит как вкладки, бланк настроек справа. Подтверждение — стабильная латунная полоса над журналом без сдвига строк и модалки. Состояния: скелетон, осмысленная пустота с выходом, инлайн-ошибка с «Повторить».
++
++## Комнаты и сессии
++
++Хаб комнат стал асимметричным: создание слева, вход по коду справа без вложенных панелей. Сессии в главной — hairline-строки без карточек.
++
++## Проверка
++
++Скриншоты шести групп на 1440×900 и 390×844; `pnpm lint`, `typecheck`, `test`, `build`, `impeccable detect`, `changes.md`.
+```
+
 ## 2026-11-30 — Уведомления как журнал
 
 Три равные панели заменены одним журналом: непрочитанное выделено латунной точкой и тоном, настройки и разрешение браузера свёрнуты, пустое состояние объясняет, что появится.

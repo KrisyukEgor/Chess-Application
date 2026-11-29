@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
   getGameHistory,
@@ -14,6 +14,15 @@ export function useHistory(params: HistoryListParams) {
   return useQuery({
     queryKey: historyKey(params),
     queryFn: () => getHistory(params),
+  });
+}
+
+export function useHistoryPages(params: HistoryListParams) {
+  return useInfiniteQuery({
+    queryKey: [...historyKey(params), 'pages'],
+    queryFn: ({ pageParam }) => getHistory({ ...params, page: pageParam }),
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.page < last.pages ? last.page + 1 : undefined),
   });
 }
 

@@ -1,372 +1,213 @@
+import type { FriendInvitationDto, FriendRequestDto } from '@chess/shared';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { useSession } from '@/entities/user';
 import {
   useFriendActions,
-  useFriendGames,
   useFriends,
-  useFriendSearch,
   useInvitationActions,
   useInvitations,
   useRequests,
 } from '@/features/friends/model/use-friends';
 import { ru } from '@/shared/i18n';
 
-type Tab = 'friends' | 'search' | 'requests' | 'invitations';
+import { ClubList } from './ClubList';
+import { InviteForm } from './InviteForm';
+import { SearchPanel } from './SearchPanel';
 
-const TABS: { key: Tab; label: string }[] = [
-  { key: 'friends', label: ru.friends.list },
-  { key: 'search', label: ru.friends.search },
-  { key: 'requests', label: ru.friends.requests },
-  { key: 'invitations', label: ru.friends.invitations },
-];
+type Section = 'door' | 'club' | 'awaiting' | 'closed';
+type InviteTarget = { id: string; username: string };
+
+type DoorEntry =
+  | { kind: 'request'; due: string; request: FriendRequestDto }
+  | { kind: 'invitation'; due: string; invitation: FriendInvitationDto };
 
 export function FriendsPanel() {
-  const [tab, setTab] = useState<Tab>('friends');
-  const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
-  const [invitee, setInvitee] = useState('');
-  const [inviteColor, setInviteColor] = useState<'w' | 'b'>('w');
-  const [minutes, setMinutes] = useState(5);
-  const [increment, setIncrement] = useState(3);
-  const navigate = useNavigate();
-  const { data: user } = useSession();
+  const [section, setSection] = useState<Section>('door');
+  const [inviteTarget, setInviteTarget] = useState<InviteTarget | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+
   const friends = useFriends();
   const incoming = useRequests('incoming');
   const outgoing = useRequests('outgoing');
-  const search = useFriendSearch(query);
-  const games = useFriendGames(selected);
-  const actions = useFriendActions();
   const incomingInvites = useInvitations('incoming');
   const outgoingInvites = useInvitations('outgoing');
+
+  const doorCount = (incoming.data?.length ?? 0) + (incomingInvites.data?.length ?? 0);
+  const clubCount = friends.data?.items.length ?? 0;
+  const awaitingCount = (outgoing.data?.length ?? 0) + (outgoingInvites.data?.length ?? 0);
+  const loaded = Boolean(
+    friends.data && incoming.data && outgoing.data && incomingInvites.data && outgoingInvites.data,
+  );
+  const isEmpty = loaded && !doorCount && !clubCount && !awaitingCount;
+  const loading =
+    friends.isLoading ||
+    incoming.isLoading ||
+    outgoing.isLoading ||
+    incomingInvites.isLoading ||
+    outgoingInvites.isLoading;
+  const error =
+    friends.error || incoming.error || outgoing.error || incomingInvites.error || outgoingInvites.error;
+
+  // The longer a note waits, the higher it sits in the queue.
+  const doorEntries: DoorEntry[] = [
+    ...(incoming.data ?? []).map((request): DoorEntry => ({
+      kind: 'request',
+      due: request.createdAt,
+      request,
+    })),
+    ...(incomingInvites.data ?? []).map((invitation): DoorEntry => ({
+      kind: 'invitation',
+      due: invitation.expiresAt ?? invitation.createdAt,
+      invitation,
+    })),
+  ].sort((a, b) => a.due.localeCompare(b.due));
+
+  const sections: { key: Section; label: string; count: number | null }[] = [
+    { key: 'door', label: ru.friends.atDoor, count: doorCount },
+    { key: 'club', label: ru.friends.clubList, count: clubCount },
+    { key: 'awaiting', label: ru.friends.awaiting, count: awaitingCount },
+    { key: 'closed', label: ru.friends.closedList, count: null },
+  ];
+
+  return (
+    <div className="friends club-book">
+      {!isEmpty && (
+        <nav className="club-toc" aria-label={ru.friends.bookTitle}>
+          {sections.map((item) => (
+            <button
+              key={item.key}
+              className="club-toc__item"
+              type="button"
+              aria-current={section === item.key ? 'location' : undefined}
+              aria-controls={`club-${item.key}`}
+              onClick={() => setSection(item.key)}
+            >
+              <span>{item.label}</span>
+              <span className="club-toc__count tnum">{item.count ?? '—'}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {loading && <p className="page-loader">{ru.common.loading}</p>}
+      {error && (
+        <p className="alert alert--error" role="alert">
+          {ru.common.unknownError}
+        </p>
+      )}
+
+      {isEmpty ? (
+        <div className="club-empty">
+          <h2 className="club-empty__title">{ru.friends.emptyBookTitle}</h2>
+          <p className="club-empty__text">{ru.friends.emptyBookHint}</p>
+          <button className="button" type="button" onClick={() => setSearchOpen(true)}>
+            {ru.friends.findPlayer}
+          </button>
+        </div>
+      ) : (
+        <>
+          {section === 'door' && <DoorSection entries={doorEntries} />}
+          {section === 'club' && (
+            <ClubList
+              friends={friends.data?.items ?? []}
+              onInvite={setInviteTarget}
+              onFind={() => setSearchOpen(true)}
+            />
+          )}
+          {section === 'awaiting' && (
+            <AwaitingSection
+              requests={outgoing.data ?? []}
+              invitations={outgoingInvites.data ?? []}
+            />
+          )}
+          {section === 'closed' && (
+            <section className="club-section" id="club-closed" aria-label={ru.friends.closedList}>
+              <h2 className="panel__title">{ru.friends.closedList}</h2>
+              <p className="room-hint">{ru.friends.closedHint}</p>
+            </section>
+          )}
+        </>
+      )}
+
+      {searchOpen && (
+        <SearchPanel onClose={() => setSearchOpen(false)} onInvite={setInviteTarget} />
+      )}
+      {inviteTarget && (
+        <InviteForm
+          key={inviteTarget.id}
+          target={inviteTarget}
+          friends={friends.data?.items ?? []}
+          onClose={() => setInviteTarget(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function DoorSection({ entries }: { entries: DoorEntry[] }) {
+  const navigate = useNavigate();
+  const requestActions = useFriendActions();
   const inviteActions = useInvitationActions();
 
   return (
-    <div className="friends">
-      <div className="actions" role="tablist" aria-label={ru.friends.title}>
-        {TABS.map(({ key, label }) => (
-          <button
-            key={key}
-            id={`tab-${key}`}
-            className={tab === key ? 'button' : 'button button--ghost'}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            aria-controls={`panel-${key}`}
-            onClick={() => setTab(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'friends' && (
-        <div
-          className="friend-list"
-          id="panel-friends"
-          role="tabpanel"
-          aria-labelledby="tab-friends"
-        >
-          {friends.isLoading && <p className="page-loader">{ru.common.loading}</p>}
-          {friends.error && (
-            <p className="alert alert--error" role="alert">
-              {ru.common.unknownError}
-            </p>
-          )}
-          {friends.data?.items.length === 0 && (
-            <div className="panel">
-              <h3 className="panel__title">{ru.friends.list}</h3>
-              <p className="room-hint">
-                {ru.friends.empty}. {ru.friends.emptyHint}
-              </p>
-              <button
-                className="button button--ghost button--small"
-                type="button"
-                onClick={() => setTab('search')}
-              >
-                {ru.friends.search}
-              </button>
-            </div>
-          )}
-          {friends.data?.items.map((friend) => (
-            <div className="friend-row" key={friend.id}>
-              <span className="friend-row__name">{friend.username}</span>
-              <span className={`friend-row__status${friend.online ? ' friend-row__status--on' : ''}`}>
-                {friend.inGame ? ru.friends.inGame : friend.online ? ru.friends.online : ru.friends.offline}
-              </span>
-              <div className="actions">
-                <button
-                  className="button button--ghost button--small"
-                  type="button"
-                  onClick={() => setSelected(friend.id)}
-                >
-                  {ru.friends.games}
-                </button>
-                <button
-                  className="button button--ghost button--small"
-                  type="button"
-                  onClick={() => actions.block.mutate(friend.id)}
-                >
-                  {ru.friends.block}
-                </button>
-                <button
-                  className="button button--ghost button--small"
-                  type="button"
-                  onClick={() => actions.remove.mutate(friend.id)}
-                >
-                  {ru.friends.remove}
-                </button>
+    <section className="club-section" id="club-door" aria-label={ru.friends.atDoor}>
+      <h2 className="panel__title">{ru.friends.atDoor}</h2>
+      {entries.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
+      <div className="club-notes">
+        {entries.map((entry) =>
+          entry.kind === 'request' ? (
+            <article className="notice notice--held club-note" key={`request-${entry.request.id}`}>
+              <div className="club-note__head">
+                <span className="club-note__name">
+                  {entry.request.requesterName ?? entry.request.requesterId}
+                </span>
+                <span className="club-note__kind">{ru.friends.requestLabel}</span>
+                <span className="club-note__when tnum">{entry.request.createdAt.slice(0, 10)}</span>
               </div>
-            </div>
-          ))}
-          {selected && (
-            <div className="panel">
-              <h3 className="panel__title">{ru.friends.friendGames}</h3>
-              {games.isLoading && <p className="page-loader">{ru.common.loading}</p>}
-              {games.error && (
-                <p className="alert alert--error" role="alert">
-                  {ru.common.unknownError}
-                </p>
-              )}
-              {games.data?.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
-              {games.data?.map((game) => (
-                <div key={game.id} className="history-item">
-                  <span className="history-item__date">{game.startedAt?.slice(0, 10)}</span>
-                  <span className="history-item__result">{ru.history[game.result]}</span>
-                  <span className="history-item__meta">{game.category ?? '—'}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'search' && (
-        <div className="panel" id="panel-search" role="tabpanel" aria-labelledby="tab-search">
-          <label className="field">
-            <span className="field__label">{ru.friends.search}</span>
-            <input
-              className="field__input"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-          {query.length >= 2 && search.isLoading && (
-            <p className="page-loader">{ru.common.loading}</p>
-          )}
-          {query.length >= 2 && search.error && (
-            <p className="alert alert--error" role="alert">
-              {ru.common.unknownError}
-            </p>
-          )}
-          {search.data?.items.map((item) => (
-            <div className="friend-row" key={item.id}>
-              <span className="friend-row__name">{item.username}</span>
-              <span className="friend-row__status">
-                {item.online ? ru.friends.online : ru.friends.offline}
-              </span>
-              <button
-                className="button button--small"
-                type="button"
-                disabled={item.id === user?.id}
-                onClick={() => actions.send.mutate(item.id)}
-              >
-                {ru.friends.add}
-              </button>
-            </div>
-          ))}
-          {(query.length < 2 || search.data?.items.length === 0) && (
-            <div>
-              <p className="room-hint">{ru.friends.emptyHint}</p>
-              <button
-                className="button button--ghost button--small"
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setTab('friends');
-                }}
-              >
-                {ru.friends.list}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'requests' && (
-        <div className="panel" id="panel-requests" role="tabpanel" aria-labelledby="tab-requests">
-          {(incoming.isLoading || outgoing.isLoading) && (
-            <p className="page-loader">{ru.common.loading}</p>
-          )}
-          {(incoming.error || outgoing.error) && (
-            <p className="alert alert--error" role="alert">
-              {ru.common.unknownError}
-            </p>
-          )}
-          <h3 className="panel__title">{ru.friends.incoming}</h3>
-          {incoming.data?.map((request) => (
-            <div className="friend-row" key={request.id}>
-              <span className="friend-row__name">
-                {request.requesterName ?? request.requesterId}
-              </span>
-              <div className="actions">
+              <div className="club-note__actions">
                 <button
                   className="button button--small"
                   type="button"
-                  onClick={() => actions.answer.mutate({ id: request.id, action: 'accept' })}
+                  onClick={() =>
+                    requestActions.answer.mutate({ id: entry.request.id, action: 'accept' })
+                  }
                 >
                   {ru.friends.accept}
                 </button>
                 <button
                   className="button button--ghost button--small"
                   type="button"
-                  onClick={() => actions.answer.mutate({ id: request.id, action: 'decline' })}
+                  onClick={() =>
+                    requestActions.answer.mutate({ id: entry.request.id, action: 'decline' })
+                  }
                 >
                   {ru.friends.decline}
                 </button>
               </div>
-            </div>
-          ))}
-          <h3 className="panel__title">{ru.friends.outgoing}</h3>
-          {outgoing.data?.map((request) => (
-            <div className="friend-row" key={request.id}>
-              <span className="friend-row__name">
-                {request.addresseeName ?? request.addresseeId}
-              </span>
-              <button
-                className="button button--ghost button--small"
-                type="button"
-                onClick={() => actions.answer.mutate({ id: request.id, action: 'cancel' })}
-              >
-                {ru.friends.cancel}
-              </button>
-            </div>
-          ))}
-          {incoming.data?.length === 0 && outgoing.data?.length === 0 && (
-            <div>
-              <p className="room-hint">{ru.friends.emptyRequests}</p>
-              <button
-                className="button button--ghost button--small"
-                type="button"
-                onClick={() => setTab('invitations')}
-              >
-                {ru.friends.invitations}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'invitations' && (
-        <div
-          className="panel"
-          id="panel-invitations"
-          role="tabpanel"
-          aria-labelledby="tab-invitations"
-        >
-          <h3 className="panel__title">{ru.friends.inviteTitle}</h3>
-          <div className="invite-form">
-            <label className="field">
-              <span className="field__label">{ru.friends.list}</span>
-              <select
-                className="field__input"
-                value={invitee}
-                onChange={(event) => setInvitee(event.target.value)}
-              >
-                <option value="">—</option>
-                {friends.data?.items.map((friend) => (
-                  <option key={friend.id} value={friend.id}>
-                    {friend.username}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span className="field__label">{ru.room.color}</span>
-              <select
-                className="field__input"
-                value={inviteColor}
-                onChange={(event) => setInviteColor(event.target.value as 'w' | 'b')}
-              >
-                <option value="w">{ru.room.white}</option>
-                <option value="b">{ru.room.black}</option>
-              </select>
-            </label>
-            <label className="field">
-              <span className="field__label">{ru.room.minutes}</span>
-              <input
-                className="field__input"
-                type="number"
-                min={1}
-                max={180}
-                value={minutes}
-                onChange={(event) => setMinutes(Number(event.target.value))}
-              />
-            </label>
-            <label className="field">
-              <span className="field__label">{ru.room.increment}</span>
-              <input
-                className="field__input"
-                type="number"
-                min={0}
-                max={60}
-                value={increment}
-                onChange={(event) => setIncrement(Number(event.target.value))}
-              />
-            </label>
-            <button
-              className="button"
-              type="button"
-              disabled={!invitee || inviteActions.send.isPending}
-              onClick={() =>
-                inviteActions.send.mutate({
-                  userId: invitee,
-                  color: inviteColor,
-                  timeControl: { minutes, incrementSeconds: increment },
-                })
-              }
+            </article>
+          ) : (
+            <article
+              className="notice notice--held club-note"
+              key={`invitation-${entry.invitation.id}`}
             >
-              {ru.friends.invite}
-            </button>
-          </div>
-          {inviteActions.send.isSuccess && (
-            <p className="alert alert--success">{ru.friends.inviteSent}</p>
-          )}
-          {inviteActions.send.error && (
-            <p className="alert alert--error" role="alert">
-              {ru.common.unknownError}
-            </p>
-          )}
-
-          {(incomingInvites.isLoading || outgoingInvites.isLoading) && (
-            <p className="page-loader">{ru.common.loading}</p>
-          )}
-          {(incomingInvites.error || outgoingInvites.error) && (
-            <p className="alert alert--error" role="alert">
-              {ru.common.unknownError}
-            </p>
-          )}
-          <h3 className="panel__title">{ru.friends.incoming}</h3>
-          {incomingInvites.data?.map((invite) => (
-            <div className="friend-row" key={invite.id}>
-              <span className="friend-row__name">
-                {invite.inviterName ?? invite.inviterId}
-              </span>
-              <span
-                className="friend-row__status"
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-              >
-                {ru.room.minutes}: {invite.timeControlMinutes ?? '—'} · {ru.room.increment}:{' '}
-                {invite.timeControlIncrementSeconds ?? '—'}
-              </span>
-              <div className="actions">
+              <div className="club-note__head">
+                <span className="club-note__name">
+                  {entry.invitation.inviterName ?? entry.invitation.inviterId}
+                </span>
+                <span className="club-note__kind">{ru.friends.invitationLabel}</span>
+                <span className="club-note__when tnum">
+                  {ru.room.minutes} {entry.invitation.timeControlMinutes ?? '—'} · {ru.room.increment}{' '}
+                  {entry.invitation.timeControlIncrementSeconds ?? '—'}
+                </span>
+              </div>
+              <div className="club-note__actions">
                 <button
                   className="button button--small"
                   type="button"
                   onClick={() =>
                     inviteActions.answer.mutate(
-                      { id: invite.id, action: 'accept' },
+                      { id: entry.invitation.id, action: 'accept' },
                       {
                         onSuccess: (accepted) => {
                           if (accepted.roomId) navigate(`/room/${accepted.roomId}`);
@@ -375,60 +216,75 @@ export function FriendsPanel() {
                     )
                   }
                 >
-                  {ru.friends.acceptInvite}
+                  {ru.friends.acceptInviteAndEnter}
                 </button>
                 <button
                   className="button button--ghost button--small"
                   type="button"
                   onClick={() =>
-                    inviteActions.answer.mutate({ id: invite.id, action: 'decline' })
+                    inviteActions.answer.mutate({ id: entry.invitation.id, action: 'decline' })
                   }
                 >
-                  {ru.friends.declineInvite}
+                  {ru.friends.decline}
+                </button>
+              </div>
+            </article>
+          ),
+        )}
+      </div>
+    </section>
+  );
+}
+
+function AwaitingSection({
+  requests,
+  invitations,
+}: {
+  requests: FriendRequestDto[];
+  invitations: FriendInvitationDto[];
+}) {
+  const requestActions = useFriendActions();
+  const inviteActions = useInvitationActions();
+
+  const rows = [
+    ...requests.map((request) => ({
+      id: `request-${request.id}`,
+      name: request.addresseeName ?? request.addresseeId,
+      kind: ru.friends.requestLabel,
+      when: request.createdAt.slice(0, 10),
+      cancelLabel: ru.friends.cancel,
+      cancel: () => requestActions.answer.mutate({ id: request.id, action: 'cancel' }),
+    })),
+    ...invitations.map((invite) => ({
+      id: `invitation-${invite.id}`,
+      name: invite.inviteeName ?? invite.inviteeId,
+      kind: ru.friends.invitationLabel,
+      when: `${ru.room.minutes} ${invite.timeControlMinutes ?? '—'} · ${ru.room.increment} ${invite.timeControlIncrementSeconds ?? '—'} · ${invite.expiresAt.slice(0, 16).replace('T', ' ')}`,
+      cancelLabel: ru.friends.cancelInvite,
+      cancel: () => inviteActions.answer.mutate({ id: invite.id, action: 'cancel' }),
+    })),
+  ];
+
+  return (
+    <section className="club-section" id="club-awaiting" aria-label={ru.friends.awaiting}>
+      <h2 className="panel__title">{ru.friends.awaiting}</h2>
+      {rows.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
+      <div className="club-register">
+        {rows.map((row) => (
+          <div className="friend-entry friend-entry--plain" key={row.id}>
+            <div className="friend-entry__row">
+              <span className="friend-entry__name-text">{row.name}</span>
+              <span className="friend-entry__kind">{row.kind}</span>
+              <span className="friend-entry__when tnum">{row.when}</span>
+              <div className="friend-entry__actions">
+                <button className="button button--ghost button--small" type="button" onClick={row.cancel}>
+                  {row.cancelLabel}
                 </button>
               </div>
             </div>
-          ))}
-
-          <h3 className="panel__title">{ru.friends.outgoing}</h3>
-          {outgoingInvites.data?.map((invite) => (
-            <div className="friend-row" key={invite.id}>
-              <span className="friend-row__name">
-                {invite.inviteeName ?? invite.inviteeId}
-              </span>
-              <span
-                className="friend-row__status"
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-              >
-                {ru.room.minutes}: {invite.timeControlMinutes ?? '—'} · {ru.room.increment}:{' '}
-                {invite.timeControlIncrementSeconds ?? '—'} ·{' '}
-                {invite.expiresAt.slice(0, 16).replace('T', ' ')}
-              </span>
-              <button
-                className="button button--ghost button--small"
-                type="button"
-                onClick={() =>
-                  inviteActions.answer.mutate({ id: invite.id, action: 'cancel' })
-                }
-              >
-                {ru.friends.cancelInvite}
-              </button>
-            </div>
-          ))}
-          {incomingInvites.data?.length === 0 && outgoingInvites.data?.length === 0 && (
-            <div>
-              <p className="room-hint">{ru.friends.emptyInvitations}</p>
-              <button
-                className="button button--ghost button--small"
-                type="button"
-                onClick={() => setTab('friends')}
-              >
-                {ru.friends.list}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

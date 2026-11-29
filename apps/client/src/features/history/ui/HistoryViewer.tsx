@@ -1,5 +1,6 @@
 import type { Color, GameHistoryDetailDto } from '@chess/shared';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import {
   formatClock,
@@ -9,6 +10,8 @@ import {
   squareName,
 } from '@/entities/game';
 import { exportPgn } from '@/entities/history';
+import { parseListParams, serializeListParams } from '@/features/history/model/journal';
+import { useHistory } from '@/features/history/model/use-history';
 import { getLocale, ru } from '@/shared/i18n';
 import { Piece } from '@/shared/ui';
 
@@ -39,9 +42,11 @@ function arrowPoint(index: number, flipped: boolean): { x: number; y: number } {
 
 interface HistoryViewerProps {
   detail: GameHistoryDetailDto;
+  back: string;
 }
 
-export function HistoryViewer({ detail }: HistoryViewerProps) {
+export function HistoryViewer({ detail, back }: HistoryViewerProps) {
+  const navigate = useNavigate();
   const [ply, setPly] = useState(detail.state.moves.length);
   const [flipped, setFlipped] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -52,6 +57,11 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
   const [arrowFrom, setArrowFrom] = useState<number | null>(null);
   const [arrow, setArrow] = useState<{ from: number; to: number } | null>(null);
   const moves = detail.state.moves;
+  const backQuery = serializeListParams(parseListParams(back));
+  const list = useHistory(parseListParams(back));
+  const index = list.data?.items.findIndex((item) => item.id === detail.id) ?? -1;
+  const previous = index > 0 ? list.data?.items[index - 1] : undefined;
+  const next = index >= 0 ? list.data?.items[index + 1] : undefined;
 
   useEffect(() => setPly(moves.length), [detail.id, moves.length]);
   useEffect(() => {
@@ -134,6 +144,11 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
     setArrowFrom(null);
   };
 
+  const goTo = (id?: string) => {
+    if (!id) return;
+    navigate(`/history/${id}${backQuery ? `?back=${encodeURIComponent(backQuery)}` : ''}`);
+  };
+
   const start = arrow ? arrowPoint(arrow.from, flipped) : null;
   const end = arrow ? arrowPoint(arrow.to, flipped) : null;
 
@@ -147,20 +162,46 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
   };
 
   return (
-    <div className="match-card match-card--live">
-      <div className="match-board-column">
-        <div className="clocks">
-          <div className="clock clock--w">
-            <span className="clock__swatch" />
-            <span className="clock__name">{detail.whiteName ?? detail.whitePlayerId}</span>
-            <span className="clock__time">{formatClock(clockFor('w'))}</span>
-          </div>
-          <div className="clock clock--b">
-            <span className="clock__swatch" />
-            <span className="clock__name">{detail.blackName ?? detail.blackPlayerId}</span>
-            <span className="clock__time">{formatClock(clockFor('b'))}</span>
-          </div>
+    <div className="journal-detail match-card">
+      <div className="journal-detail__head">
+        <div className="journal-detail__headline">
+          <h2 className="journal-detail__title">{ru.history.record}</h2>
+          <p className="journal-detail__meta">
+            <time className="journal-detail__date" dateTime={detail.startedAt}>
+              {detail.startedAt?.slice(0, 10) ?? ru.history.undated}
+            </time>
+            <span className={`journal-detail__result journal-detail__result--${detail.result}`}>
+              {ru.history[detail.result]}
+            </span>
+            <span className="journal-detail__control">
+              {ru.history.timeControl}:{' '}
+              {detail.timeControl
+                ? `${detail.timeControl.minutes}+${detail.timeControl.incrementSeconds}`
+                : '—'}
+            </span>
+          </p>
         </div>
+        <div className="journal-detail__nav" role="group" aria-label={ru.history.recordNav}>
+          <button
+            className="button button--ghost button--small"
+            type="button"
+            disabled={!previous}
+            onClick={() => goTo(previous?.id)}
+          >
+            ← {ru.history.prevRecord}
+          </button>
+          <button
+            className="button button--ghost button--small"
+            type="button"
+            disabled={!next}
+            onClick={() => goTo(next?.id)}
+          >
+            {ru.history.nextRecord} →
+          </button>
+        </div>
+      </div>
+
+      <div className="match-board-column">
         <div className="match-board-wrap">
           <div className="match-board" aria-label={ru.game.boardLabel}>
             {order.map((index) => {
@@ -210,23 +251,34 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
                     markerHeight="5"
                     orient="auto"
                   >
-                    <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
+                    <path className="journal-detail__arrow-head" d="M 0 0 L 10 5 L 0 10 z" />
                   </marker>
                 </defs>
                 <line
+                  className="journal-detail__arrow"
                   x1={start.x}
                   y1={start.y}
                   x2={end.x}
                   y2={end.y}
-                  stroke="var(--accent)"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
                   markerEnd="url(#history-arrow-head)"
                 />
               </>
             )}
           </svg>
         </div>
+        <p className="journal-detail__final">
+          <span className="journal-detail__final-label">{ru.history.finalTime}</span>
+          <span className="journal-detail__final-clock">
+            <span className="journal-detail__swatch" />
+            {detail.whiteName ?? detail.whitePlayerId}
+            <strong>{formatClock(clockFor('w'))}</strong>
+          </span>
+          <span className="journal-detail__final-clock">
+            <span className="journal-detail__swatch journal-detail__swatch--black" />
+            {detail.blackName ?? detail.blackPlayerId}
+            <strong>{formatClock(clockFor('b'))}</strong>
+          </span>
+        </p>
         <div className="actions">
           <button
             className="button button--ghost button--small"
@@ -291,7 +343,8 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
 
       <div className="match-panel">
         <p className="room-hint">
-          {detail.category ?? '—'} · {detail.startedAt?.slice(0, 10) ?? '—'}
+          {detail.category ? ru.profile[detail.category] : '—'} ·{' '}
+          {detail.startedAt?.slice(0, 10) ?? ru.history.undated}
         </p>
         <div className="moves-head">
           <h3 className="field__label">{ru.game.moves}</h3>
@@ -312,12 +365,13 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
             </button>
           </div>
         </div>
-        <ol className="moves">
+        <ol className="journal-moves">
           {moves.map((move, index) => (
             <li key={move.halfmove}>
               <button
-                className={index + 1 === ply ? 'moves__active' : undefined}
+                className={index + 1 === ply ? 'journal-moves__active' : undefined}
                 type="button"
+                aria-current={index + 1 === ply ? 'step' : undefined}
                 onClick={() => {
                   setPlaying(false);
                   setPly(index + 1);
