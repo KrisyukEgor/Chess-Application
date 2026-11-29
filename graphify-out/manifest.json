@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/app/layouts/PrivateLayout.tsx": {
-    "mtime": 1795971431.1165464,
-    "seen": 1795983292.2201805,
-    "ast_hash": "df47c408c7af1234ed24b86ff4d5c72e",
+    "mtime": 1795988557.9032693,
+    "seen": 1795988846.9729502,
+    "ast_hash": "eca37b752d77366d07bf01a7c432d654",
     "semantic_hash": ""
   },
   "apps/client/src/app/layouts/PublicLayout.tsx": {
@@ -234,9 +234,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/home/ui/HomePage.tsx": {
-    "mtime": 1795971431.1929836,
-    "seen": 1795983292.2201805,
-    "ast_hash": "6a498dae150fb1e547c63910d6036a8a",
+    "mtime": 1795988520.977875,
+    "seen": 1795988847.006615,
+    "ast_hash": "33411cc61866043eb936f90e3ca09f09",
     "semantic_hash": ""
   },
   "apps/client/src/pages/login/index.ts": {
@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1795988147.0427837,
-    "seen": 1795988276.627533,
-    "ast_hash": "89b846ff61ee242eb5000699eea82ac9",
+    "mtime": 1795988502.4573348,
+    "seen": 1795988847.013649,
+    "ast_hash": "89a5702badf026d12a1e4124a2bb4ba6",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1795988135.9932618,
-    "seen": 1795988276.627533,
-    "ast_hash": "bab8390612986e28124d6b0f6020900d",
+    "mtime": 1795988465.8720922,
+    "seen": 1795988847.013649,
+    "ast_hash": "939d62134be3ec12c447bb9526f00256",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795988267.2929251,
-    "seen": 1795988276.7308068,
-    "ast_hash": "50990f3216631f1e0582ba5e24669977",
+    "mtime": 1795988836.0462985,
+    "seen": 1795988847.1312032,
+    "ast_hash": "0978ab0c38dddb730bb0ca634b78fbe4",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -3288,9 +3288,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/navigation/ui/HeaderNav.tsx": {
-    "mtime": 1795971431.1627343,
-    "seen": 1795983292.2201805,
-    "ast_hash": "a87b18684d715845c7a9056ae4948b6a",
+    "mtime": 1795988535.4464386,
+    "seen": 1795988846.9946113,
+    "ast_hash": "63f924edede6b926ada4dbf63137f8e8",
     "semantic_hash": ""
   },
   "docs/navigation-design.md": {
@@ -3321,6 +3321,12 @@
     "mtime": 1795988196.3090599,
     "seen": 1795988276.7308068,
     "ast_hash": "54206e3a328972288c383cdcd4bc724a",
+    "semantic_hash": ""
+  },
+  "docs/home-page-design.md": {
+    "mtime": 1795988779.3287196,
+    "seen": 1795988847.1322036,
+    "ast_hash": "386a86dcb4a1e3dfa3ae8cc1f8ed3a13",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
