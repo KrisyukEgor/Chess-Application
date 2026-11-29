@@ -1,6 +1,6 @@
 import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
 import { WS_EVENTS } from '@chess/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   formatClock,
@@ -34,6 +34,7 @@ interface GameViewProps {
   clearError: () => void;
   send: (event: string, payload: unknown) => void;
   getRttMs: () => number;
+  heldActions?: ReactNode;
 }
 
 const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
@@ -47,6 +48,7 @@ export function GameView({
   clearError,
   send,
   getRttMs,
+  heldActions,
 }: GameViewProps) {
   const myColor: Color | null =
     userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
@@ -234,7 +236,7 @@ export function GameView({
   const status = !connected
     ? ru.game.connecting
     : state.status === 'finished'
-      ? result || ru.game.statusFinished
+      ? ru.game.statusFinished
       : state.status === 'waiting'
         ? ru.game.statusWaiting
         : myColor === null
@@ -242,182 +244,214 @@ export function GameView({
           : myColor === state.turn
             ? ru.game.statusYourTurn
             : ru.game.statusOpponentTurn;
-  const statusTone = !connected
-    ? 'idle'
-    : state.status === 'finished'
-      ? 'done'
-      : myColor !== null && myColor === state.turn
-        ? 'active'
-        : 'idle';
   const clockMs = (color: Color) => remainingMs(state, color, now, clockRef.current);
+  const heldNeedsAction = drawByThem || takebackByThem || Boolean(confirmAction);
+  const heldTone = heldNeedsAction ? 'active' : state.status === 'finished' ? 'done' : 'idle';
+  const effectiveStatusTone = state.status === 'finished' ? 'done' : 'idle';
+  const topColor: Color = myColor === 'b' ? 'w' : 'b';
+  const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
+
+  const renderClock = (color: Color) => {
+    const time = clockMs(color);
+    const active =
+      state.turn === color &&
+      state.status === 'in_progress' &&
+      connected &&
+      !heldNeedsAction;
+    return (
+      <div
+        className={`clock clock--${color}${active ? ' clock--active' : ''}${
+          time !== undefined && time < 30_000 ? ' clock--low' : ''
+        }`}
+      >
+        <span className="clock__swatch" aria-hidden="true" />
+        <span className="clock__name">
+          {color === myColor ? ru.game.you : color === 'w' ? ru.room.white : ru.room.black}
+          {time !== undefined && time < 30_000 && (
+            <span className="clock__flag">{ru.game.lowTime}</span>
+          )}
+        </span>
+        <span className="clock__time">{formatClock(time)}</span>
+      </div>
+    );
+  };
 
   return (
-    <div className="match-card match-card--live">
-      <div className="match-board-column">
-        <p className={`game-status game-status--${statusTone}`} role="status">
-          <span className="game-status__dot" aria-hidden="true" />
-          {status}
-          {state.isCheck && state.status === 'in_progress' && (
-            <span className="game-status__check">{ru.game.check}</span>
-          )}
+    <>
+      {error && (
+        <p className="alert alert--error" role="alert">
+          {error}{' '}
+          <button
+            className="alert__close"
+            type="button"
+            aria-label={ru.common.dismiss}
+            onClick={clearError}
+          >
+            ×
+          </button>
         </p>
-
-        <div className="clocks">
-          {(['w', 'b'] as const).map((color) => {
-            const time = clockMs(color);
-            const active = state.turn === color && state.status === 'in_progress';
-            return (
-              <div
-                key={color}
-                className={`clock clock--${color}${active ? ' clock--active' : ''}${
-                  time !== undefined && time < 30_000 ? ' clock--low' : ''
-                }`}
-              >
-                <span className="clock__swatch" aria-hidden="true" />
-                <span className="clock__name">
-                  {color === myColor
-                    ? ru.game.you
-                    : color === 'w'
-                      ? ru.room.white
-                      : ru.room.black}
-                  {time !== undefined && time < 30_000 && (
-                    <span className="clock__flag">{ru.game.lowTime}</span>
-                  )}
-                </span>
-                <span className="clock__time">{formatClock(time)}</span>
-              </div>
-            );
-          })}
-        </div>
-
-        <Board
-          fen={state.fen}
-          myColor={myColor}
-          flipped={flipped}
-          selected={selected}
-          targets={targets}
-          illegalSquare={illegal}
-          lastMove={lastMove}
-          checkSquare={checkSquare}
-          premoveFrom={planned?.from ?? null}
-          premoveTo={planned?.to ?? null}
-          onSquareClick={handleSquare}
-          onDrop={handleDrop}
-        />
-      </div>
-
-      <div className="match-panel">
-        {error && (
-          <p className="alert alert--error" role="alert">
-            {error}{' '}
-            <button
-              className="alert__close"
-              type="button"
-              aria-label={ru.common.dismiss}
-              onClick={clearError}
-            >
-              ×
-            </button>
+      )}
+      <div className="match-card match-card--live">
+        <div className="match-board-column">
+          <p className={`game-status game-status--${effectiveStatusTone}`} role="status">
+            <span className="game-status__dot" aria-hidden="true" />
+            {status}
+            {state.isCheck && state.status === 'in_progress' && (
+              <span className="game-status__check">{ru.game.check}</span>
+            )}
           </p>
-        )}
 
-        {planned && (
-          <div className="notice notice--held">
-            <span>
-              {ru.game.premovePlanned}: {planned.from} → {planned.to}
-            </span>
+          <div className="board-clock board-clock--top">{renderClock(topColor)}</div>
+
+          <div className="board-stage">
+            <Board
+              fen={state.fen}
+              myColor={myColor}
+              flipped={flipped}
+              selected={selected}
+              targets={targets}
+              illegalSquare={illegal}
+              lastMove={lastMove}
+              checkSquare={checkSquare}
+              premoveFrom={planned?.from ?? null}
+              premoveTo={planned?.to ?? null}
+              interactive={canMove || planning}
+              onSquareClick={handleSquare}
+              onDrop={handleDrop}
+            />
+            {promotion && (
+              <div className="promotion promotion--overlay" role="group" aria-label={ru.game.promotion}>
+                <p className="field__label">{ru.game.promotion}</p>
+                <div className="promotion__choices">
+                  {PROMOTIONS.map((piece) => (
+                    <button
+                      key={piece}
+                      className="promotion__piece"
+                      type="button"
+                      onClick={() => {
+                        unlockSound();
+                        if (promotion.planned) {
+                          plan({ from: promotion.from, to: promotion.to, promotion: piece });
+                        } else {
+                          sendMove(promotion.from, promotion.to, piece);
+                        }
+                        setPromotion(null);
+                      }}
+                    >
+                      <Piece type={piece} color={myColor ?? 'w'} />
+                      <span className="promotion__name">{ru.game.pieces[piece]}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="board-clock board-clock--bottom">{renderClock(bottomColor)}</div>
+
+          <div className="board-tools">
             <button
               className="button button--ghost button--small"
               type="button"
-              onClick={clear}
+              onClick={() => setFlipped((value) => !value)}
             >
-              {ru.game.premoveCancel}
+              {ru.game.flip}
             </button>
           </div>
-        )}
-        {illegal && (
-          <p className="notice notice--illegal" role="status">
-            {ru.game.illegalMove}
-          </p>
-        )}
-        {result && <p className="notice notice--result">{result}</p>}
-        {state.reason && state.status === 'finished' && (
-          <p className="room-hint">{ru.game.reason[state.reason]}</p>
-        )}
+        </div>
 
-        {drawByMe && <p className="notice notice--held">{ru.game.drawPendingMine}</p>}
-        {drawByThem && (
-          <div className="notice notice--held">
-            <p>{ru.game.drawPendingTheirs}</p>
-            <div className="actions">
-              <button
-                className="button"
-                type="button"
-                onClick={() => act(WS_EVENTS.GAME.DRAW_ACCEPT)}
-              >
-                {ru.game.drawAccept}
-              </button>
-              <button
-                className="button button--ghost"
-                type="button"
-                onClick={() => act(WS_EVENTS.GAME.DRAW_DECLINE)}
-              >
-                {ru.game.drawDecline}
-              </button>
-            </div>
-          </div>
-        )}
-        {takebackByMe && (
-          <p className="notice notice--held">{ru.game.takebackPendingMine}</p>
-        )}
-        {takebackByThem && (
-          <div className="notice notice--held">
-            <p>{ru.game.takebackPendingTheirs}</p>
-            <div className="actions">
-              <button
-                className="button"
-                type="button"
-                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_ACCEPT)}
-              >
-                {ru.game.takebackAccept}
-              </button>
-              <button
-                className="button button--ghost"
-                type="button"
-                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_DECLINE)}
-              >
-                {ru.game.takebackDecline}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {promotion && (
-          <div className="promotion">
-            <p className="field__label">{ru.game.promotion}</p>
-            <div className="promotion__choices">
-              {PROMOTIONS.map((piece) => (
+        <div className="match-panel">
+        <div className={`held-slot held-slot--${heldTone}`} aria-live="polite">
+          {confirmAction ? (
+            <div className="held-slot__body" role="alertdialog">
+              <p>{confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}</p>
+              <div className="actions">
                 <button
-                  key={piece}
-                  className="promotion__piece"
+                  className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
                   type="button"
                   onClick={() => {
-                    unlockSound();
-                    if (promotion.planned) {
-                      plan({ from: promotion.from, to: promotion.to, promotion: piece });
-                    } else {
-                      sendMove(promotion.from, promotion.to, piece);
-                    }
-                    setPromotion(null);
+                    act(
+                      confirmAction === 'resign'
+                        ? WS_EVENTS.GAME.RESIGN
+                        : WS_EVENTS.GAME.DRAW_OFFER,
+                    );
+                    setConfirmAction(null);
                   }}
                 >
-                  <Piece type={piece} color={myColor ?? 'w'} />
-                  <span className="promotion__name">{ru.game.pieces[piece]}</span>
+                  {ru.game.confirm}
                 </button>
-              ))}
+                <button
+                  className="button button--ghost"
+                  type="button"
+                  onClick={() => setConfirmAction(null)}
+                >
+                  {ru.game.cancelAction}
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          ) : drawByThem ? (
+            <div className="held-slot__body">
+              <p>{ru.game.drawPendingTheirs}</p>
+              <div className="actions">
+                <button className="button" type="button" onClick={() => act(WS_EVENTS.GAME.DRAW_ACCEPT)}>
+                  {ru.game.drawAccept}
+                </button>
+                <button
+                  className="button button--ghost"
+                  type="button"
+                  onClick={() => act(WS_EVENTS.GAME.DRAW_DECLINE)}
+                >
+                  {ru.game.drawDecline}
+                </button>
+              </div>
+            </div>
+          ) : takebackByThem ? (
+            <div className="held-slot__body">
+              <p>{ru.game.takebackPendingTheirs}</p>
+              <div className="actions">
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => act(WS_EVENTS.GAME.TAKEBACK_ACCEPT)}
+                >
+                  {ru.game.takebackAccept}
+                </button>
+                <button
+                  className="button button--ghost"
+                  type="button"
+                  onClick={() => act(WS_EVENTS.GAME.TAKEBACK_DECLINE)}
+                >
+                  {ru.game.takebackDecline}
+                </button>
+              </div>
+            </div>
+          ) : drawByMe ? (
+            <p className="held-slot__body">{ru.game.drawPendingMine}</p>
+          ) : takebackByMe ? (
+            <p className="held-slot__body">{ru.game.takebackPendingMine}</p>
+          ) : planned ? (
+            <div className="held-slot__body">
+              <span>
+                {ru.game.premovePlanned}: {planned.from} → {planned.to}
+              </span>
+              <button className="button button--ghost button--small" type="button" onClick={clear}>
+                {ru.game.premoveCancel}
+              </button>
+            </div>
+          ) : state.status === 'finished' ? (
+            <div className="held-slot__body">
+              <p className="held-slot__title">{result}</p>
+              {state.reason && <p className="room-hint">{ru.game.reason[state.reason]}</p>}
+              {heldActions}
+            </div>
+          ) : illegal ? (
+            <p className="held-slot__body held-slot__body--error" role="status">
+              {ru.game.illegalMove}
+            </p>
+          ) : (
+            <p className="held-slot__empty">{ru.game.heldEmpty}</p>
+          )}
+        </div>
 
         <div className="moves-block">
           <div className="moves-head">
@@ -487,46 +521,8 @@ export function GameView({
           </div>
         )}
 
-        {confirmAction && (
-          <div className="notice notice--held" role="alertdialog">
-            <p>
-              {confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}
-            </p>
-            <div className="actions">
-              <button
-                className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
-                type="button"
-                onClick={() => {
-                  act(
-                    confirmAction === 'resign'
-                      ? WS_EVENTS.GAME.RESIGN
-                      : WS_EVENTS.GAME.DRAW_OFFER,
-                  );
-                  setConfirmAction(null);
-                }}
-              >
-                {ru.game.confirm}
-              </button>
-              <button
-                className="button button--ghost"
-                type="button"
-                onClick={() => setConfirmAction(null)}
-              >
-                {ru.game.cancelAction}
-              </button>
-            </div>
-          </div>
-        )}
-
-        <button
-          className="button button--ghost button--small"
-          type="button"
-          onClick={() => setFlipped((value) => !value)}
-        >
-          {ru.game.flip}
-        </button>
-
       </div>
-    </div>
+      </div>
+    </>
   );
 }

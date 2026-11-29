@@ -140,6 +140,7 @@ export const ru = {
     statusSpectating: 'Вы наблюдаете партию',
     statusFinished: 'Партия завершена',
     statusWaiting: 'Ожидание соперника',
+    heldEmpty: 'Ожидающих действий нет',
     lowTime: 'Мало времени',
     check: 'Шах',
     illegalMove: 'Этот ход недоступен',

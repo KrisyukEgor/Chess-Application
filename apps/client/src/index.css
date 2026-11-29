@@ -578,7 +578,7 @@ select {
 }
 
 .match-card--setup {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
 }
 
 .match-card--live {
@@ -601,6 +601,39 @@ select {
   gap: 12px;
   width: min(100%, 600px);
   min-width: 0;
+}
+
+.board-stage {
+  position: relative;
+  width: 100%;
+}
+
+.board-clock,
+.board-tools {
+  width: 100%;
+}
+
+.board-tools {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.promotion--overlay {
+  position: absolute;
+  left: 50%;
+  bottom: 4%;
+  z-index: 2;
+  width: min(92%, 340px);
+  transform: translateX(-50%);
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.match-board .square:disabled {
+  cursor: default;
 }
 
 .match-panel {
@@ -902,6 +935,100 @@ select {
 .notice--result {
   font-weight: 600;
   background: var(--surface-alt);
+}
+
+.held-slot {
+  display: flex;
+  align-items: center;
+  min-height: 64px;
+  padding: 10px 12px;
+  font-size: 0.9rem;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.held-slot__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+}
+
+.held-slot__body--error {
+  color: var(--danger);
+}
+
+.held-slot__title {
+  width: 100%;
+  margin: 0;
+  font-weight: 700;
+}
+
+.held-slot__empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.held-slot--active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.held-slot--done {
+  background: var(--surface-alt);
+}
+
+.seat-column {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+
+.seats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.seat {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.seat--taken {
+  background: var(--surface-alt);
+  border-color: var(--accent);
+}
+
+.seat__swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--board-light);
+}
+
+.seat--b .seat__swatch {
+  background: var(--board-dark);
+}
+
+.seat__label {
+  font-weight: 600;
+}
+
+.seat__state {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .moves-block {

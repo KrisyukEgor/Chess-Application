@@ -142,6 +142,7 @@ export const en = {
     statusSpectating: 'You are spectating',
     statusFinished: 'Game over',
     statusWaiting: 'Waiting for the opponent',
+    heldEmpty: 'Nothing pending',
     lowTime: 'Low time',
     check: 'Check',
     illegalMove: 'That move is not available',

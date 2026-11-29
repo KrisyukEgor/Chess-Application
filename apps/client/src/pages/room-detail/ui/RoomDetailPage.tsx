@@ -37,6 +37,12 @@ export function RoomDetailPage() {
 
   return (
     <div className="page page--wide">
+      {!game.state && game.error && (
+        <p className="alert alert--error" role="alert">
+          {game.error}
+        </p>
+      )}
+
       <div className="match-heading">
         <h1 className="page-title">{ru.room.title}</h1>
         <span className="match-code">{room.code}</span>
@@ -52,30 +58,37 @@ export function RoomDetailPage() {
           clearError={game.clearError}
           send={game.send}
           getRttMs={game.getRttMs}
+          heldActions={finished ? <RoomActions room={room} userId={user?.id} finished /> : undefined}
         />
       ) : (
         <div className="match-card match-card--setup">
-          <div className="board-preview" aria-hidden="true">
-            {Array.from({ length: 64 }, (_, index) => (
-              <span
-                key={index}
-                className={
-                  (Math.floor(index / 8) + (index % 8)) % 2 === 0
-                    ? 'square square--light'
-                    : 'square square--dark'
-                }
-              />
-            ))}
-          </div>
-          <div className="match-panel">
+          <div className="seat-column">
             <h2 className="panel__title">
               {room.gameId ? ru.game.connecting : ru.room.waiting}
             </h2>
+            <div className="seats">
+              {(['w', 'b'] as const).map((color) => {
+                const taken = color === 'w' ? room.whitePlayerId : room.blackPlayerId;
+                return (
+                  <div
+                    key={color}
+                    className={`seat seat--${color}${taken ? ' seat--taken' : ''}`}
+                  >
+                    <span className="seat__swatch" aria-hidden="true" />
+                    <span className="seat__label">
+                      {color === 'w' ? ru.room.white : ru.room.black}
+                    </span>
+                    <span className="seat__state">
+                      {taken ? ru.game.seated : ru.room.waiting}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="room-hint">{ru.room.waitingHint}</p>
+          </div>
+          <div className="match-panel">
             <dl className="profile">
-              <dt>{ru.room.white}</dt>
-              <dd>{room.whitePlayerId ? ru.game.seated : ru.room.waiting}</dd>
-              <dt>{ru.room.black}</dt>
-              <dd>{room.blackPlayerId ? ru.game.seated : '—'}</dd>
               <dt>{ru.room.time}</dt>
               <dd>
                 {room.timeControl
@@ -85,20 +98,8 @@ export function RoomDetailPage() {
               <dt>{ru.room.observers}</dt>
               <dd>{room.observers.length}</dd>
             </dl>
-            <p className="room-hint">{ru.room.waitingHint}</p>
             <RoomActions room={room} userId={user?.id} finished={finished} />
-            {game.error && (
-              <p className="alert alert--error" role="alert">
-                {game.error}
-              </p>
-            )}
           </div>
-        </div>
-      )}
-
-      {finished && (
-        <div className="match-footer">
-          <RoomActions room={room} userId={user?.id} finished />
         </div>
       )}
     </div>

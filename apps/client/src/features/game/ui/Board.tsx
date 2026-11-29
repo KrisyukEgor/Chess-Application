@@ -15,6 +15,7 @@ interface BoardProps {
   checkSquare: Square | null;
   premoveFrom: Square | null;
   premoveTo: Square | null;
+  interactive: boolean;
   onSquareClick: (square: Square) => void;
   onDrop: (from: Square, to: Square) => void;
 }
@@ -30,6 +31,7 @@ export function Board({
   checkSquare,
   premoveFrom,
   premoveTo,
+  interactive,
   onSquareClick,
   onDrop,
 }: BoardProps) {
@@ -73,6 +75,7 @@ export function Board({
             className={className}
             aria-label={squareAriaLabel(square, { piece, ...visual }, locale)}
             aria-pressed={visual.selected}
+            disabled={!interactive}
             onClick={() => onSquareClick(square)}
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => {

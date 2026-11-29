@@ -1,5 +1,795 @@
 # Changes
 
+## 2026-11-30 — Каркас «стол и бланк» на странице партии
+
+Часы разнесены по кромкам доски, предложения и результат собраны в один HELD SLOT, превращение стало оверлеем на доске, наблюдатель получил неактивные клетки, а ожидание показывает кресла вместо пустой доски.
+
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -1,6 +1,6 @@
+ import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
+ import { WS_EVENTS } from '@chess/shared';
+-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ 
+ import {
+   formatClock,
+@@ -34,6 +34,7 @@ interface GameViewProps {
+   clearError: () => void;
+   send: (event: string, payload: unknown) => void;
+   getRttMs: () => number;
++  heldActions?: ReactNode;
+ }
+ 
+ const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
+@@ -47,6 +48,7 @@ export function GameView({
+   clearError,
+   send,
+   getRttMs,
++  heldActions,
+ }: GameViewProps) {
+   const myColor: Color | null =
+     userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
+@@ -234,7 +236,7 @@ export function GameView({
+   const status = !connected
+     ? ru.game.connecting
+     : state.status === 'finished'
+-      ? result || ru.game.statusFinished
++      ? ru.game.statusFinished
+       : state.status === 'waiting'
+         ? ru.game.statusWaiting
+         : myColor === null
+@@ -242,182 +244,214 @@ export function GameView({
+           : myColor === state.turn
+             ? ru.game.statusYourTurn
+             : ru.game.statusOpponentTurn;
+-  const statusTone = !connected
+-    ? 'idle'
+-    : state.status === 'finished'
+-      ? 'done'
+-      : myColor !== null && myColor === state.turn
+-        ? 'active'
+-        : 'idle';
+   const clockMs = (color: Color) => remainingMs(state, color, now, clockRef.current);
++  const heldNeedsAction = drawByThem || takebackByThem || Boolean(confirmAction);
++  const heldTone = heldNeedsAction ? 'active' : state.status === 'finished' ? 'done' : 'idle';
++  const effectiveStatusTone = state.status === 'finished' ? 'done' : 'idle';
++  const topColor: Color = myColor === 'b' ? 'w' : 'b';
++  const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
+ 
+-  return (
+-    <div className="match-card match-card--live">
+-      <div className="match-board-column">
+-        <p className={`game-status game-status--${statusTone}`} role="status">
+-          <span className="game-status__dot" aria-hidden="true" />
+-          {status}
+-          {state.isCheck && state.status === 'in_progress' && (
+-            <span className="game-status__check">{ru.game.check}</span>
++  const renderClock = (color: Color) => {
++    const time = clockMs(color);
++    const active =
++      state.turn === color &&
++      state.status === 'in_progress' &&
++      connected &&
++      !heldNeedsAction;
++    return (
++      <div
++        className={`clock clock--${color}${active ? ' clock--active' : ''}${
++          time !== undefined && time < 30_000 ? ' clock--low' : ''
++        }`}
++      >
++        <span className="clock__swatch" aria-hidden="true" />
++        <span className="clock__name">
++          {color === myColor ? ru.game.you : color === 'w' ? ru.room.white : ru.room.black}
++          {time !== undefined && time < 30_000 && (
++            <span className="clock__flag">{ru.game.lowTime}</span>
+           )}
++        </span>
++        <span className="clock__time">{formatClock(time)}</span>
++      </div>
++    );
++  };
++
++  return (
++    <>
++      {error && (
++        <p className="alert alert--error" role="alert">
++          {error}{' '}
++          <button
++            className="alert__close"
++            type="button"
++            aria-label={ru.common.dismiss}
++            onClick={clearError}
++          >
++            ×
++          </button>
+         </p>
++      )}
++      <div className="match-card match-card--live">
++        <div className="match-board-column">
++          <p className={`game-status game-status--${effectiveStatusTone}`} role="status">
++            <span className="game-status__dot" aria-hidden="true" />
++            {status}
++            {state.isCheck && state.status === 'in_progress' && (
++              <span className="game-status__check">{ru.game.check}</span>
++            )}
++          </p>
+ 
+-        <div className="clocks">
+-          {(['w', 'b'] as const).map((color) => {
+-            const time = clockMs(color);
+-            const active = state.turn === color && state.status === 'in_progress';
+-            return (
+-              <div
+-                key={color}
+-                className={`clock clock--${color}${active ? ' clock--active' : ''}${
+-                  time !== undefined && time < 30_000 ? ' clock--low' : ''
+-                }`}
+-              >
+-                <span className="clock__swatch" aria-hidden="true" />
+-                <span className="clock__name">
+-                  {color === myColor
+-                    ? ru.game.you
+-                    : color === 'w'
+-                      ? ru.room.white
+-                      : ru.room.black}
+-                  {time !== undefined && time < 30_000 && (
+-                    <span className="clock__flag">{ru.game.lowTime}</span>
+-                  )}
+-                </span>
+-                <span className="clock__time">{formatClock(time)}</span>
+-              </div>
+-            );
+-          })}
+-        </div>
++          <div className="board-clock board-clock--top">{renderClock(topColor)}</div>
+ 
+-        <Board
+-          fen={state.fen}
+-          myColor={myColor}
+-          flipped={flipped}
+-          selected={selected}
+-          targets={targets}
+-          illegalSquare={illegal}
+-          lastMove={lastMove}
+-          checkSquare={checkSquare}
+-          premoveFrom={planned?.from ?? null}
+-          premoveTo={planned?.to ?? null}
+-          onSquareClick={handleSquare}
+-          onDrop={handleDrop}
+-        />
+-      </div>
++          <div className="board-stage">
++            <Board
++              fen={state.fen}
++              myColor={myColor}
++              flipped={flipped}
++              selected={selected}
++              targets={targets}
++              illegalSquare={illegal}
++              lastMove={lastMove}
++              checkSquare={checkSquare}
++              premoveFrom={planned?.from ?? null}
++              premoveTo={planned?.to ?? null}
++              interactive={canMove || planning}
++              onSquareClick={handleSquare}
++              onDrop={handleDrop}
++            />
++            {promotion && (
++              <div className="promotion promotion--overlay" role="group" aria-label={ru.game.promotion}>
++                <p className="field__label">{ru.game.promotion}</p>
++                <div className="promotion__choices">
++                  {PROMOTIONS.map((piece) => (
++                    <button
++                      key={piece}
++                      className="promotion__piece"
++                      type="button"
++                      onClick={() => {
++                        unlockSound();
++                        if (promotion.planned) {
++                          plan({ from: promotion.from, to: promotion.to, promotion: piece });
++                        } else {
++                          sendMove(promotion.from, promotion.to, piece);
++                        }
++                        setPromotion(null);
++                      }}
++                    >
++                      <Piece type={piece} color={myColor ?? 'w'} />
++                      <span className="promotion__name">{ru.game.pieces[piece]}</span>
++                    </button>
++                  ))}
++                </div>
++              </div>
++            )}
++          </div>
+ 
+-      <div className="match-panel">
+-        {error && (
+-          <p className="alert alert--error" role="alert">
+-            {error}{' '}
+-            <button
+-              className="alert__close"
+-              type="button"
+-              aria-label={ru.common.dismiss}
+-              onClick={clearError}
+-            >
+-              ×
+-            </button>
+-          </p>
+-        )}
++          <div className="board-clock board-clock--bottom">{renderClock(bottomColor)}</div>
+ 
+-        {planned && (
+-          <div className="notice notice--held">
+-            <span>
+-              {ru.game.premovePlanned}: {planned.from} → {planned.to}
+-            </span>
++          <div className="board-tools">
+             <button
+               className="button button--ghost button--small"
+               type="button"
+-              onClick={clear}
++              onClick={() => setFlipped((value) => !value)}
+             >
+-              {ru.game.premoveCancel}
++              {ru.game.flip}
+             </button>
+           </div>
+-        )}
+-        {illegal && (
+-          <p className="notice notice--illegal" role="status">
+-            {ru.game.illegalMove}
+-          </p>
+-        )}
+-        {result && <p className="notice notice--result">{result}</p>}
+-        {state.reason && state.status === 'finished' && (
+-          <p className="room-hint">{ru.game.reason[state.reason]}</p>
+-        )}
+-
+-        {drawByMe && <p className="notice notice--held">{ru.game.drawPendingMine}</p>}
+-        {drawByThem && (
+-          <div className="notice notice--held">
+-            <p>{ru.game.drawPendingTheirs}</p>
+-            <div className="actions">
+-              <button
+-                className="button"
+-                type="button"
+-                onClick={() => act(WS_EVENTS.GAME.DRAW_ACCEPT)}
+-              >
+-                {ru.game.drawAccept}
+-              </button>
+-              <button
+-                className="button button--ghost"
+-                type="button"
+-                onClick={() => act(WS_EVENTS.GAME.DRAW_DECLINE)}
+-              >
+-                {ru.game.drawDecline}
+-              </button>
+-            </div>
+-          </div>
+-        )}
+-        {takebackByMe && (
+-          <p className="notice notice--held">{ru.game.takebackPendingMine}</p>
+-        )}
+-        {takebackByThem && (
+-          <div className="notice notice--held">
+-            <p>{ru.game.takebackPendingTheirs}</p>
+-            <div className="actions">
+-              <button
+-                className="button"
+-                type="button"
+-                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_ACCEPT)}
+-              >
+-                {ru.game.takebackAccept}
+-              </button>
+-              <button
+-                className="button button--ghost"
+-                type="button"
+-                onClick={() => act(WS_EVENTS.GAME.TAKEBACK_DECLINE)}
+-              >
+-                {ru.game.takebackDecline}
+-              </button>
+-            </div>
+-          </div>
+-        )}
++        </div>
+ 
+-        {promotion && (
+-          <div className="promotion">
+-            <p className="field__label">{ru.game.promotion}</p>
+-            <div className="promotion__choices">
+-              {PROMOTIONS.map((piece) => (
++        <div className="match-panel">
++        <div className={`held-slot held-slot--${heldTone}`} aria-live="polite">
++          {confirmAction ? (
++            <div className="held-slot__body" role="alertdialog">
++              <p>{confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}</p>
++              <div className="actions">
+                 <button
+-                  key={piece}
+-                  className="promotion__piece"
++                  className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
+                   type="button"
+                   onClick={() => {
+-                    unlockSound();
+-                    if (promotion.planned) {
+-                      plan({ from: promotion.from, to: promotion.to, promotion: piece });
+-                    } else {
+-                      sendMove(promotion.from, promotion.to, piece);
+-                    }
+-                    setPromotion(null);
++                    act(
++                      confirmAction === 'resign'
++                        ? WS_EVENTS.GAME.RESIGN
++                        : WS_EVENTS.GAME.DRAW_OFFER,
++                    );
++                    setConfirmAction(null);
+                   }}
+                 >
+-                  <Piece type={piece} color={myColor ?? 'w'} />
+-                  <span className="promotion__name">{ru.game.pieces[piece]}</span>
++                  {ru.game.confirm}
+                 </button>
+-              ))}
++                <button
++                  className="button button--ghost"
++                  type="button"
++                  onClick={() => setConfirmAction(null)}
++                >
++                  {ru.game.cancelAction}
++                </button>
++              </div>
+             </div>
+-          </div>
+-        )}
++          ) : drawByThem ? (
++            <div className="held-slot__body">
++              <p>{ru.game.drawPendingTheirs}</p>
++              <div className="actions">
++                <button className="button" type="button" onClick={() => act(WS_EVENTS.GAME.DRAW_ACCEPT)}>
++                  {ru.game.drawAccept}
++                </button>
++                <button
++                  className="button button--ghost"
++                  type="button"
++                  onClick={() => act(WS_EVENTS.GAME.DRAW_DECLINE)}
++                >
++                  {ru.game.drawDecline}
++                </button>
++              </div>
++            </div>
++          ) : takebackByThem ? (
++            <div className="held-slot__body">
++              <p>{ru.game.takebackPendingTheirs}</p>
++              <div className="actions">
++                <button
++                  className="button"
++                  type="button"
++                  onClick={() => act(WS_EVENTS.GAME.TAKEBACK_ACCEPT)}
++                >
++                  {ru.game.takebackAccept}
++                </button>
++                <button
++                  className="button button--ghost"
++                  type="button"
++                  onClick={() => act(WS_EVENTS.GAME.TAKEBACK_DECLINE)}
++                >
++                  {ru.game.takebackDecline}
++                </button>
++              </div>
++            </div>
++          ) : drawByMe ? (
++            <p className="held-slot__body">{ru.game.drawPendingMine}</p>
++          ) : takebackByMe ? (
++            <p className="held-slot__body">{ru.game.takebackPendingMine}</p>
++          ) : planned ? (
++            <div className="held-slot__body">
++              <span>
++                {ru.game.premovePlanned}: {planned.from} → {planned.to}
++              </span>
++              <button className="button button--ghost button--small" type="button" onClick={clear}>
++                {ru.game.premoveCancel}
++              </button>
++            </div>
++          ) : state.status === 'finished' ? (
++            <div className="held-slot__body">
++              <p className="held-slot__title">{result}</p>
++              {state.reason && <p className="room-hint">{ru.game.reason[state.reason]}</p>}
++              {heldActions}
++            </div>
++          ) : illegal ? (
++            <p className="held-slot__body held-slot__body--error" role="status">
++              {ru.game.illegalMove}
++            </p>
++          ) : (
++            <p className="held-slot__empty">{ru.game.heldEmpty}</p>
++          )}
++        </div>
+ 
+         <div className="moves-block">
+           <div className="moves-head">
+@@ -487,46 +521,8 @@ export function GameView({
+           </div>
+         )}
+ 
+-        {confirmAction && (
+-          <div className="notice notice--held" role="alertdialog">
+-            <p>
+-              {confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}
+-            </p>
+-            <div className="actions">
+-              <button
+-                className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
+-                type="button"
+-                onClick={() => {
+-                  act(
+-                    confirmAction === 'resign'
+-                      ? WS_EVENTS.GAME.RESIGN
+-                      : WS_EVENTS.GAME.DRAW_OFFER,
+-                  );
+-                  setConfirmAction(null);
+-                }}
+-              >
+-                {ru.game.confirm}
+-              </button>
+-              <button
+-                className="button button--ghost"
+-                type="button"
+-                onClick={() => setConfirmAction(null)}
+-              >
+-                {ru.game.cancelAction}
+-              </button>
+-            </div>
+-          </div>
+-        )}
+-
+-        <button
+-          className="button button--ghost button--small"
+-          type="button"
+-          onClick={() => setFlipped((value) => !value)}
+-        >
+-          {ru.game.flip}
+-        </button>
+-
+       </div>
+-    </div>
++      </div>
++    </>
+   );
+ }
+```
+
+### `apps/client/src/features/game/ui/Board.tsx` — изменён
+
+```diff
+@@ -15,6 +15,7 @@ interface BoardProps {
+   checkSquare: Square | null;
+   premoveFrom: Square | null;
+   premoveTo: Square | null;
++  interactive: boolean;
+   onSquareClick: (square: Square) => void;
+   onDrop: (from: Square, to: Square) => void;
+ }
+@@ -30,6 +31,7 @@ export function Board({
+   checkSquare,
+   premoveFrom,
+   premoveTo,
++  interactive,
+   onSquareClick,
+   onDrop,
+ }: BoardProps) {
+@@ -73,6 +75,7 @@ export function Board({
+             className={className}
+             aria-label={squareAriaLabel(square, { piece, ...visual }, locale)}
+             aria-pressed={visual.selected}
++            disabled={!interactive}
+             onClick={() => onSquareClick(square)}
+             onDragOver={(event) => event.preventDefault()}
+             onDrop={(event) => {
+```
+
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён
+
+```diff
+@@ -37,6 +37,12 @@ export function RoomDetailPage() {
+ 
+   return (
+     <div className="page page--wide">
++      {!game.state && game.error && (
++        <p className="alert alert--error" role="alert">
++          {game.error}
++        </p>
++      )}
++
+       <div className="match-heading">
+         <h1 className="page-title">{ru.room.title}</h1>
+         <span className="match-code">{room.code}</span>
+@@ -52,30 +58,37 @@ export function RoomDetailPage() {
+           clearError={game.clearError}
+           send={game.send}
+           getRttMs={game.getRttMs}
++          heldActions={finished ? <RoomActions room={room} userId={user?.id} finished /> : undefined}
+         />
+       ) : (
+         <div className="match-card match-card--setup">
+-          <div className="board-preview" aria-hidden="true">
+-            {Array.from({ length: 64 }, (_, index) => (
+-              <span
+-                key={index}
+-                className={
+-                  (Math.floor(index / 8) + (index % 8)) % 2 === 0
+-                    ? 'square square--light'
+-                    : 'square square--dark'
+-                }
+-              />
+-            ))}
+-          </div>
+-          <div className="match-panel">
++          <div className="seat-column">
+             <h2 className="panel__title">
+               {room.gameId ? ru.game.connecting : ru.room.waiting}
+             </h2>
++            <div className="seats">
++              {(['w', 'b'] as const).map((color) => {
++                const taken = color === 'w' ? room.whitePlayerId : room.blackPlayerId;
++                return (
++                  <div
++                    key={color}
++                    className={`seat seat--${color}${taken ? ' seat--taken' : ''}`}
++                  >
++                    <span className="seat__swatch" aria-hidden="true" />
++                    <span className="seat__label">
++                      {color === 'w' ? ru.room.white : ru.room.black}
++                    </span>
++                    <span className="seat__state">
++                      {taken ? ru.game.seated : ru.room.waiting}
++                    </span>
++                  </div>
++                );
++              })}
++            </div>
++            <p className="room-hint">{ru.room.waitingHint}</p>
++          </div>
++          <div className="match-panel">
+             <dl className="profile">
+-              <dt>{ru.room.white}</dt>
+-              <dd>{room.whitePlayerId ? ru.game.seated : ru.room.waiting}</dd>
+-              <dt>{ru.room.black}</dt>
+-              <dd>{room.blackPlayerId ? ru.game.seated : '—'}</dd>
+               <dt>{ru.room.time}</dt>
+               <dd>
+                 {room.timeControl
+@@ -85,22 +98,10 @@ export function RoomDetailPage() {
+               <dt>{ru.room.observers}</dt>
+               <dd>{room.observers.length}</dd>
+             </dl>
+-            <p className="room-hint">{ru.room.waitingHint}</p>
+             <RoomActions room={room} userId={user?.id} finished={finished} />
+-            {game.error && (
+-              <p className="alert alert--error" role="alert">
+-                {game.error}
+-              </p>
+-            )}
+           </div>
+         </div>
+       )}
+-
+-      {finished && (
+-        <div className="match-footer">
+-          <RoomActions room={room} userId={user?.id} finished />
+-        </div>
+-      )}
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -578,7 +578,7 @@ select {
+ }
+ 
+ .match-card--setup {
+-  grid-template-columns: 1fr 1fr;
++  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+ }
+ 
+ .match-card--live {
+@@ -603,6 +603,39 @@ select {
+   min-width: 0;
+ }
+ 
++.board-stage {
++  position: relative;
++  width: 100%;
++}
++
++.board-clock,
++.board-tools {
++  width: 100%;
++}
++
++.board-tools {
++  display: flex;
++  justify-content: flex-end;
++}
++
++.promotion--overlay {
++  position: absolute;
++  left: 50%;
++  bottom: 4%;
++  z-index: 2;
++  width: min(92%, 340px);
++  transform: translateX(-50%);
++  padding: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  box-shadow: var(--shadow);
++}
++
++.match-board .square:disabled {
++  cursor: default;
++}
++
+ .match-panel {
+   display: grid;
+   align-content: start;
+@@ -904,6 +937,100 @@ select {
+   background: var(--surface-alt);
+ }
+ 
++.held-slot {
++  display: flex;
++  align-items: center;
++  min-height: 64px;
++  padding: 10px 12px;
++  font-size: 0.9rem;
++  border-top: 1px solid var(--border);
++  border-bottom: 1px solid var(--border);
++}
++
++.held-slot__body {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 10px;
++  width: 100%;
++  margin: 0;
++}
++
++.held-slot__body--error {
++  color: var(--danger);
++}
++
++.held-slot__title {
++  width: 100%;
++  margin: 0;
++  font-weight: 700;
++}
++
++.held-slot__empty {
++  margin: 0;
++  color: var(--muted);
++}
++
++.held-slot--active {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.held-slot--done {
++  background: var(--surface-alt);
++}
++
++.seat-column {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  min-width: 0;
++}
++
++.seats {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 12px;
++}
++
++.seat {
++  display: grid;
++  grid-template-columns: auto 1fr;
++  align-items: center;
++  gap: 6px 10px;
++  padding: 14px;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.seat--taken {
++  background: var(--surface-alt);
++  border-color: var(--accent);
++}
++
++.seat__swatch {
++  width: 14px;
++  height: 14px;
++  border: 1px solid var(--border);
++  border-radius: 50%;
++  background: var(--board-light);
++}
++
++.seat--b .seat__swatch {
++  background: var(--board-dark);
++}
++
++.seat__label {
++  font-weight: 600;
++}
++
++.seat__state {
++  grid-column: 1 / -1;
++  color: var(--muted);
++  font-size: 0.875rem;
++  font-variant-numeric: tabular-nums;
++}
++
+ .moves-block {
+   display: grid;
+   gap: 8px;
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -140,6 +140,7 @@ export const ru = {
+     statusSpectating: 'Вы наблюдаете партию',
+     statusFinished: 'Партия завершена',
+     statusWaiting: 'Ожидание соперника',
++    heldEmpty: 'Ожидающих действий нет',
+     lowTime: 'Мало времени',
+     check: 'Шах',
+     illegalMove: 'Этот ход недоступен',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -142,6 +142,7 @@ export const en = {
+     statusSpectating: 'You are spectating',
+     statusFinished: 'Game over',
+     statusWaiting: 'Waiting for the opponent',
++    heldEmpty: 'Nothing pending',
+     lowTime: 'Low time',
+     check: 'Check',
+     illegalMove: 'That move is not available',
+```
+
+### `docs/game-page-design.md` — изменён
+
+```diff
+@@ -22,6 +22,17 @@
+ - Кнопки предложений/сдачи — явные состояния disabled/active; подтверждение сдачи остаётся инлайновым, без модалки.
+ - Фокус — латунное кольцо из DESIGN.md; все состояния берутся из токенов, серый текст на цветном фоне не используется.
+ 
++## Реализованный каркас «стол + бланк»
++
++- Часы разнесены по кромкам доски: часы соперника сверху, свои снизу; цвет физически соответствует стороне доски. Латунь активных часов выключается, когда в бланке появилось действие, требующее ответа.
++- Статусная метка у кромки стала нейтральной (чернила), результат больше не дублируется в ней — он живёт в слоте бланка.
++- `HELD SLOT` — одно зарезервированное место в бланке с фиксированной минимальной высотой. В нём по приоритету: подтверждение, входящее предложение, исходящее предложение, премув, результат с причиной и реваншем, недопустимый ход, тихая пустая строка. Блоки больше не «наезжают» друг на друга.
++- Превращение — оверлей на доске в первом экране, а не четвёртый блок внизу панели. «Перевернуть доску» ушло к доске как утилита.
++- Ошибка WS поднимается над карточкой; в ожидании — над карточкой тоже.
++- Наблюдатель получает `disabled` клетки и `cursor: default` — доска больше не обещает действий, которых нет.
++- Ожидание: вместо пустой доски 8×8 — два «кресла» у часов и код рядом с посадкой; вторая колонка стала уже (`1fr / 280–360px`).
++- Финиш больше не создаёт второй `.match-footer`: результат, причина и реванш приходят в тот же слот при видимой доске.
++
+ ## Проверка
+ 
+-Скриншот preview-стенда до/после на 1440px и 390px; `pnpm lint`, `pnpm --filter @chess/client test`, `typecheck`, `impeccable detect --json --changed`, `changes.md`.
++Скриншот preview-стенда до/после на 1440px и 390px для состояний live/held/finished; `pnpm lint`, `pnpm --filter @chess/client test`, `typecheck`, `impeccable detect --json --changed`, `changes.md`.
+```
+
 ## 2026-11-30 — Дизайн страницы живой партии и ровная доска
 
 В рамках зафиксированного мира «Клубный стол» переработана страница партии: исправлена неравная сетка доски, фигуры переведены на единый SVG-набор, добавлены статусный баннер, состояние малого времени и упорядоченные действия; обновлены локализации и дизайн-документ.
