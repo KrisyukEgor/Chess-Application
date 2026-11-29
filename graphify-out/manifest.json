@@ -78,9 +78,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/forgot-password/ui/ForgotPasswordForm.tsx": {
-    "mtime": 1795971431.1427321,
-    "seen": 1795983292.2201805,
-    "ast_hash": "7f14227a575d9a96ec127245ee2c238e",
+    "mtime": 1795990394.977767,
+    "seen": 1795990720.013266,
+    "ast_hash": "0ab5155539789dcb9d7f18d47d14631f",
     "semantic_hash": ""
   },
   "apps/client/src/features/login/index.ts": {
@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/reset-password/ui/ResetPasswordForm.tsx": {
-    "mtime": 1795971431.173306,
-    "seen": 1795983292.2201805,
-    "ast_hash": "7fb50274b4772d6eae5200c6fa2db733",
+    "mtime": 1795990607.2054212,
+    "seen": 1795990720.0252688,
+    "ast_hash": "7ac03129beafb71fb34361a2bde3681d",
     "semantic_hash": ""
   },
   "apps/client/src/features/sessions/index.ts": {
@@ -192,9 +192,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/verify-email/ui/VerifyEmailStatus.tsx": {
-    "mtime": 1795971431.1806333,
-    "seen": 1795983292.2201805,
-    "ast_hash": "2ca89d2a390bad0ded658938f6cab229",
+    "mtime": 1795990428.6174645,
+    "seen": 1795990720.0282671,
+    "ast_hash": "3388c3e7ceb2bc2863ab47365e4b3834",
     "semantic_hash": ""
   },
   "apps/client/src/main.tsx": {
@@ -210,9 +210,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/confirm-email/ui/ConfirmEmailPage.tsx": {
-    "mtime": 1795971431.1847117,
-    "seen": 1795983292.2201805,
-    "ast_hash": "9bdab304f4a9ad9e4407f4d43ad20b02",
+    "mtime": 1795990379.6592758,
+    "seen": 1795990720.0292664,
+    "ast_hash": "a64e36b77b637f2980c22492392ca4dd",
     "semantic_hash": ""
   },
   "apps/client/src/pages/forgot-password/index.ts": {
@@ -222,9 +222,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/forgot-password/ui/ForgotPasswordPage.tsx": {
-    "mtime": 1795971431.185712,
-    "seen": 1795983292.2201805,
-    "ast_hash": "5896cd0f04de59adcd134a51188957ea",
+    "mtime": 1795990357.3072114,
+    "seen": 1795990720.0292664,
+    "ast_hash": "4834db806f8a4f299c63f30ab68c2215",
     "semantic_hash": ""
   },
   "apps/client/src/pages/home/index.ts": {
@@ -282,9 +282,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/reset-password/ui/ResetPasswordPage.tsx": {
-    "mtime": 1795971431.2028794,
-    "seen": 1795983292.2201805,
-    "ast_hash": "217e3b88a97fc647c1e6823c580fb9a2",
+    "mtime": 1795990595.4003208,
+    "seen": 1795990720.0352683,
+    "ast_hash": "b65958509c2e661c323497579350fa7a",
     "semantic_hash": ""
   },
   "apps/client/src/shared/api/http.ts": {
@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1795989015.9390073,
-    "seen": 1795989263.369082,
-    "ast_hash": "33023f7136905f82b209916fc88ce846",
+    "mtime": 1795990319.718928,
+    "seen": 1795990720.0372686,
+    "ast_hash": "b053b57cf43005beed707996638b6848",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1795988988.8437252,
-    "seen": 1795989263.369082,
-    "ast_hash": "ab88dbf5178b80ef41affefeb7ba7670",
+    "mtime": 1795990266.8739407,
+    "seen": 1795990720.0372686,
+    "ast_hash": "a085ed3f174bbad95e86f3a440b016bb",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -354,9 +354,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/ui/AuthCard.tsx": {
-    "mtime": 1795988949.8868985,
-    "seen": 1795989263.3710816,
-    "ast_hash": "fa699f59e18a679017ad9fb9214302c9",
+    "mtime": 1795990346.6536176,
+    "seen": 1795990720.0402706,
+    "ast_hash": "32f808e760f90862ae5877ca4b91c20a",
     "semantic_hash": ""
   },
   "apps/client/src/shared/ui/Field.tsx": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795989253.351778,
-    "seen": 1795989263.4790816,
-    "ast_hash": "5eb6f2fa53600f79ff82ff27715860b9",
+    "mtime": 1795990709.1858366,
+    "seen": 1795990720.1526551,
+    "ast_hash": "ca55253f744b55b7f858561ccef0c292",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -3330,9 +3330,9 @@
     "semantic_hash": ""
   },
   "docs/auth-design.md": {
-    "mtime": 1795989195.5728664,
-    "seen": 1795989263.4800842,
-    "ast_hash": "44c323334d7d2b40e4c24c419f7aac3e",
+    "mtime": 1795990644.3826318,
+    "seen": 1795990720.1526551,
+    "ast_hash": "635763549bb4005d93bd64a5a2329dac",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
