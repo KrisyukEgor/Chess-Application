@@ -96,9 +96,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/login/ui/LoginForm.tsx": {
-    "mtime": 1795971431.1564255,
-    "seen": 1795983292.2201805,
-    "ast_hash": "bbcdefe68737e0c86b70acfea0d9116e",
+    "mtime": 1795989053.1578374,
+    "seen": 1795989263.3510764,
+    "ast_hash": "bac7a12473ab8b2437227b7727284e9d",
     "semantic_hash": ""
   },
   "apps/client/src/features/logout/index.ts": {
@@ -138,9 +138,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/register/ui/RegisterForm.tsx": {
-    "mtime": 1795971431.171619,
-    "seen": 1795983292.2201805,
-    "ast_hash": "896568943dc26545586be38947868b7f",
+    "mtime": 1795989068.0480742,
+    "seen": 1795989263.3560784,
+    "ast_hash": "41402792194b2a198e2728dd348c51ef",
     "semantic_hash": ""
   },
   "apps/client/src/features/reset-password/index.ts": {
@@ -246,9 +246,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/login/ui/LoginPage.tsx": {
-    "mtime": 1795971431.1939845,
-    "seen": 1795983292.2201805,
-    "ast_hash": "7e523dc3c40d3b559c5d8ef995c932b8",
+    "mtime": 1795989028.4200714,
+    "seen": 1795989263.3640804,
+    "ast_hash": "a917c137779e8e835ba2412204cf1892",
     "semantic_hash": ""
   },
   "apps/client/src/pages/privacy/index.ts": {
@@ -270,9 +270,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/register/ui/RegisterPage.tsx": {
-    "mtime": 1795971431.2017512,
-    "seen": 1795983292.2201805,
-    "ast_hash": "1c7db7c49df9ef142797cc5b0a2f63b0",
+    "mtime": 1795989042.769981,
+    "seen": 1795989263.36608,
+    "ast_hash": "1cf83bbf8bad9e3ed990505a1cdaefe7",
     "semantic_hash": ""
   },
   "apps/client/src/pages/reset-password/index.ts": {
@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1795988502.4573348,
-    "seen": 1795988847.013649,
-    "ast_hash": "89a5702badf026d12a1e4124a2bb4ba6",
+    "mtime": 1795989015.9390073,
+    "seen": 1795989263.369082,
+    "ast_hash": "33023f7136905f82b209916fc88ce846",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1795988465.8720922,
-    "seen": 1795988847.013649,
-    "ast_hash": "939d62134be3ec12c447bb9526f00256",
+    "mtime": 1795988988.8437252,
+    "seen": 1795989263.369082,
+    "ast_hash": "ab88dbf5178b80ef41affefeb7ba7670",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -354,9 +354,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/ui/AuthCard.tsx": {
-    "mtime": 1795971431.2141151,
-    "seen": 1795983292.2201805,
-    "ast_hash": "31b7022fd3af0563adce3a1a192fdfeb",
+    "mtime": 1795988949.8868985,
+    "seen": 1795989263.3710816,
+    "ast_hash": "fa699f59e18a679017ad9fb9214302c9",
     "semantic_hash": ""
   },
   "apps/client/src/shared/ui/Field.tsx": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1795988836.0462985,
-    "seen": 1795988847.1312032,
-    "ast_hash": "0978ab0c38dddb730bb0ca634b78fbe4",
+    "mtime": 1795989253.351778,
+    "seen": 1795989263.4790816,
+    "ast_hash": "5eb6f2fa53600f79ff82ff27715860b9",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -3327,6 +3327,12 @@
     "mtime": 1795988779.3287196,
     "seen": 1795988847.1322036,
     "ast_hash": "386a86dcb4a1e3dfa3ae8cc1f8ed3a13",
+    "semantic_hash": ""
+  },
+  "docs/auth-design.md": {
+    "mtime": 1795989195.5728664,
+    "seen": 1795989263.4800842,
+    "ast_hash": "44c323334d7d2b40e4c24c419f7aac3e",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
