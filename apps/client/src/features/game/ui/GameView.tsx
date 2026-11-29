@@ -2,24 +2,24 @@ import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
 import { WS_EVENTS } from '@chess/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { formatMove, type Notation } from '@/entities/game';
 import {
+  formatClock,
+  formatMove,
+  isLegalMove,
+  kingSquare,
+  lastMoveColor,
+  legalTargets,
+  type Notation,
+  pieceAt,
   type Premove,
   premoveTargets,
   type PromotionPiece,
-} from '@/entities/game/model/premove';
-import {
-  formatClock,
-  isLegalMove,
-  kingSquare,
-  legalTargets,
-  PIECE_GLYPH,
-  pieceAt,
   remainingMs,
-} from '@/features/game/model/board';
+} from '@/entities/game';
 import { usePremove } from '@/features/game/model/use-premove';
 import { getLocale, ru } from '@/shared/i18n';
 import { playSound, unlockSound } from '@/shared/lib/sound';
+import { Piece } from '@/shared/ui';
 
 import { Board } from './Board';
 
@@ -63,6 +63,18 @@ export function GameView({
     moveCount: state.moves.length,
     check: state.isCheck,
   });
+  const clockRef = useRef({
+    serverTime: state.serverTime,
+    localAt: Date.now(),
+    rttMs: getRttMs(),
+  });
+  if (clockRef.current.serverTime !== state.serverTime) {
+    clockRef.current = {
+      serverTime: state.serverTime,
+      localAt: Date.now(),
+      rttMs: getRttMs(),
+    };
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 200);
@@ -79,8 +91,11 @@ export function GameView({
     setSelected(null);
     setPromotion(null);
     setIllegal(null);
-    setConfirmAction(null);
   }, [state.fen]);
+
+  useEffect(() => {
+    setConfirmAction(null);
+  }, [state.id]);
 
   useEffect(() => {
     const previous = soundRef.current;
@@ -91,7 +106,7 @@ export function GameView({
     if (
       myColor &&
       state.moves.length > previous.moveCount &&
-      state.moves.length % 2 === (myColor === 'w' ? 1 : 0)
+      lastMoveColor(state.moves) === myColor
     ) {
       playSound('move');
     }
@@ -139,14 +154,17 @@ export function GameView({
     if (myColor) unlockSound();
     if (!canMove && !planning) {
       setSelected(null);
+      setPromotion(null);
       return;
     }
     if (selected && targets.includes(square)) {
       const piece = pieceAt(state.fen, selected);
       if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
+        setSelected(null);
         setPromotion({ from: selected, to: square, planned: !canMove });
         return;
       }
+      setPromotion(null);
       if (canMove) sendMove(selected, square);
       else plan({ from: selected, to: square });
       setSelected(null);
@@ -159,12 +177,14 @@ export function GameView({
         return;
       }
     }
+    setPromotion(null);
     const piece = pieceAt(state.fen, square);
     setSelected(piece?.color === myColor ? square : null);
   };
 
   const handleDrop = (from: Square, to: Square) => {
     if (myColor) unlockSound();
+    setPromotion(null);
     if (!canMove && !planning) return;
     const piece = pieceAt(state.fen, from);
     if (piece?.color !== myColor) return;
@@ -211,33 +231,63 @@ export function GameView({
       : state.isCheck
         ? ru.game.check
         : '';
+  const status = !connected
+    ? ru.game.connecting
+    : state.status === 'finished'
+      ? result || ru.game.statusFinished
+      : state.status === 'waiting'
+        ? ru.game.statusWaiting
+        : myColor === null
+          ? ru.game.statusSpectating
+          : myColor === state.turn
+            ? ru.game.statusYourTurn
+            : ru.game.statusOpponentTurn;
+  const statusTone = !connected
+    ? 'idle'
+    : state.status === 'finished'
+      ? 'done'
+      : myColor !== null && myColor === state.turn
+        ? 'active'
+        : 'idle';
+  const clockMs = (color: Color) => remainingMs(state, color, now, clockRef.current);
 
   return (
     <div className="match-card match-card--live">
       <div className="match-board-column">
+        <p className={`game-status game-status--${statusTone}`} role="status">
+          <span className="game-status__dot" aria-hidden="true" />
+          {status}
+          {state.isCheck && state.status === 'in_progress' && (
+            <span className="game-status__check">{ru.game.check}</span>
+          )}
+        </p>
+
         <div className="clocks">
-          {(['w', 'b'] as const).map((color) => (
-            <div
-              key={color}
-              className={`clock clock--${color}${
-                state.turn === color && state.status === 'in_progress'
-                  ? ' clock--active'
-                  : ''
-              }`}
-            >
-              <span className="clock__swatch" />
-              <span className="clock__name">
-                {color === myColor
-                  ? ru.game.you
-                  : color === 'w'
-                    ? ru.room.white
-                    : ru.room.black}
-              </span>
-              <span className="clock__time">
-                {formatClock(remainingMs(state, color, now))}
-              </span>
-            </div>
-          ))}
+          {(['w', 'b'] as const).map((color) => {
+            const time = clockMs(color);
+            const active = state.turn === color && state.status === 'in_progress';
+            return (
+              <div
+                key={color}
+                className={`clock clock--${color}${active ? ' clock--active' : ''}${
+                  time !== undefined && time < 30_000 ? ' clock--low' : ''
+                }`}
+              >
+                <span className="clock__swatch" aria-hidden="true" />
+                <span className="clock__name">
+                  {color === myColor
+                    ? ru.game.you
+                    : color === 'w'
+                      ? ru.room.white
+                      : ru.room.black}
+                  {time !== undefined && time < 30_000 && (
+                    <span className="clock__flag">{ru.game.lowTime}</span>
+                  )}
+                </span>
+                <span className="clock__time">{formatClock(time)}</span>
+              </div>
+            );
+          })}
         </div>
 
         <Board
@@ -254,14 +304,22 @@ export function GameView({
           onSquareClick={handleSquare}
           onDrop={handleDrop}
         />
-        {!connected && <p className="room-hint">{ru.game.connecting}</p>}
       </div>
 
       <div className="match-panel">
-        <div className="match-panel__head">
-          <h2 className="panel__title">{ru.room.title}</h2>
-          <span className="match-code">{room.code}</span>
-        </div>
+        {error && (
+          <p className="alert alert--error" role="alert">
+            {error}{' '}
+            <button
+              className="alert__close"
+              type="button"
+              aria-label={ru.common.dismiss}
+              onClick={clearError}
+            >
+              ×
+            </button>
+          </p>
+        )}
 
         {planned && (
           <div className="notice notice--held">
@@ -353,7 +411,7 @@ export function GameView({
                     setPromotion(null);
                   }}
                 >
-                  <span>{PIECE_GLYPH[myColor ?? 'w'][piece]}</span>
+                  <Piece type={piece} color={myColor ?? 'w'} />
                   <span className="promotion__name">{ru.game.pieces[piece]}</span>
                 </button>
               ))}
@@ -401,7 +459,7 @@ export function GameView({
         </div>
 
         {canAct && (
-          <div className="actions">
+          <div className="actions actions--game">
             <button
               className="button button--ghost"
               type="button"
@@ -468,14 +526,6 @@ export function GameView({
           {ru.game.flip}
         </button>
 
-        {error && (
-          <p className="alert alert--error" role="alert">
-            {error}{' '}
-            <button className="alert__close" type="button" onClick={clearError}>
-              ×
-            </button>
-          </p>
-        )}
       </div>
     </div>
   );

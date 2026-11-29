@@ -6,11 +6,11 @@ import {
   formatMove,
   type Notation,
   parseBoard,
-  PIECE_GLYPH,
   squareName,
 } from '@/entities/game';
 import { exportPgn } from '@/entities/history';
 import { getLocale, ru } from '@/shared/i18n';
+import { Piece } from '@/shared/ui';
 
 const STANDARD_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const SPEEDS = [
@@ -184,8 +184,8 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
                   onClick={() => handleSquareClick(index)}
                 >
                   {piece && (
-                    <span className={`piece piece--${piece.color}`}>
-                      {PIECE_GLYPH[piece.color][piece.type]}
+                    <span className="piece-holder">
+                      <Piece type={piece.type} color={piece.color} />
                     </span>
                   )}
                 </button>

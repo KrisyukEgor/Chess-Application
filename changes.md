@@ -1,5 +1,2513 @@
 # Changes
 
+## 2026-11-30 — Дизайн страницы живой партии и ровная доска
+
+В рамках зафиксированного мира «Клубный стол» переработана страница партии: исправлена неравная сетка доски, фигуры переведены на единый SVG-набор, добавлены статусный баннер, состояние малого времени и упорядоченные действия; обновлены локализации и дизайн-документ.
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -599,6 +599,7 @@ select {
+ .match-board-column {
+   display: grid;
+   gap: 12px;
++  width: min(100%, 600px);
+   min-width: 0;
+ }
+ 
+@@ -634,27 +635,31 @@ select {
+ 
+ .match-board,
+ .board-preview {
+-  width: min(100%, 560px);
++  width: 100%;
+   aspect-ratio: 1;
+   display: grid;
+   grid-template-columns: repeat(8, minmax(0, 1fr));
++  grid-template-rows: repeat(8, minmax(0, 1fr));
++  grid-auto-rows: minmax(0, 1fr);
+   container-type: inline-size;
+-  border: 10px solid var(--wood);
++  border: 12px solid var(--wood);
+   border-radius: 6px;
+-  box-shadow: inset 0 0 0 2px var(--wood-dark);
++  box-shadow:
++    inset 0 0 0 2px var(--wood-dark),
++    0 10px 22px rgba(52, 41, 23, 0.14);
+   overflow: hidden;
+ }
+ 
+ .match-board-wrap {
+   position: relative;
+-  width: min(100%, 560px);
++  width: 100%;
+ }
+ 
+ .board-arrows {
+   position: absolute;
+-  inset: 10px;
+-  width: calc(100% - 20px);
+-  height: calc(100% - 20px);
++  inset: 12px;
++  width: calc(100% - 24px);
++  height: calc(100% - 24px);
+   overflow: visible;
+   pointer-events: none;
+ }
+@@ -663,9 +668,12 @@ select {
+   position: relative;
+   display: grid;
+   place-items: center;
++  min-width: 0;
++  min-height: 0;
+   padding: 0;
+   border: 0;
+   border-radius: 0;
++  overflow: hidden;
+   font: inherit;
+   appearance: none;
+ }
+@@ -736,29 +744,87 @@ select {
+   outline-offset: -3px;
+ }
+ 
+-.piece {
+-  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', Georgia, serif;
+-  font-size: min(11cqw, 46px);
+-  line-height: 1;
++.piece-holder {
++  display: grid;
++  place-items: center;
++  width: 88%;
++  height: 88%;
+   user-select: none;
+ }
+ 
++.piece {
++  display: block;
++  width: 100%;
++  height: 100%;
++  overflow: visible;
++}
++
++.piece path,
++.piece circle {
++  fill: currentColor;
++  stroke: var(--piece-stroke);
++  stroke-width: 2.5;
++  stroke-linejoin: round;
++}
++
+ .piece--w {
+   color: #f7f2e6;
+-  -webkit-text-stroke: 1px #5b4931;
+-  text-shadow: 0 2px 2px rgba(36, 28, 18, 0.35);
++  --piece-stroke: #5b4931;
++  filter: drop-shadow(0 1px 1px rgba(36, 28, 18, 0.35));
+ }
+ 
+ .piece--b {
+   color: #22271f;
+-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
++  --piece-stroke: #e8dfc6;
++}
++
++.game-status {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  margin: 0;
++  padding: 7px 12px;
++  font-size: 0.875rem;
++  font-weight: 600;
++  color: var(--text);
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 999px;
++  width: fit-content;
++  max-width: 100%;
++}
++
++.game-status__dot {
++  width: 8px;
++  height: 8px;
++  flex: none;
++  border-radius: 50%;
++  background: var(--muted);
++}
++
++.game-status--active {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.game-status--active .game-status__dot {
++  background: var(--accent);
++}
++
++.game-status--done .game-status__dot {
++  background: var(--primary);
++}
++
++.game-status__check {
++  color: var(--danger);
++  font-variant-numeric: tabular-nums;
+ }
+ 
+ .clocks {
+   display: grid;
+   grid-template-columns: 1fr 1fr;
+   gap: 8px;
+-  width: min(100%, 560px);
++  width: 100%;
+ }
+ 
+ .clock {
+@@ -777,6 +843,22 @@ select {
+   box-shadow: inset 0 0 0 1px var(--accent);
+ }
+ 
++.clock--low {
++  border-color: var(--danger);
++  background: var(--danger-bg);
++}
++
++.clock--low .clock__time {
++  color: var(--danger);
++}
++
++.clock__flag {
++  margin-left: 6px;
++  font-size: 0.7rem;
++  font-weight: 600;
++  color: var(--danger);
++}
++
+ .clock__swatch {
+   width: 12px;
+   height: 12px;
+@@ -845,6 +927,24 @@ select {
+   color: var(--muted);
+ }
+ 
++.moves li {
++  padding: 2px 0;
++}
++
++.moves li:last-child {
++  color: var(--text);
++  font-weight: 600;
++}
++
++.actions--game {
++  padding-top: 12px;
++  border-top: 1px solid var(--border);
++}
++
++.actions--game .button--danger {
++  margin-left: auto;
++}
++
+ .moves-head {
+   display: flex;
+   align-items: center;
+@@ -893,7 +993,6 @@ select {
+   gap: 4px;
+   place-items: center;
+   padding: 8px;
+-  font-size: 1.8rem;
+   color: var(--text);
+   background: var(--surface);
+   border: 1px solid var(--border);
+@@ -901,6 +1000,11 @@ select {
+   cursor: pointer;
+ }
+ 
++.promotion__piece .piece {
++  width: 34px;
++  height: 34px;
++}
++
+ .promotion__name {
+   font-size: 0.72rem;
+   color: var(--muted);
+```
+
+### `apps/client/src/features/game/ui/Board.tsx` — изменён
+
+```diff
+@@ -1,7 +1,8 @@
+ import type { Color, Square } from '@chess/shared';
+ 
+-import { parseBoard, PIECE_GLYPH, squareName } from '@/features/game/model/board';
+-import { ru } from '@/shared/i18n';
++import { parseBoard, squareAriaLabel, squareName } from '@/entities/game';
++import { getLocale, ru } from '@/shared/i18n';
++import { Piece } from '@/shared/ui';
+ 
+ interface BoardProps {
+   fen: string;
+@@ -35,23 +36,32 @@ export function Board({
+   const pieces = parseBoard(fen);
+   const order = pieces.map((_, index) => index);
+   if (flipped) order.reverse();
++  const locale = getLocale();
+ 
+   return (
+-    <div className="match-board" aria-label={ru.game.boardLabel}>
++    <div className="match-board" role="group" aria-label={ru.game.boardLabel}>
+       {order.map((index) => {
+         const piece = pieces[index];
+         // Ордера меняется при перевороте, координаты клетки — нет.
+         const square = squareName(index);
+         const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
++        const visual = {
++          selected: selected === square,
++          target: targets.includes(square),
++          illegal: illegalSquare === square,
++          last: lastMove?.from === square || lastMove?.to === square,
++          check: checkSquare === square,
++          premove: premoveFrom === square || premoveTo === square,
++        };
+         const className = [
+           'square',
+           light ? 'square--light' : 'square--dark',
+-          selected === square ? 'square--selected' : '',
+-          targets.includes(square) ? 'square--target' : '',
+-          illegalSquare === square ? 'square--illegal' : '',
+-          lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
+-          checkSquare === square ? 'square--check' : '',
+-          premoveFrom === square || premoveTo === square ? 'square--premove' : '',
++          visual.selected ? 'square--selected' : '',
++          visual.target ? 'square--target' : '',
++          visual.illegal ? 'square--illegal' : '',
++          visual.last ? 'square--last' : '',
++          visual.check ? 'square--check' : '',
++          visual.premove ? 'square--premove' : '',
+         ]
+           .filter(Boolean)
+           .join(' ');
+@@ -61,7 +71,8 @@ export function Board({
+             key={square}
+             type="button"
+             className={className}
+-            aria-label={square}
++            aria-label={squareAriaLabel(square, { piece, ...visual }, locale)}
++            aria-pressed={visual.selected}
+             onClick={() => onSquareClick(square)}
+             onDragOver={(event) => event.preventDefault()}
+             onDrop={(event) => {
+@@ -72,11 +83,11 @@ export function Board({
+           >
+             {piece && (
+               <span
+-                className={`piece piece--${piece.color}`}
++                className="piece-holder"
+                 draggable={piece.color === myColor}
+                 onDragStart={(event) => event.dataTransfer.setData('text/plain', square)}
+               >
+-                {PIECE_GLYPH[piece.color][piece.type]}
++                <Piece type={piece.type} color={piece.color} />
+               </span>
+             )}
+           </button>
+```
+
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -2,24 +2,24 @@ import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
+ import { WS_EVENTS } from '@chess/shared';
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ 
+-import { formatMove, type Notation } from '@/entities/game';
+-import {
+-  type Premove,
+-  premoveTargets,
+-  type PromotionPiece,
+-} from '@/entities/game/model/premove';
+ import {
+   formatClock,
++  formatMove,
+   isLegalMove,
+   kingSquare,
++  lastMoveColor,
+   legalTargets,
+-  PIECE_GLYPH,
++  type Notation,
+   pieceAt,
++  type Premove,
++  premoveTargets,
++  type PromotionPiece,
+   remainingMs,
+-} from '@/features/game/model/board';
++} from '@/entities/game';
+ import { usePremove } from '@/features/game/model/use-premove';
+ import { getLocale, ru } from '@/shared/i18n';
+ import { playSound, unlockSound } from '@/shared/lib/sound';
++import { Piece } from '@/shared/ui';
+ 
+ import { Board } from './Board';
+ 
+@@ -63,6 +63,18 @@ export function GameView({
+     moveCount: state.moves.length,
+     check: state.isCheck,
+   });
++  const clockRef = useRef({
++    serverTime: state.serverTime,
++    localAt: Date.now(),
++    rttMs: getRttMs(),
++  });
++  if (clockRef.current.serverTime !== state.serverTime) {
++    clockRef.current = {
++      serverTime: state.serverTime,
++      localAt: Date.now(),
++      rttMs: getRttMs(),
++    };
++  }
+ 
+   useEffect(() => {
+     const timer = window.setInterval(() => setNow(Date.now()), 200);
+@@ -79,9 +91,12 @@ export function GameView({
+     setSelected(null);
+     setPromotion(null);
+     setIllegal(null);
+-    setConfirmAction(null);
+   }, [state.fen]);
+ 
++  useEffect(() => {
++    setConfirmAction(null);
++  }, [state.id]);
++
+   useEffect(() => {
+     const previous = soundRef.current;
+     if (previous.gameId !== state.id) {
+@@ -91,7 +106,7 @@ export function GameView({
+     if (
+       myColor &&
+       state.moves.length > previous.moveCount &&
+-      state.moves.length % 2 === (myColor === 'w' ? 1 : 0)
++      lastMoveColor(state.moves) === myColor
+     ) {
+       playSound('move');
+     }
+@@ -139,14 +154,17 @@ export function GameView({
+     if (myColor) unlockSound();
+     if (!canMove && !planning) {
+       setSelected(null);
++      setPromotion(null);
+       return;
+     }
+     if (selected && targets.includes(square)) {
+       const piece = pieceAt(state.fen, selected);
+       if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
++        setSelected(null);
+         setPromotion({ from: selected, to: square, planned: !canMove });
+         return;
+       }
++      setPromotion(null);
+       if (canMove) sendMove(selected, square);
+       else plan({ from: selected, to: square });
+       setSelected(null);
+@@ -159,12 +177,14 @@ export function GameView({
+         return;
+       }
+     }
++    setPromotion(null);
+     const piece = pieceAt(state.fen, square);
+     setSelected(piece?.color === myColor ? square : null);
+   };
+ 
+   const handleDrop = (from: Square, to: Square) => {
+     if (myColor) unlockSound();
++    setPromotion(null);
+     if (!canMove && !planning) return;
+     const piece = pieceAt(state.fen, from);
+     if (piece?.color !== myColor) return;
+@@ -211,33 +231,63 @@ export function GameView({
+       : state.isCheck
+         ? ru.game.check
+         : '';
++  const status = !connected
++    ? ru.game.connecting
++    : state.status === 'finished'
++      ? result || ru.game.statusFinished
++      : state.status === 'waiting'
++        ? ru.game.statusWaiting
++        : myColor === null
++          ? ru.game.statusSpectating
++          : myColor === state.turn
++            ? ru.game.statusYourTurn
++            : ru.game.statusOpponentTurn;
++  const statusTone = !connected
++    ? 'idle'
++    : state.status === 'finished'
++      ? 'done'
++      : myColor !== null && myColor === state.turn
++        ? 'active'
++        : 'idle';
++  const clockMs = (color: Color) => remainingMs(state, color, now, clockRef.current);
+ 
+   return (
+     <div className="match-card match-card--live">
+       <div className="match-board-column">
++        <p className={`game-status game-status--${statusTone}`} role="status">
++          <span className="game-status__dot" aria-hidden="true" />
++          {status}
++          {state.isCheck && state.status === 'in_progress' && (
++            <span className="game-status__check">{ru.game.check}</span>
++          )}
++        </p>
++
+         <div className="clocks">
+-          {(['w', 'b'] as const).map((color) => (
+-            <div
+-              key={color}
+-              className={`clock clock--${color}${
+-                state.turn === color && state.status === 'in_progress'
+-                  ? ' clock--active'
+-                  : ''
+-              }`}
+-            >
+-              <span className="clock__swatch" />
+-              <span className="clock__name">
+-                {color === myColor
+-                  ? ru.game.you
+-                  : color === 'w'
+-                    ? ru.room.white
+-                    : ru.room.black}
+-              </span>
+-              <span className="clock__time">
+-                {formatClock(remainingMs(state, color, now))}
+-              </span>
+-            </div>
+-          ))}
++          {(['w', 'b'] as const).map((color) => {
++            const time = clockMs(color);
++            const active = state.turn === color && state.status === 'in_progress';
++            return (
++              <div
++                key={color}
++                className={`clock clock--${color}${active ? ' clock--active' : ''}${
++                  time !== undefined && time < 30_000 ? ' clock--low' : ''
++                }`}
++              >
++                <span className="clock__swatch" aria-hidden="true" />
++                <span className="clock__name">
++                  {color === myColor
++                    ? ru.game.you
++                    : color === 'w'
++                      ? ru.room.white
++                      : ru.room.black}
++                  {time !== undefined && time < 30_000 && (
++                    <span className="clock__flag">{ru.game.lowTime}</span>
++                  )}
++                </span>
++                <span className="clock__time">{formatClock(time)}</span>
++              </div>
++            );
++          })}
+         </div>
+ 
+         <Board
+@@ -254,14 +304,22 @@ export function GameView({
+           onSquareClick={handleSquare}
+           onDrop={handleDrop}
+         />
+-        {!connected && <p className="room-hint">{ru.game.connecting}</p>}
+       </div>
+ 
+       <div className="match-panel">
+-        <div className="match-panel__head">
+-          <h2 className="panel__title">{ru.room.title}</h2>
+-          <span className="match-code">{room.code}</span>
+-        </div>
++        {error && (
++          <p className="alert alert--error" role="alert">
++            {error}{' '}
++            <button
++              className="alert__close"
++              type="button"
++              aria-label={ru.common.dismiss}
++              onClick={clearError}
++            >
++              ×
++            </button>
++          </p>
++        )}
+ 
+         {planned && (
+           <div className="notice notice--held">
+@@ -353,7 +411,7 @@ export function GameView({
+                     setPromotion(null);
+                   }}
+                 >
+-                  <span>{PIECE_GLYPH[myColor ?? 'w'][piece]}</span>
++                  <Piece type={piece} color={myColor ?? 'w'} />
+                   <span className="promotion__name">{ru.game.pieces[piece]}</span>
+                 </button>
+               ))}
+@@ -401,7 +459,7 @@ export function GameView({
+         </div>
+ 
+         {canAct && (
+-          <div className="actions">
++          <div className="actions actions--game">
+             <button
+               className="button button--ghost"
+               type="button"
+@@ -468,14 +526,6 @@ export function GameView({
+           {ru.game.flip}
+         </button>
+ 
+-        {error && (
+-          <p className="alert alert--error" role="alert">
+-            {error}{' '}
+-            <button className="alert__close" type="button" onClick={clearError}>
+-              ×
+-            </button>
+-          </p>
+-        )}
+       </div>
+     </div>
+   );
+```
+
+### `apps/client/src/shared/ui/Piece.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,64 @@
++import type { Color, PieceType } from '@chess/shared';
++import type { ReactNode } from 'react';
++
++interface PieceProps {
++  type: PieceType;
++  color: Color;
++  className?: string;
++}
++
++// Один силуэт на тип фигуры: все фигуры занимают одинаковую площадь и выравниваются по одной оптике.
++const SHAPES: Record<PieceType, ReactNode> = {
++  p: (
++    <>
++      <circle cx="50" cy="24" r="13" />
++      <path d="M50 38c-10 0-15 8-11 16l6 16H36c-5 0-8 4-8 8v8h44v-8c0-4-3-8-8-8H55l6-16c4-8-1-16-11-16z" />
++    </>
++  ),
++  r: (
++    <>
++      <path d="M20 16h14v12h12V16h12v12h12V16h14v24l-9 8v18H29V48l-9-8z" />
++      <path d="M24 68h52v9H24z" />
++    </>
++  ),
++  n: (
++    <>
++      <path d="M30 82h44v8H26v-8z" />
++      <path d="M38 78c1-14 5-23 13-33l-7-11 8-5 5 9 12-12 8 7-8 16c8 9 11 18 10 29z" />
++    </>
++  ),
++  b: (
++    <>
++      <path d="M50 9c9 9 14 17 14 25 0 7-4 13-9 17l11 21H34l11-21c-5-4-9-10-9-17 0-8 5-16 14-25z" />
++      <path d="M28 74h44v8H28z" />
++    </>
++  ),
++  q: (
++    <>
++      <path d="M16 32l10 12 10-18 14 22 14-22 10 18 10-12-7 28H23z" />
++      <path d="M30 60h40l6 16H24z" />
++      <path d="M18 80h64v8H18z" />
++    </>
++  ),
++  k: (
++    <>
++      <path d="M46 8h8v10h11v8H55v9H45v-9H35v-8h11z" />
++      <path d="M27 38h46l-5 18H32z" />
++      <path d="M31 56h38l7 24H24z" />
++      <path d="M18 82h64v8H18z" />
++    </>
++  ),
++};
++
++export function Piece({ type, color, className = '' }: PieceProps) {
++  return (
++    <svg
++      className={`piece piece--${color} ${className}`.trim()}
++      viewBox="0 0 100 100"
++      aria-hidden="true"
++      focusable="false"
++    >
++      {SHAPES[type]}
++    </svg>
++  );
++}
+```
+
+### `apps/client/src/shared/ui/index.ts` — изменён
+
+```diff
+@@ -4,4 +4,5 @@ export * from './Field';
+ export * from './LanguageToggle';
+ export * from './PageLoader';
+ export * from './PasswordField';
++export * from './Piece';
+ export * from './ThemeToggle';
+```
+
+### `apps/client/src/features/history/ui/HistoryViewer.tsx` — изменён
+
+```diff
+@@ -6,11 +6,11 @@ import {
+   formatMove,
+   type Notation,
+   parseBoard,
+-  PIECE_GLYPH,
+   squareName,
+ } from '@/entities/game';
+ import { exportPgn } from '@/entities/history';
+ import { getLocale, ru } from '@/shared/i18n';
++import { Piece } from '@/shared/ui';
+ 
+ const STANDARD_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ const SPEEDS = [
+@@ -184,8 +184,8 @@ export function HistoryViewer({ detail }: HistoryViewerProps) {
+                   onClick={() => handleSquareClick(index)}
+                 >
+                   {piece && (
+-                    <span className={`piece piece--${piece.color}`}>
+-                      {PIECE_GLYPH[piece.color][piece.type]}
++                    <span className="piece-holder">
++                      <Piece type={piece.type} color={piece.color} />
+                     </span>
+                   )}
+                 </button>
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -11,6 +11,7 @@ export const ru = {
+     hidePassword: 'Скрыть пароль',
+     networkError: 'Сервер недоступен. Проверьте подключение.',
+     unknownError: 'Что-то пошло не так. Попробуйте ещё раз.',
++    dismiss: 'Закрыть',
+   },
+   theme: {
+     toggle: 'Переключить тему',
+@@ -134,6 +135,12 @@ export const ru = {
+     you: 'Вы',
+     seated: 'За столом',
+     connecting: 'Подключение к партии…',
++    statusYourTurn: 'Ваш ход',
++    statusOpponentTurn: 'Ход соперника',
++    statusSpectating: 'Вы наблюдаете партию',
++    statusFinished: 'Партия завершена',
++    statusWaiting: 'Ожидание соперника',
++    lowTime: 'Мало времени',
+     check: 'Шах',
+     illegalMove: 'Этот ход недоступен',
+     premovePlanned: 'Ход запланирован',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -13,6 +13,7 @@ export const en = {
+     hidePassword: 'Hide password',
+     networkError: 'Server is unavailable. Check your connection.',
+     unknownError: 'Something went wrong. Try again.',
++    dismiss: 'Dismiss',
+   },
+   theme: {
+     toggle: 'Toggle theme',
+@@ -136,6 +137,12 @@ export const en = {
+     you: 'You',
+     seated: 'Seated',
+     connecting: 'Connecting to the game…',
++    statusYourTurn: 'Your turn',
++    statusOpponentTurn: 'Opponent to move',
++    statusSpectating: 'You are spectating',
++    statusFinished: 'Game over',
++    statusWaiting: 'Waiting for the opponent',
++    lowTime: 'Low time',
+     check: 'Check',
+     illegalMove: 'That move is not available',
+     premovePlanned: 'Move planned',
+```
+
+### `docs/game-page-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,27 @@
++# Дизайн страницы живой партии
++
++## Направление
++
++Сохранён зафиксированный мир «Клубный стол» (DESIGN.md): бумажная панель, сукно и дерево только на доске, латунь только для состояний. Решение — ремесленная доводка существующего экрана, не замена визуального мира.
++
++## Проблема доски
++
++Замер в браузере: `.match-board` имеет `grid-template-columns: repeat(8, 1fr)` (все колонки 31.75px), но ряды создаются неявно и получают разную высоту — семь по 35.25px и один 7.31px. Причина: `grid-auto-rows: auto` с высотой, ограниченной `aspect-ratio`, и контентом разной минимальной высоты (глифы фигур). Лечение: явные `grid-template-rows`/`grid-auto-rows: repeat(8, minmax(0,1fr))`, `min-height/min-width: 0` и `overflow: hidden` у клетки.
++
++## Данные и состояние
++
++- Фигуры — один набор SVG-силуэтов с единой геометрией и цветом из токенов, вместо Юникод-глифов с разными метриками.
++- Статус партии: «ваш ход / ход соперника / наблюдаете / партия завершена / переподключение» — в одном кратком баннере над доской.
++- Часы: состояния active/low-time, табулярные цифры, без aria-live на каждом тике.
++- Ходы: прокручиваемый список, последний ход помечен латунью; SAN/UCI переключатель сохраняется.
++- Уведомления о предложениях и ошибка остаются в панели; ошибка поднимается вверх, чтобы была видна без прокрутки.
++
++## Ошибки и доступность
++
++- Контейнер доски — `role="group"` с подписью; каждая клетка — нативная кнопка с подписью «координата, фигура/пусто, состояния». Полная ARIA-сетка без `role="row"` не создаётся.
++- Кнопки предложений/сдачи — явные состояния disabled/active; подтверждение сдачи остаётся инлайновым, без модалки.
++- Фокус — латунное кольцо из DESIGN.md; все состояния берутся из токенов, серый текст на цветном фоне не используется.
++
++## Проверка
++
++Скриншот preview-стенда до/после на 1440px и 390px; `pnpm lint`, `pnpm --filter @chess/client test`, `typecheck`, `impeccable detect --json --changed`, `changes.md`.
+```
+## 2026-11-29 — Исправления игровой логики и доски
+
+Три агента параллельно аудировали серверную логику, клиентскую доску и realtime-слой, затем исправили найденные баги в непересекающихся зонах; добавлены регрессионные тесты и обновлён AsyncAPI.
+
+### `apps/client/src/entities/game/index.ts` — изменён
+
+```diff
+@@ -1,3 +1,4 @@
+ export * from './model/board-view';
+ export * from './model/notation';
++export * from './model/premove';
+ export { gameKey, useGame } from './model/use-game';
+```
+
+### `apps/client/src/entities/game/model/board-view.test.ts` — изменён
+
+```diff
+@@ -6,9 +6,11 @@ import type { GameStateDto } from '@chess/shared';
+ import {
+   formatClock,
+   isLegalMove,
++  lastMoveColor,
+   legalTargets,
+   parseBoard,
+   remainingMs,
++  squareAriaLabel,
+   squareName,
+ } from './board-view.ts';
+ 
+@@ -51,3 +53,52 @@ test('часы идут только у стороны, которая сейч
+   assert.equal(formatClock(59_500), '1:00');
+   assert.equal(formatClock(undefined), '—');
+ });
++
++test('часы идут от локальной метки получения состояния, а не от serverTime', () => {
++  const state = {
++    fen: INITIAL,
++    turn: 'w',
++    status: 'in_progress',
++    whiteTimeMs: 300_000,
++    serverTime: '2026-11-28T12:00:00.000Z',
++  } as GameStateDto;
++  const receivedAt = Date.parse(state.serverTime) + 30_000;
++
++  assert.equal(remainingMs(state, 'w', receivedAt, { localAt: receivedAt }), 300_000);
++  assert.equal(remainingMs(state, 'w', receivedAt + 1_000, { localAt: receivedAt }), 299_000);
++});
++
++test('половина RTT вычитается один раз в момент получения состояния', () => {
++  const state = {
++    fen: INITIAL,
++    turn: 'w',
++    status: 'in_progress',
++    whiteTimeMs: 300_000,
++    serverTime: '2026-11-28T12:00:00.000Z',
++  } as GameStateDto;
++  const receivedAt = Date.parse(state.serverTime) + 30_000;
++
++  assert.equal(
++    remainingMs(state, 'w', receivedAt, { localAt: receivedAt, rttMs: 200 }),
++    299_900,
++  );
++});
++
++test('цвет последнего хода определяется по halfmove', () => {
++  assert.equal(lastMoveColor([]), null);
++  assert.equal(lastMoveColor([{ halfmove: 1 }]), 'w');
++  assert.equal(lastMoveColor([{ halfmove: 1 }, { halfmove: 2 }]), 'b');
++  assert.equal(lastMoveColor([{ halfmove: 1 }, { halfmove: 2 }, { halfmove: 3 }]), 'w');
++});
++
++test('подпись клетки содержит фигуру и состояния хода', () => {
++  assert.equal(
++    squareAriaLabel('e4', { piece: { color: 'w', type: 'p' }, selected: true, last: true }, 'ru'),
++    'e4, белая пешка, выбрано, последний ход',
++  );
++  assert.equal(squareAriaLabel('e4', { piece: null }, 'en'), 'e4, empty');
++  assert.equal(
++    squareAriaLabel('e1', { piece: { color: 'w', type: 'k' }, check: true }, 'en'),
++    'e1, white king, check',
++  );
++});
+```
+
+### `apps/client/src/entities/game/model/board-view.ts` — изменён
+
+```diff
+@@ -1,4 +1,4 @@
+-import type { Color, GameStateDto, Piece, PieceType, Square } from '@chess/shared';
++import type { Color, GameStateDto, MoveDto, Piece, PieceType, Square } from '@chess/shared';
+ import { Chess } from 'chess.js';
+ 
+ const FILES = 'abcdefgh';
+@@ -8,6 +8,59 @@ export const PIECE_GLYPH: Record<Color, Record<PieceType, string>> = {
+   b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
+ };
+ 
++const PIECE_NAMES: Record<string, Record<PieceType, string>> = {
++  ru: { k: 'король', q: 'ферзь', r: 'ладья', b: 'слон', n: 'конь', p: 'пешка' },
++  en: { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' },
++};
++const COLOR_NAMES: Record<string, Record<Color, string>> = {
++  ru: { w: 'белая', b: 'чёрная' },
++  en: { w: 'white', b: 'black' },
++};
++const EMPTY_SQUARE: Record<string, string> = { ru: 'пусто', en: 'empty' };
++const STATE_NAMES: Record<string, Record<SquareFlag, string>> = {
++  ru: {
++    selected: 'выбрано',
++    target: 'ход доступен',
++    illegal: 'ход недоступен',
++    last: 'последний ход',
++    check: 'шах',
++    premove: 'премув',
++  },
++  en: {
++    selected: 'selected',
++    target: 'legal move',
++    illegal: 'illegal move',
++    last: 'last move',
++    check: 'check',
++    premove: 'premove',
++  },
++};
++
++export interface SquareState {
++  piece: Piece | null;
++  selected?: boolean;
++  target?: boolean;
++  illegal?: boolean;
++  last?: boolean;
++  check?: boolean;
++  premove?: boolean;
++}
++type SquareFlag = Exclude<keyof SquareState, 'piece'>;
++
++export function squareAriaLabel(square: Square, state: SquareState, locale: string): string {
++  const colors = COLOR_NAMES[locale] ?? COLOR_NAMES.ru;
++  const names = PIECE_NAMES[locale] ?? PIECE_NAMES.ru;
++  const flags = STATE_NAMES[locale] ?? STATE_NAMES.ru;
++  const piece = state.piece
++    ? `${colors[state.piece.color]} ${names[state.piece.type]}`
++    : (EMPTY_SQUARE[locale] ?? EMPTY_SQUARE.ru);
++  const parts = [square, piece];
++  for (const flag of Object.keys(flags) as SquareFlag[]) {
++    if (state[flag]) parts.push(flags[flag]);
++  }
++  return parts.join(', ');
++}
++
+ export function parseBoard(fen: string): Array<Piece | null> {
+   const [placement] = fen.split(' ');
+   const squares: Array<Piece | null> = [];
+@@ -59,19 +112,38 @@ export function kingSquare(fen: string, color: Color): Square | null {
+   return index < 0 ? null : squareName(index);
+ }
+ 
++export function lastMoveColor(moves: ReadonlyArray<Pick<MoveDto, 'halfmove'>>): Color | null {
++  const last = moves.at(-1);
++  return last ? (last.halfmove % 2 === 1 ? 'w' : 'b') : null;
++}
++
+ export function formatClock(ms: number | undefined): string {
+   if (ms === undefined) return '—';
+   const seconds = Math.max(0, Math.ceil(ms / 1000));
+   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+ }
+ 
++export interface ClockAnchor {
++  localAt: number;
++  rttMs?: number;
++}
++
+ // Клиент показывает часы, но не принимает решения о просрочке — сервер авторитетен.
+-export function remainingMs(state: GameStateDto, color: Color, now: number): number | undefined {
++export function remainingMs(
++  state: GameStateDto,
++  color: Color,
++  now: number,
++  anchor?: ClockAnchor,
++): number | undefined {
+   const base = color === 'w' ? state.whiteTimeMs : state.blackTimeMs;
+   if (base === undefined) return undefined;
+   if (state.status !== 'in_progress' || state.turn !== color) return base;
+ 
+-  const anchor = Date.parse(state.serverTime);
+-  const elapsed = Number.isFinite(anchor) ? Math.max(0, now - anchor) : 0;
+-  return Math.max(0, base - elapsed);
++  if (!anchor) {
++    const serverAt = Date.parse(state.serverTime);
++    return Math.max(0, base - (Number.isFinite(serverAt) ? Math.max(0, now - serverAt) : 0));
++  }
++  // serverTime — метка сервера, localAt — метка получения того же состояния у клиента.
++  const latency = Math.max(0, anchor.rttMs ?? 0) / 2;
++  return Math.max(0, base - latency - Math.max(0, now - anchor.localAt));
+ }
+```
+
+### `apps/client/src/entities/game/model/premove.test.ts` — изменён
+
+```diff
+@@ -24,6 +24,13 @@ test('premove не переживает пропажу фигуры или пе
+   assert.equal(isPremovePlayable(blocked, 'w', move), false);
+ });
+ 
++test('premove использует поле взятия на проходе из FEN', () => {
++  const withEnPassant = '8/8/8/8/3pP3/8/8/K6k b - e3 0 2';
++
++  assert.deepEqual(premoveTargets(withEnPassant, 'b', 'd4').sort(), ['d3', 'e3']);
++  assert.equal(isPremovePlayable(withEnPassant, 'b', { from: 'd4', to: 'e3' }), true);
++});
++
+ test('очередь ждёт свой ход и отправляет premove один раз', () => {
+   const move: Premove = { from: 'e2', to: 'e4' };
+   const opponentTurn = { id: 'g1', fen: INITIAL, turn: 'b' as const, status: 'in_progress' as const };
+```
+
+### `apps/client/src/entities/game/model/premove.ts` — изменён
+
+```diff
+@@ -17,8 +17,8 @@ export interface PremoveDecision {
+ 
+ // chess.js отдаёт ходы только для стороны в ходу, поэтому на время проверки подменяем её.
+ function asTurn(fen: string, color: Color): string {
+-  const [placement, , castling = '-'] = fen.split(' ');
+-  return `${placement} ${color} ${castling} - 0 1`;
++  const [placement, , castling = '-', enPassant = '-'] = fen.split(' ');
++  return `${placement} ${color} ${castling} ${enPassant} 0 1`;
+ }
+ 
+ export function premoveTargets(fen: string, color: Color, from: Square): Square[] {
+```
+
+### `apps/client/src/entities/game/model/use-game.ts` — изменён
+
+```diff
+@@ -1,5 +1,6 @@
+ import type { GameErrorDto, GameStateDto } from '@chess/shared';
+ import { WS_EVENTS } from '@chess/shared';
++import { useQueryClient } from '@tanstack/react-query';
+ import { useCallback, useEffect, useRef, useState } from 'react';
+ import type { Socket } from 'socket.io-client';
+ 
+@@ -9,14 +10,18 @@ import { RttTracker } from '@/entities/game/model/rtt';
+ export const gameKey = (id: string) => ['game', id] as const;
+ 
+ export function useGame(gameId: string | undefined) {
++  const queryClient = useQueryClient();
+   const socketRef = useRef<Socket | null>(null);
+   const rttRef = useRef(new RttTracker());
++  const connectedAtRef = useRef(0);
++  const stateRef = useRef<GameStateDto | undefined>(undefined);
+   const [state, setState] = useState<GameStateDto | undefined>();
+   const [error, setError] = useState<string | null>(null);
+   const [connected, setConnected] = useState(false);
+ 
+   useEffect(() => {
+     setState(undefined);
++    stateRef.current = undefined;
+     setConnected(false);
+     if (!gameId) return;
+ 
+@@ -26,11 +31,20 @@ export function useGame(gameId: string | undefined) {
+     socketRef.current = socket;
+ 
+     const join = () => {
++      connectedAtRef.current = Date.now();
++      rttRef.current.reset();
++      socket.emit(WS_EVENTS.GAME.JOIN, {
++        gameId,
++        ...(stateRef.current ? { lastPly: stateRef.current.lastPly } : {}),
++      });
++    };
++    const onState = (next: GameStateDto) => {
++      stateRef.current = next;
++      setState(next);
+       setConnected(true);
+       setError(null);
+-      socket.emit(WS_EVENTS.GAME.JOIN, { gameId });
++      queryClient.setQueryData(gameKey(gameId), next);
+     };
+-    const onState = (next: GameStateDto) => setState(next);
+     const onError = (payload: GameErrorDto) => setError(payload.message);
+     const onException = (payload: { message?: string }) =>
+       setError(payload.message ?? 'Socket error');
+@@ -39,7 +53,10 @@ export function useGame(gameId: string | undefined) {
+       setConnected(false);
+       rttRef.current.reset();
+     };
+-    const onPong = (payload: { at: number }) => rttRef.current.update(payload.at);
++    const onPong = (payload: { at: number }) => {
++      if (payload.at < connectedAtRef.current) return;
++      rttRef.current.update(payload.at);
++    };
+     const pingTimer = window.setInterval(() => {
+       if (socket.connected) socket.emit(WS_EVENTS.GAME.PING, { at: Date.now() });
+     }, 5_000);
+```
+
+### `apps/client/src/features/game/model/board.ts` — удалён
+
+```diff
+@@ -1 +0,0 @@
+-export * from '@/entities/game/model/board-view';
+```
+
+### `apps/client/src/features/game/model/use-premove.ts` — изменён
+
+```diff
+@@ -1,11 +1,7 @@
+ import type { Color, GameStateDto, Square } from '@chess/shared';
+ import { useEffect, useRef, useState } from 'react';
+ 
+-import {
+-  decidePremove,
+-  isPremovePlayable,
+-  type Premove,
+-} from '@/entities/game/model/premove';
++import { decidePremove, isPremovePlayable, type Premove } from '@/entities/game';
+ 
+ interface UsePremoveOptions {
+   state: GameStateDto;
+```
+
+### `apps/client/src/features/game/ui/Board.tsx` — изменён
+
+```diff
+@@ -1,7 +1,7 @@
+ import type { Color, Square } from '@chess/shared';
+ 
+-import { parseBoard, PIECE_GLYPH, squareName } from '@/features/game/model/board';
+-import { ru } from '@/shared/i18n';
++import { parseBoard, PIECE_GLYPH, squareAriaLabel, squareName } from '@/entities/game';
++import { getLocale, ru } from '@/shared/i18n';
+ 
+ interface BoardProps {
+   fen: string;
+@@ -35,23 +35,32 @@ export function Board({
+   const pieces = parseBoard(fen);
+   const order = pieces.map((_, index) => index);
+   if (flipped) order.reverse();
++  const locale = getLocale();
+ 
+   return (
+-    <div className="match-board" aria-label={ru.game.boardLabel}>
++    <div className="match-board" role="grid" aria-label={ru.game.boardLabel}>
+       {order.map((index) => {
+         const piece = pieces[index];
+         // Ордера меняется при перевороте, координаты клетки — нет.
+         const square = squareName(index);
+         const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
++        const visual = {
++          selected: selected === square,
++          target: targets.includes(square),
++          illegal: illegalSquare === square,
++          last: lastMove?.from === square || lastMove?.to === square,
++          check: checkSquare === square,
++          premove: premoveFrom === square || premoveTo === square,
++        };
+         const className = [
+           'square',
+           light ? 'square--light' : 'square--dark',
+-          selected === square ? 'square--selected' : '',
+-          targets.includes(square) ? 'square--target' : '',
+-          illegalSquare === square ? 'square--illegal' : '',
+-          lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
+-          checkSquare === square ? 'square--check' : '',
+-          premoveFrom === square || premoveTo === square ? 'square--premove' : '',
++          visual.selected ? 'square--selected' : '',
++          visual.target ? 'square--target' : '',
++          visual.illegal ? 'square--illegal' : '',
++          visual.last ? 'square--last' : '',
++          visual.check ? 'square--check' : '',
++          visual.premove ? 'square--premove' : '',
+         ]
+           .filter(Boolean)
+           .join(' ');
+@@ -61,7 +70,8 @@ export function Board({
+             key={square}
+             type="button"
+             className={className}
+-            aria-label={square}
++            aria-label={squareAriaLabel(square, { piece, ...visual }, locale)}
++            aria-pressed={visual.selected}
+             onClick={() => onSquareClick(square)}
+             onDragOver={(event) => event.preventDefault()}
+             onDrop={(event) => {
+```
+
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -2,21 +2,21 @@ import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
+ import { WS_EVENTS } from '@chess/shared';
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ 
+-import { formatMove, type Notation } from '@/entities/game';
+-import {
+-  type Premove,
+-  premoveTargets,
+-  type PromotionPiece,
+-} from '@/entities/game/model/premove';
+ import {
+   formatClock,
++  formatMove,
+   isLegalMove,
+   kingSquare,
++  lastMoveColor,
+   legalTargets,
++  type Notation,
+   PIECE_GLYPH,
+   pieceAt,
++  type Premove,
++  premoveTargets,
++  type PromotionPiece,
+   remainingMs,
+-} from '@/features/game/model/board';
++} from '@/entities/game';
+ import { usePremove } from '@/features/game/model/use-premove';
+ import { getLocale, ru } from '@/shared/i18n';
+ import { playSound, unlockSound } from '@/shared/lib/sound';
+@@ -63,6 +63,18 @@ export function GameView({
+     moveCount: state.moves.length,
+     check: state.isCheck,
+   });
++  const clockRef = useRef({
++    serverTime: state.serverTime,
++    localAt: Date.now(),
++    rttMs: getRttMs(),
++  });
++  if (clockRef.current.serverTime !== state.serverTime) {
++    clockRef.current = {
++      serverTime: state.serverTime,
++      localAt: Date.now(),
++      rttMs: getRttMs(),
++    };
++  }
+ 
+   useEffect(() => {
+     const timer = window.setInterval(() => setNow(Date.now()), 200);
+@@ -79,9 +91,12 @@ export function GameView({
+     setSelected(null);
+     setPromotion(null);
+     setIllegal(null);
+-    setConfirmAction(null);
+   }, [state.fen]);
+ 
++  useEffect(() => {
++    setConfirmAction(null);
++  }, [state.id]);
++
+   useEffect(() => {
+     const previous = soundRef.current;
+     if (previous.gameId !== state.id) {
+@@ -91,7 +106,7 @@ export function GameView({
+     if (
+       myColor &&
+       state.moves.length > previous.moveCount &&
+-      state.moves.length % 2 === (myColor === 'w' ? 1 : 0)
++      lastMoveColor(state.moves) === myColor
+     ) {
+       playSound('move');
+     }
+@@ -139,14 +154,17 @@ export function GameView({
+     if (myColor) unlockSound();
+     if (!canMove && !planning) {
+       setSelected(null);
++      setPromotion(null);
+       return;
+     }
+     if (selected && targets.includes(square)) {
+       const piece = pieceAt(state.fen, selected);
+       if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
++        setSelected(null);
+         setPromotion({ from: selected, to: square, planned: !canMove });
+         return;
+       }
++      setPromotion(null);
+       if (canMove) sendMove(selected, square);
+       else plan({ from: selected, to: square });
+       setSelected(null);
+@@ -159,12 +177,14 @@ export function GameView({
+         return;
+       }
+     }
++    setPromotion(null);
+     const piece = pieceAt(state.fen, square);
+     setSelected(piece?.color === myColor ? square : null);
+   };
+ 
+   const handleDrop = (from: Square, to: Square) => {
+     if (myColor) unlockSound();
++    setPromotion(null);
+     if (!canMove && !planning) return;
+     const piece = pieceAt(state.fen, from);
+     if (piece?.color !== myColor) return;
+@@ -234,7 +254,7 @@ export function GameView({
+                     : ru.room.black}
+               </span>
+               <span className="clock__time">
+-                {formatClock(remainingMs(state, color, now))}
++                {formatClock(remainingMs(state, color, now, clockRef.current))}
+               </span>
+             </div>
+           ))}
+```
+
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -28,7 +28,7 @@ model Session {
+   id               String    @id
+   userId           String    @map("user_id")
+   familyId         String    @map("family_id")
+-  refreshTokenHash String    @map("refresh_token_hash")
++  refreshTokenHash String    @unique @map("refresh_token_hash")
+   userAgent        String?   @map("user_agent")
+   ip               String?
+   createdAt        DateTime  @default(now()) @map("created_at")
+```
+
+### `apps/server/src/game/application/game.service.spec.ts` — изменён
+
+```diff
+@@ -33,6 +33,19 @@ class FakeGameRepository implements IGameRepository {
+   }
+ }
+ 
++class ConcurrencyTrackingRepository extends FakeGameRepository {
++  public activeFinds = 0;
++  public maxActiveFinds = 0;
++
++  public async findById(id: GameId): Promise<Game | null> {
++    this.activeFinds += 1;
++    this.maxActiveFinds = Math.max(this.maxActiveFinds, this.activeFinds);
++    await new Promise((resolve) => setTimeout(resolve, 5));
++    this.activeFinds -= 1;
++    return super.findById(id);
++  }
++}
++
+ class FakeEventBus implements IEventBus {
+   public readonly events: IDomainEvent[] = [];
+ 
+@@ -365,4 +378,70 @@ describe('GameService', () => {
+     expect(repeated.moves).toHaveLength(1);
+     expect(repeated.fen.value).not.toBe(FenString.INITIAL);
+   });
++
++  it('serializes concurrent commands for the same game', async () => {
++    const repository = new ConcurrencyTrackingRepository();
++    const service = new GameService(repository, new FakeEventBus());
++    const game = await service.createGameBetween('white', 'black');
++    repository.maxActiveFinds = 0;
++    const move = { from: 'e2', to: 'e4' } as const;
++
++    const results = await Promise.allSettled([
++      service.makeMove(game.id, 'white', move, { messageId: 'm1' }),
++      service.makeMove(game.id, 'white', move, { messageId: 'm1' }),
++    ]);
++
++    expect(results.every((result) => result.status === 'fulfilled')).toBe(true);
++    expect(repository.maxActiveFinds).toBe(1);
++    expect(repository.game!.moves).toHaveLength(1);
++  });
++
++  it('does not let a stranger replay somebody else\'s message id', async () => {
++    const { service } = setup();
++    const game = await started(service);
++    await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' }, { messageId: 'secret' });
++
++    await expect(
++      service.makeMove(game.id, 'stranger', { from: 'e2', to: 'e4' }, { messageId: 'secret' }),
++    ).rejects.toBeInstanceOf(ForbiddenException);
++  });
++
++  it('finishes on timeout when the mover\'s clock reaches zero', async () => {
++    const { service, repository } = setup();
++    const game = await started(service, { timeControl: timeControl(1, 0) });
++    await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' });
++    await service.makeMove(game.id, 'black', { from: 'e7', to: 'e5' });
++    const expiredAt = new Date(repository.game!.lastMoveAt!.getTime() + 61_000);
++
++    const finished = await service.makeMove(
++      game.id,
++      'white',
++      { from: 'g1', to: 'f3' },
++      { now: expiredAt },
++    );
++
++    expect(finished.status).toBe('finished');
++    expect(finished.reason).toBe('timeout');
++    expect(finished.winner).toBe('b');
++    expect(finished.whitePlayer.timeRemainingMs).toBe(0);
++  });
++
++  it('does not grant an increment after the mover has flagged', async () => {
++    const { service, repository } = setup();
++    const game = await started(service, { timeControl: timeControl(1, 2) });
++    await service.makeMove(game.id, 'white', { from: 'e2', to: 'e4' });
++    await service.makeMove(game.id, 'black', { from: 'e7', to: 'e5' });
++    const expiredAt = new Date(repository.game!.lastMoveAt!.getTime() + 63_000);
++
++    const finished = await service.makeMove(
++      game.id,
++      'white',
++      { from: 'g1', to: 'f3' },
++      { now: expiredAt },
++    );
++
++    expect(finished.status).toBe('finished');
++    expect(finished.reason).toBe('timeout');
++    expect(finished.whitePlayer.timeRemainingMs).toBe(0);
++  });
+ });
+```
+
+### `apps/server/src/game/application/game.service.ts` — изменён
+
+```diff
+@@ -26,6 +26,8 @@ import { GameSnapshot, MoveTiming } from './game.types';
+ 
+ @Injectable()
+ export class GameService {
++  private readonly gameLocks = new Map<string, Promise<void>>();
++
+   constructor(
+     @Inject(GAME_REPOSITORY)
+     private readonly gameRepository: IGameRepository,
+@@ -63,10 +65,12 @@ export class GameService {
+   }
+ 
+   public async joinGame(gameIdStr: string, userId: string): Promise<Game> {
+-    const game = await this.getGame(gameIdStr);
+-    this.runDomain(() => game.joinBlack(Player.create(userId, 'b')));
+-    await this.commit(game);
+-    return game;
++    return this.withGameLock(gameIdStr, async () => {
++      const game = await this.loadGame(gameIdStr);
++      this.runDomain(() => game.joinBlack(Player.create(userId, 'b')));
++      await this.commit(game);
++      return game;
++    });
+   }
+ 
+   public makeMove(
+@@ -75,7 +79,9 @@ export class GameService {
+     moveDto: ChessMoveDto,
+     timing: MoveTiming = {},
+   ): Promise<Game> {
+-    return this.applyMove(gameIdStr, userId, moveDto, timing);
++    return this.withGameLock(gameIdStr, () =>
++      this.applyMove(gameIdStr, userId, moveDto, timing),
++    );
+   }
+ 
+   private async applyMove(
+@@ -84,7 +90,8 @@ export class GameService {
+     moveDto: ChessMoveDto,
+     timing: MoveTiming,
+   ): Promise<Game> {
+-    const game = await this.getGame(gameIdStr);
++    const game = await this.loadGame(gameIdStr);
++    this.playerColor(game, userId);
+ 
+     if (timing.messageId && game.hasProcessedMessage(timing.messageId)) {
+       return game;
+@@ -104,6 +111,7 @@ export class GameService {
+       throw new ForbiddenException('It is not your turn');
+     }
+ 
++    const moverColor = game.turn;
+     const chess = new Chess(game.fen.value);
+     let result;
+     try {
+@@ -134,8 +142,14 @@ export class GameService {
+     this.runDomain(() =>
+       game.applyMove(move, FenString.create(nextFen), this.resolveOutcome(chess), {
+         rttMs: timing.rttMs,
++        now: timing.now,
+       }),
+     );
++
++    if (game.status === 'in_progress' && game.timeControl && game.remainingMs(moverColor) === 0) {
++      game.finishOnTime(moverColor, chess.isInsufficientMaterial());
++    }
++
+     if (timing.messageId) {
+       game.markMessageProcessed(timing.messageId);
+     }
+@@ -194,11 +208,7 @@ export class GameService {
+   }
+ 
+   public async getGame(gameIdStr: string): Promise<Game> {
+-    const game = await this.getGameOrThrow(gameIdStr);
+-    if (this.settle(game)) {
+-      await this.commit(game);
+-    }
+-    return game;
++    return this.withGameLock(gameIdStr, () => this.loadGame(gameIdStr));
+   }
+ 
+   public snapshot(game: Game, now: Date = new Date()): GameSnapshot {
+@@ -220,14 +230,49 @@ export class GameService {
+     userId: string,
+     action: (game: Game, color: Color) => void,
+   ): Promise<Game> {
+-    const game = await this.getGame(gameIdStr);
+-    const color = this.playerColor(game, userId);
++    return this.withGameLock(gameIdStr, async () => {
++      const game = await this.loadGame(gameIdStr);
++      const color = this.playerColor(game, userId);
+ 
+-    this.runDomain(() => action(game, color));
+-    await this.commit(game);
++      this.runDomain(() => action(game, color));
++      await this.commit(game);
++      return game;
++    });
++  }
++
++  private async loadGame(gameIdStr: string): Promise<Game> {
++    const game = await this.getGameOrThrow(gameIdStr);
++    if (this.settle(game)) {
++      await this.commit(game);
++    }
+     return game;
+   }
+ 
++  // shortcut: только один инстанс процесса, при нескольких инстансах нужен распределённый lock
++  private async withGameLock<T>(gameId: string, action: () => Promise<T>): Promise<T> {
++    const previous = this.gameLocks.get(gameId) ?? Promise.resolve();
++    let release!: () => void;
++    const gate = new Promise<void>((resolve) => {
++      release = resolve;
++    });
++    const tail = previous.then(() => gate);
++    this.gameLocks.set(gameId, tail);
++
++    await previous;
++    try {
++      return await action();
++    } finally {
++      release();
++      if (this.gameLocks.get(gameId) === tail) {
++        void tail.then(() => {
++          if (this.gameLocks.get(gameId) === tail) {
++            this.gameLocks.delete(gameId);
++          }
++        });
++      }
++    }
++  }
++
+   private async commit(game: Game): Promise<void> {
+     await this.gameRepository.save(game);
+     await this.eventBus.publishAll(game.domainEvents);
+```
+
+### `apps/server/src/game/application/game.types.ts` — изменён
+
+```diff
+@@ -15,4 +15,5 @@ export interface MoveTiming {
+   messageId?: string;
+   halfmove?: number;
+   fenBefore?: string;
++  now?: Date;
+ }
+```
+
+### `apps/server/src/game/domain/aggregate-roots/game.aggregate.spec.ts` — изменён
+
+```diff
+@@ -431,5 +431,31 @@ describe('Game', () => {
+ 
+       expect(() => game.requestTakeback('b')).toThrow();
+     });
++
++    it('clears a pending takeback request when a move is made', () => {
++      const game = started();
++      apply(game, 1);
++      apply(game, 2);
++      game.requestTakeback('b');
++
++      apply(game, 3);
++
++      expect(game.takebackRequest).toBeUndefined();
++      expect(() => game.acceptTakeback('w')).toThrow();
++    });
++
++    it('does not auto abort from the original start time after a takeback to zero', () => {
++      const game = started();
++      const start = game.lastMoveAt!.getTime();
++      apply(game, 1, { now: new Date(start + 1_000) });
++      apply(game, 2, { now: new Date(start + 2_000) });
++      const acceptAt = new Date(start + 3_000);
++      game.requestTakeback('w');
++      game.acceptTakeback('b', acceptAt);
++
++      expect(game.moves).toHaveLength(0);
++      expect(game.autoAbort(new Date(start + 61_000))).toBe(false);
++      expect(game.autoAbort(new Date(acceptAt.getTime() + 61_000))).toBe(true);
++    });
+   });
+ });
+```
+
+### `apps/server/src/game/domain/aggregate-roots/game.aggregate.ts` — изменён
+
+```diff
+@@ -217,7 +217,10 @@ export class Game extends AggregateRoot<GameProps, string> {
+       } else {
+         mover.setTimeRemaining(base);
+       }
+-      mover.addTime(this.props.timeControl.incrementMs);
++      // Флаг проверяется до инкремента: просроченное время не пополняется.
++      if ((mover.timeRemainingMs ?? 0) > 0) {
++        mover.addTime(this.props.timeControl.incrementMs);
++      }
+     }
+ 
+     mover.markMoved();
+@@ -232,6 +235,7 @@ export class Game extends AggregateRoot<GameProps, string> {
+     this.props.turn = nextFen.activeColor;
+     this.props.lastMoveAt = now;
+     this.props.drawOffer = undefined;
++    this.props.takebackRequest = undefined;
+ 
+     this.addDomainEvent(new MoveMadeEvent(this.id, recordedMove, nextFen.value, this.props.turn));
+ 
+@@ -275,7 +279,7 @@ export class Game extends AggregateRoot<GameProps, string> {
+     if (this.props.status !== 'in_progress' || this.props.moves.length >= 2) {
+       return false;
+     }
+-    const since = this.props.moves.length === 0 ? this.props.startedAt : this.props.lastMoveAt;
++    const since = this.props.lastMoveAt ?? this.props.startedAt;
+     if (!since || now.getTime() - since.getTime() < AUTO_ABORT_MS) {
+       return false;
+     }
+```
+
+### `apps/server/src/game/presentation/dto/game-ws.dto.ts` — изменён
+
+```diff
+@@ -7,6 +7,7 @@ import {
+   IsOptional,
+   IsString,
+   IsUUID,
++  Matches,
+   Max,
+   Min,
+   ValidateNested,
+@@ -17,10 +18,12 @@ import { PROMOTION_PIECES } from '@/game/domain/constants';
+ export class ChessMoveInputDto implements ChessMoveDto {
+   @IsString()
+   @IsNotEmpty()
++  @Matches(/^[a-h][1-8]$/)
+   from: Square;
+ 
+   @IsString()
+   @IsNotEmpty()
++  @Matches(/^[a-h][1-8]$/)
+   to: Square;
+ 
+   @IsOptional()
+@@ -36,6 +39,11 @@ export class PingDto {
+ export class GameIdDto {
+   @IsUUID()
+   gameId: string;
++
++  @IsOptional()
++  @IsInt()
++  @Min(0)
++  lastPly?: number;
+ }
+ 
+ export class MakeMoveDto extends GameIdDto {
+```
+
+### `apps/server/src/game/presentation/game.gateway.spec.ts` — изменён
+
+```diff
+@@ -8,7 +8,8 @@ import { BadRequestException } from '@nestjs/common';
+ import { Socket } from 'socket.io';
+ 
+ import { GameService, GameSnapshot } from '@/game/application';
+-import { Game, GameId, Player } from '@/game/domain';
++import { Game, GameFinishedEvent, GameId, Player } from '@/game/domain';
++import type { IEventBus } from '@/shared/application';
+ 
+ import { MakeMoveDto } from './dto';
+ import { GameGateway } from './game.gateway';
+@@ -36,18 +37,29 @@ function setup(): {
+     snapshot: jest.Mock;
+   };
+   serverEmit: jest.Mock;
++  eventBus: { subscribe: jest.Mock };
+ } {
+   const service = {
+     getGame: jest.fn(),
+     makeMove: jest.fn(),
+     snapshot: jest.fn(),
+   };
+-  const gateway = new GameGateway(service as unknown as GameService);
++  const eventBus = { subscribe: jest.fn() };
++  const gateway = new GameGateway(
++    service as unknown as GameService,
++    eventBus as unknown as IEventBus,
++  );
+   const serverEmit = jest.fn();
+   const server = { to: jest.fn(() => ({ emit: serverEmit })) };
+   (gateway as unknown as { server: typeof server }).server = server;
+ 
+-  return { gateway, service, serverEmit };
++  return { gateway, service, serverEmit, eventBus };
++}
++
++function handlerFor(eventBus: { subscribe: jest.Mock }, name: string) {
++  const call = eventBus.subscribe.mock.calls.find(([eventName]) => eventName === name);
++  if (!call) throw new Error(`No subscriber for ${name}`);
++  return call[1] as (event: GameFinishedEvent) => Promise<void> | void;
+ }
+ 
+ describe('GameGateway', () => {
+@@ -99,7 +111,7 @@ describe('GameGateway', () => {
+     });
+   });
+ 
+-  it('subscribes the socket and sends only the current state on join', async () => {
++  it('subscribes the socket and sends a state with lastPly on join', async () => {
+     const { gateway, service } = setup();
+     const { client, emit, join } = fakeSocket();
+     const game = startedGame();
+@@ -113,9 +125,78 @@ describe('GameGateway', () => {
+     service.getGame.mockResolvedValue(game);
+     service.snapshot.mockReturnValue(snapshot);
+ 
+-    await gateway.handleJoin(client, { gameId: game.id }, 'white');
++    await gateway.handleJoin(client, { gameId: game.id, lastPly: 2 }, 'white');
+ 
+     expect(join).toHaveBeenCalledWith(`game:${game.id}`);
++    expect(emit).toHaveBeenCalledWith(
++      WS_EVENTS.GAME.STATE,
++      expect.objectContaining({ id: game.id, lastPly: 0 }),
++    );
++  });
++
++  it('broadcasts a fresh state to the room when a game finishes', async () => {
++    const { gateway, service, serverEmit, eventBus } = setup();
++    const game = startedGame();
++    game.resign('w');
++    const snapshot: GameSnapshot = {
++      game,
++      isCheck: false,
++      isCheckmate: false,
++      isDraw: false,
++      serverTime: new Date('2026-11-14T12:00:00.000Z'),
++    };
++    service.getGame.mockResolvedValue(game);
++    service.snapshot.mockReturnValue(snapshot);
++    gateway.onModuleInit();
++
++    await handlerFor(eventBus, GameFinishedEvent.name)(
++      new GameFinishedEvent(game.id, 'b', 'resignation'),
++    );
++
++    expect(serverEmit).toHaveBeenCalledWith(WS_EVENTS.GAME.STATE, GamePresenter.toDto(snapshot));
++  });
++
++  it('sends a fresh state to the initiator when a command fails', async () => {
++    const { gateway, service } = setup();
++    const { client, emit } = fakeSocket();
++    const game = startedGame();
++    const snapshot: GameSnapshot = {
++      game,
++      isCheck: false,
++      isCheckmate: false,
++      isDraw: false,
++      serverTime: new Date('2026-11-14T12:00:00.000Z'),
++    };
++    service.makeMove.mockRejectedValue(
++      new BadRequestException('Move FEN does not match the game state'),
++    );
++    service.getGame.mockResolvedValue(game);
++    service.snapshot.mockReturnValue(snapshot);
++
++    await gateway.handleMove(client, { gameId: game.id, move: { from: 'e2', to: 'e4' } }, 'white');
++
++    expect(emit).toHaveBeenCalledWith(WS_EVENTS.GAME.ERROR, {
++      code: 'BAD_REQUEST',
++      message: 'Move FEN does not match the game state',
++    });
+     expect(emit).toHaveBeenCalledWith(WS_EVENTS.GAME.STATE, GamePresenter.toDto(snapshot));
+   });
++
++  it('does not throw if refreshing state after an error fails', async () => {
++    const { gateway, service } = setup();
++    const { client, emit } = fakeSocket();
++    service.makeMove.mockRejectedValue(new BadRequestException('Illegal move'));
++    service.getGame.mockRejectedValue(new Error('database is down'));
++
++    await gateway.handleMove(
++      client,
++      { gameId: GameId.generate().value, move: { from: 'e2', to: 'e4' } },
++      'white',
++    );
++
++    expect(emit).toHaveBeenCalledWith(WS_EVENTS.GAME.ERROR, {
++      code: 'BAD_REQUEST',
++      message: 'Illegal move',
++    });
++  });
+ });
+```
+
+### `apps/server/src/game/presentation/game.gateway.ts` — изменён
+
+```diff
+@@ -4,6 +4,7 @@ import {
+   HttpStatus,
+   Inject,
+   Logger,
++  OnModuleInit,
+   Optional,
+   UsePipes,
+   ValidationPipe,
+@@ -26,16 +27,17 @@ import {
+   GameService,
+   IGameAccessClient,
+ } from '@/game/application';
+-import { Game } from '@/game/domain';
++import { Game, GameFinishedEvent } from '@/game/domain';
+ import { GameIdDto, MakeMoveDto, PingDto } from '@/game/presentation/dto';
+ import { GamePresenter } from '@/game/presentation/game.presenter';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
+ 
+-@UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
++@UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+ @UseWsAuth()
+ @WebSocketGateway({
+   namespace: '/game',
+ })
+-export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
++export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit {
+   private readonly logger = new Logger(GameGateway.name);
+ 
+   @WebSocketServer()
+@@ -43,9 +45,16 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+ 
+   constructor(
+     private readonly gameService: GameService,
++    @Inject(EVENT_BUS) private readonly eventBus: IEventBus,
+     @Optional() @Inject(GAME_ACCESS_CLIENT) private readonly access?: IGameAccessClient,
+   ) {}
+ 
++  public onModuleInit(): void {
++    this.eventBus.subscribe<GameFinishedEvent>(GameFinishedEvent.name, (event) => {
++      void this.broadcastState(event.aggregateId);
++    });
++  }
++
+   public handleConnection(client: Socket): void {
+     this.logger.debug(`Client connected: ${client.id}`);
+   }
+@@ -65,6 +74,11 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+         throw new WsException('Not allowed to observe this game');
+       }
+       const game = await this.gameService.getGame(payload.gameId);
++      if (payload.lastPly !== undefined && payload.lastPly !== game.moves.length) {
++        this.logger.debug(
++          `Client ${client.id} joined game ${game.id} at ply ${payload.lastPly}, server has ${game.moves.length}`,
++        );
++      }
+       await client.join(`game:${game.id}`);
+       const data = (client.data ?? {}) as { gameId?: string; userId?: string };
+       data.gameId = game.id;
+@@ -90,7 +104,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: MakeMoveDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () =>
++    return this.runAction(client, payload, () =>
+       this.gameService.makeMove(payload.gameId, userId, payload.move, {
+         messageId: payload.messageId,
+         halfmove: payload.halfmove,
+@@ -106,7 +120,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: GameIdDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () => this.gameService.resign(payload.gameId, userId));
++    return this.runAction(client, payload, () => this.gameService.resign(payload.gameId, userId));
+   }
+ 
+   @SubscribeMessage(WS_EVENTS.GAME.ABORT)
+@@ -115,7 +129,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: GameIdDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () => this.gameService.abort(payload.gameId, userId));
++    return this.runAction(client, payload, () => this.gameService.abort(payload.gameId, userId));
+   }
+ 
+   @SubscribeMessage(WS_EVENTS.GAME.DRAW_OFFER)
+@@ -124,7 +138,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: GameIdDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () => this.gameService.offerDraw(payload.gameId, userId));
++    return this.runAction(client, payload, () => this.gameService.offerDraw(payload.gameId, userId));
+   }
+ 
+   @SubscribeMessage(WS_EVENTS.GAME.DRAW_ACCEPT)
+@@ -133,7 +147,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: GameIdDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () => this.gameService.acceptDraw(payload.gameId, userId));
++    return this.runAction(client, payload, () => this.gameService.acceptDraw(payload.gameId, userId));
+   }
+ 
+   @SubscribeMessage(WS_EVENTS.GAME.DRAW_DECLINE)
+@@ -142,7 +156,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: GameIdDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () => this.gameService.declineDraw(payload.gameId, userId));
++    return this.runAction(client, payload, () => this.gameService.declineDraw(payload.gameId, userId));
+   }
+ 
+   @SubscribeMessage(WS_EVENTS.GAME.TAKEBACK_REQUEST)
+@@ -151,7 +165,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: GameIdDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () =>
++    return this.runAction(client, payload, () =>
+       this.gameService.requestTakeback(payload.gameId, userId),
+     );
+   }
+@@ -162,7 +176,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: GameIdDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () =>
++    return this.runAction(client, payload, () =>
+       this.gameService.acceptTakeback(payload.gameId, userId),
+     );
+   }
+@@ -173,17 +187,43 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @MessageBody() payload: GameIdDto,
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+-    return this.runAction(client, () =>
++    return this.runAction(client, payload, () =>
+       this.gameService.declineTakeback(payload.gameId, userId),
+     );
+   }
+ 
+-  private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
++  private async runAction(
++    client: Socket,
++    payload: GameIdDto,
++    action: () => Promise<Game>,
++  ): Promise<void> {
+     try {
+       const game = await action();
+       this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+       this.emitError(client, error);
++      await this.resync(client, payload.gameId);
++    }
++  }
++
++  private async broadcastState(gameId: string): Promise<void> {
++    try {
++      const game = await this.gameService.getGame(gameId);
++      this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
++    } catch (error) {
++      this.logger.error(
++        `Failed to broadcast game ${gameId}: ${error instanceof Error ? error.message : String(error)}`,
++      );
++    }
++  }
++
++  private async resync(client: Socket, gameId: string): Promise<void> {
++    // Best-effort: ошибка уже отправлена инициатору, состояние догоняется отдельно.
++    try {
++      const game = await this.gameService.getGame(gameId);
++      client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
++    } catch {
++      this.logger.debug(`Failed to resync client ${client.id} for game ${gameId}`);
+     }
+   }
+```
+
+### `apps/server/src/game/presentation/game.presenter.spec.ts` — изменён
+
+```diff
+@@ -60,6 +60,7 @@ describe('GamePresenter', () => {
+       serverTime: '2026-11-14T12:00:00.000Z',
+     });
+     expect(dto.reason).toBeUndefined();
++    expect(dto.lastPly).toBe(1);
+     expect(dto.moves).toHaveLength(1);
+     expect(dto.moves[0]).toMatchObject({
+       halfmove: 1,
+```
+
+### `apps/server/src/game/presentation/game.presenter.ts` — изменён
+
+```diff
+@@ -9,6 +9,7 @@ export class GamePresenter {
+ 
+     return {
+       id: game.id,
++      lastPly: game.moves.length,
+       fen: game.fen.value,
+       turn: game.turn,
+       status: game.status,
+```
+
+### `packages/shared/src/types/chess.ts` — изменён
+
+```diff
+@@ -49,6 +49,7 @@ export interface MoveDto {
+ 
+ export interface GameStateDto {
+   id: string;
++  lastPly?: number;
+   fen: string;
+   turn: Color;
+   status: GameStatus;
+```
+
+### `docs/asyncapi.yaml` — изменён
+
+```diff
+@@ -49,13 +49,14 @@ components:
+     gameJoin:
+       name: game:join
+       title: Подписка на партию
+-      summary: Клиент запрашивает состояние и вступление в комнату `game:<gameId>`.
++      summary: Клиент запрашивает состояние и вступление в комнату `game:<gameId>`; `lastPly` — последний известный клиенту полуход для догонки.
+       payload:
+         $ref: '#/components/schemas/GameId'
+       examples:
+         - name: join
+           payload:
+             gameId: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
++            lastPly: 6
+     gamePing:
+       name: game:ping
+       title: Проверка соединения
+@@ -131,6 +132,7 @@ components:
+         - name: initial-position
+           payload:
+             id: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
++            lastPly: 0
+             fen: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+             turn: w
+             status: in_progress
+@@ -206,6 +208,10 @@ components:
+         gameId:
+           type: string
+           format: uuid
++        lastPly:
++          type: integer
++          minimum: 0
++          description: Последний известный клиенту полуход; при расхождении сервер шлёт полное состояние.
+     Ping:
+       type: object
+       required: [at]
+@@ -227,13 +233,15 @@ components:
+     ChessMove:
+       type: object
+       required: [from, to]
++      additionalProperties: false
+       properties:
+         from:
+           $ref: '#/components/schemas/Square'
+         to:
+           $ref: '#/components/schemas/Square'
+         promotion:
+-          $ref: '#/components/schemas/PieceType'
++          type: string
++          enum: [n, b, r, q]
+           description: Только n/b/r/q.
+     MakeMove:
+       type: object
+@@ -286,6 +294,7 @@ components:
+       type: object
+       required:
+         - id
++        - lastPly
+         - fen
+         - turn
+         - status
+@@ -299,6 +308,10 @@ components:
+         id:
+           type: string
+           format: uuid
++        lastPly:
++          type: integer
++          minimum: 0
++          description: Число уже сыгранных полуходов; используется для догонки после переподключения.
+         fen:
+           type: string
+         turn:
+```
+
+## 2026-11-29 — Целостность БД по спецификации через миграции
+
+Добавлена Prisma-миграция с адаптированными под текущий код CHECK-ограничениями, уникальными индексами, внутримодульными FK, функциями и триггером; проверочный SQL-скрипт и дизайн-документ. Модель данных и код приложения не изменены.
+
+### `apps/server/prisma/migrations/20261130150000_spec_integrity/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,259 @@
++-- Доработка текущей схемы инвариантами из спеки без изменения модели данных приложения.
++-- CHECK и FK добавляются NOT VALID: деплой не падает на существующих «грязных» строках,
++-- но каждая новая или обновлённая строка проверяется сразу.
++-- Проверить невалидные строки можно скриптом prisma/verify-integrity.sql.
++
++-- countries (листинг 1)
++ALTER TABLE "countries" DROP CONSTRAINT IF EXISTS "countries_code_format_check";
++ALTER TABLE "countries" ADD CONSTRAINT "countries_code_format_check"
++  CHECK ("code" ~ '^[A-Z]{2}$') NOT VALID;
++
++DROP INDEX IF EXISTS "countries_name_en_key";
++CREATE UNIQUE INDEX "countries_name_en_key" ON "countries" ("name_en");
++
++-- users (листинг 2)
++ALTER TABLE "users" DROP CONSTRAINT IF EXISTS "users_role_check";
++ALTER TABLE "users" ADD CONSTRAINT "users_role_check"
++  CHECK ("role" IN ('player', 'admin')) NOT VALID;
++
++ALTER TABLE "users" DROP CONSTRAINT IF EXISTS "users_username_format_check";
++ALTER TABLE "users" ADD CONSTRAINT "users_username_format_check"
++  CHECK ("username" ~ '^[A-Za-z0-9_-]{3,20}$') NOT VALID;
++
++ALTER TABLE "users" DROP CONSTRAINT IF EXISTS "users_country_code_format_check";
++ALTER TABLE "users" ADD CONSTRAINT "users_country_code_format_check"
++  CHECK ("country_code" ~ '^[A-Z]{2}$') NOT VALID;
++
++-- sessions (листинг 3); FK внутри модуля auth — межмодульных FK проект не держит.
++ALTER TABLE "sessions" DROP CONSTRAINT IF EXISTS "sessions_expires_check";
++ALTER TABLE "sessions" ADD CONSTRAINT "sessions_expires_check"
++  CHECK ("expires_at" > "created_at") NOT VALID;
++
++ALTER TABLE "sessions" DROP CONSTRAINT IF EXISTS "sessions_user_id_fkey";
++ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_fkey"
++  FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE NOT VALID;
++
++DROP INDEX IF EXISTS "sessions_refresh_token_hash_key";
++CREATE UNIQUE INDEX "sessions_refresh_token_hash_key" ON "sessions" ("refresh_token_hash");
++
++-- email_tokens (листинг 5); kind в приложении — 'verify' | 'reset'.
++ALTER TABLE "email_tokens" DROP CONSTRAINT IF EXISTS "email_tokens_kind_check";
++ALTER TABLE "email_tokens" ADD CONSTRAINT "email_tokens_kind_check"
++  CHECK ("kind" IN ('verify', 'reset')) NOT VALID;
++
++ALTER TABLE "email_tokens" DROP CONSTRAINT IF EXISTS "email_tokens_expires_check";
++ALTER TABLE "email_tokens" ADD CONSTRAINT "email_tokens_expires_check"
++  CHECK ("expires_at" > "created_at") NOT VALID;
++
++ALTER TABLE "email_tokens" DROP CONSTRAINT IF EXISTS "email_tokens_user_id_fkey";
++ALTER TABLE "email_tokens" ADD CONSTRAINT "email_tokens_user_id_fkey"
++  FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE NOT VALID;
++
++-- rooms (листинг 11); статусы и цвета — текущие значения домена.
++ALTER TABLE "rooms" DROP CONSTRAINT IF EXISTS "rooms_code_format_check";
++ALTER TABLE "rooms" ADD CONSTRAINT "rooms_code_format_check"
++  CHECK ("code" ~ '^[A-HJ-NP-Z2-9]{8}$') NOT VALID;
++
++ALTER TABLE "rooms" DROP CONSTRAINT IF EXISTS "rooms_status_check";
++ALTER TABLE "rooms" ADD CONSTRAINT "rooms_status_check"
++  CHECK ("status" IN ('waiting', 'in_game', 'closed')) NOT VALID;
++
++ALTER TABLE "rooms" DROP CONSTRAINT IF EXISTS "rooms_creator_color_check";
++ALTER TABLE "rooms" ADD CONSTRAINT "rooms_creator_color_check"
++  CHECK ("creator_color" IN ('w', 'b')) NOT VALID;
++
++ALTER TABLE "rooms" DROP CONSTRAINT IF EXISTS "rooms_expires_check";
++ALTER TABLE "rooms" ADD CONSTRAINT "rooms_expires_check"
++  CHECK ("expires_at" > "created_at") NOT VALID;
++
++ALTER TABLE "rooms" DROP CONSTRAINT IF EXISTS "rooms_time_control_check";
++ALTER TABLE "rooms" ADD CONSTRAINT "rooms_time_control_check"
++  CHECK (
++    ("time_control_minutes" IS NULL AND "time_control_increment_seconds" IS NULL) OR
++    ("time_control_minutes" BETWEEN 1 AND 180 AND "time_control_increment_seconds" BETWEEN 0 AND 60)
++  ) NOT VALID;
++
++DROP INDEX IF EXISTS "idx_rooms_waiting_creator";
++CREATE UNIQUE INDEX "idx_rooms_waiting_creator" ON "rooms" ("creator_id")
++  WHERE "status" = 'waiting' AND "creator_id" IS NOT NULL;
++
++-- games (листинг 15); причины завершения — Reason из @chess/shared.
++ALTER TABLE "games" DROP CONSTRAINT IF EXISTS "games_status_check";
++ALTER TABLE "games" ADD CONSTRAINT "games_status_check"
++  CHECK ("status" IN ('waiting', 'in_progress', 'finished')) NOT VALID;
++
++ALTER TABLE "games" DROP CONSTRAINT IF EXISTS "games_turn_check";
++ALTER TABLE "games" ADD CONSTRAINT "games_turn_check"
++  CHECK ("turn" IN ('w', 'b')) NOT VALID;
++
++ALTER TABLE "games" DROP CONSTRAINT IF EXISTS "games_winner_check";
++ALTER TABLE "games" ADD CONSTRAINT "games_winner_check"
++  CHECK ("winner" IS NULL OR "winner" IN ('w', 'b', 'draw')) NOT VALID;
++
++ALTER TABLE "games" DROP CONSTRAINT IF EXISTS "games_reason_check";
++ALTER TABLE "games" ADD CONSTRAINT "games_reason_check"
++  CHECK ("reason" IS NULL OR "reason" IN (
++    'checkmate', 'resignation', 'timeout', 'draw_agreement', 'aborted', 'administrative',
++    'stalemate', 'repetition', 'fifty_moves', 'insufficient_material'
++  )) NOT VALID;
++
++ALTER TABLE "games" DROP CONSTRAINT IF EXISTS "games_time_control_check";
++ALTER TABLE "games" ADD CONSTRAINT "games_time_control_check"
++  CHECK (
++    ("time_control_minutes" IS NULL AND "time_control_increment_seconds" IS NULL) OR
++    ("time_control_minutes" BETWEEN 1 AND 180 AND "time_control_increment_seconds" BETWEEN 0 AND 60)
++  ) NOT VALID;
++
++ALTER TABLE "games" DROP CONSTRAINT IF EXISTS "games_finish_time_check";
++ALTER TABLE "games" ADD CONSTRAINT "games_finish_time_check"
++  CHECK ("finished_at" IS NULL OR "started_at" IS NULL OR "finished_at" >= "started_at") NOT VALID;
++
++-- friend_requests (листинг 8)
++ALTER TABLE "friend_requests" DROP CONSTRAINT IF EXISTS "friend_requests_pair_check";
++ALTER TABLE "friend_requests" ADD CONSTRAINT "friend_requests_pair_check"
++  CHECK ("requester_id" <> "addressee_id") NOT VALID;
++
++ALTER TABLE "friend_requests" DROP CONSTRAINT IF EXISTS "friend_requests_status_check";
++ALTER TABLE "friend_requests" ADD CONSTRAINT "friend_requests_status_check"
++  CHECK ("status" IN ('pending', 'accepted', 'declined', 'cancelled')) NOT VALID;
++
++DROP INDEX IF EXISTS "idx_friend_requests_pair";
++CREATE UNIQUE INDEX "idx_friend_requests_pair" ON "friend_requests"
++  (LEAST("requester_id", "addressee_id"), GREATEST("requester_id", "addressee_id"));
++
++-- friendships (листинг 8)
++ALTER TABLE "friendships" DROP CONSTRAINT IF EXISTS "friendships_pair_check";
++ALTER TABLE "friendships" ADD CONSTRAINT "friendships_pair_check"
++  CHECK ("user_id" <> "friend_id") NOT VALID;
++
++DROP INDEX IF EXISTS "idx_friendships_pair";
++CREATE UNIQUE INDEX "idx_friendships_pair" ON "friendships"
++  (LEAST("user_id", "friend_id"), GREATEST("user_id", "friend_id"));
++
++-- blocks (листинг 9)
++ALTER TABLE "blocks" DROP CONSTRAINT IF EXISTS "blocks_pair_check";
++ALTER TABLE "blocks" ADD CONSTRAINT "blocks_pair_check"
++  CHECK ("user_id" <> "blocked_id") NOT VALID;
++
++-- friend_invitations (аналог листинга 12)
++ALTER TABLE "friend_invitations" DROP CONSTRAINT IF EXISTS "friend_invitations_pair_check";
++ALTER TABLE "friend_invitations" ADD CONSTRAINT "friend_invitations_pair_check"
++  CHECK ("inviter_id" <> "invitee_id") NOT VALID;
++
++ALTER TABLE "friend_invitations" DROP CONSTRAINT IF EXISTS "friend_invitations_color_check";
++ALTER TABLE "friend_invitations" ADD CONSTRAINT "friend_invitations_color_check"
++  CHECK ("color" IN ('w', 'b')) NOT VALID;
++
++ALTER TABLE "friend_invitations" DROP CONSTRAINT IF EXISTS "friend_invitations_status_check";
++ALTER TABLE "friend_invitations" ADD CONSTRAINT "friend_invitations_status_check"
++  CHECK ("status" IN ('pending', 'accepted', 'declined', 'cancelled')) NOT VALID;
++
++ALTER TABLE "friend_invitations" DROP CONSTRAINT IF EXISTS "friend_invitations_expires_check";
++ALTER TABLE "friend_invitations" ADD CONSTRAINT "friend_invitations_expires_check"
++  CHECK ("expires_at" > "created_at") NOT VALID;
++
++ALTER TABLE "friend_invitations" DROP CONSTRAINT IF EXISTS "friend_invitations_time_control_check";
++ALTER TABLE "friend_invitations" ADD CONSTRAINT "friend_invitations_time_control_check"
++  CHECK (
++    ("time_control_minutes" IS NULL AND "time_control_increment_seconds" IS NULL) OR
++    ("time_control_minutes" BETWEEN 1 AND 180 AND "time_control_increment_seconds" BETWEEN 0 AND 60)
++  ) NOT VALID;
++
++-- notifications и notification_settings (листинги 23-24)
++ALTER TABLE "notifications" DROP CONSTRAINT IF EXISTS "notifications_type_check";
++ALTER TABLE "notifications" ADD CONSTRAINT "notifications_type_check"
++  CHECK ("type" IN ('friend_request', 'friend_accept', 'game_start', 'draw', 'takeback', 'rematch', 'admin')) NOT VALID;
++
++ALTER TABLE "notification_settings" DROP CONSTRAINT IF EXISTS "notification_settings_type_check";
++ALTER TABLE "notification_settings" ADD CONSTRAINT "notification_settings_type_check"
++  CHECK ("type" IN ('friend_request', 'friend_accept', 'game_start', 'draw', 'takeback', 'rematch', 'admin')) NOT VALID;
++
++-- system_settings (листинг 25); диапазоны — из admin.service.ts.
++ALTER TABLE "system_settings" DROP CONSTRAINT IF EXISTS "system_settings_key_check";
++ALTER TABLE "system_settings" ADD CONSTRAINT "system_settings_key_check"
++  CHECK ("key" IN ('maxObservers', 'roomTtlMinutes', 'notificationRetentionDays', 'mailDailyLimit')) NOT VALID;
++
++ALTER TABLE "system_settings" DROP CONSTRAINT IF EXISTS "system_settings_value_range_check";
++ALTER TABLE "system_settings" ADD CONSTRAINT "system_settings_value_range_check"
++  CHECK (
++    ("key" = 'maxObservers' AND "value" BETWEEN 0 AND 50) OR
++    ("key" = 'roomTtlMinutes' AND "value" BETWEEN 5 AND 240) OR
++    ("key" = 'notificationRetentionDays' AND "value" BETWEEN 30 AND 365) OR
++    ("key" = 'mailDailyLimit' AND "value" BETWEEN 10 AND 1000)
++  ) NOT VALID;
++
++-- audit_logs (листинг 26); действия — из admin.service.ts и скриптов admin:create/admin:disable.
++-- Триггер неизменяемости audit_logs уже создан миграцией 20261129140000.
++ALTER TABLE "audit_logs" DROP CONSTRAINT IF EXISTS "audit_logs_action_check";
++ALTER TABLE "audit_logs" ADD CONSTRAINT "audit_logs_action_check"
++  CHECK ("action" IN ('block', 'unblock', 'logout', 'admin:create', 'admin:disable')) NOT VALID;
++
++-- Функции (листинги 27-29, 42) в адаптации под текущие колонки.
++CREATE OR REPLACE FUNCTION time_category(p_minutes int, p_increment int) RETURNS varchar
++LANGUAGE sql IMMUTABLE AS $$
++  SELECT CASE
++    WHEN p_minutes * 60 + 40 * p_increment < 180 THEN 'bullet'
++    WHEN p_minutes * 60 + 40 * p_increment < 600 THEN 'blitz'
++    ELSE 'rapid'
++  END::varchar
++$$;
++
++CREATE OR REPLACE FUNCTION is_blocked_pair(p_a text, p_b text) RETURNS boolean
++LANGUAGE sql STABLE AS $$
++  SELECT EXISTS (
++    SELECT 1 FROM "blocks"
++    WHERE ("user_id" = p_a AND "blocked_id" = p_b)
++       OR ("user_id" = p_b AND "blocked_id" = p_a)
++  )
++$$;
++
++CREATE OR REPLACE FUNCTION player_stats(p_user text)
++RETURNS TABLE(category varchar, color varchar, total bigint, wins bigint, losses bigint, draws bigint)
++LANGUAGE sql STABLE AS $$
++  SELECT time_category(g."time_control_minutes", g."time_control_increment_seconds"),
++         gp.color,
++         count(*),
++         count(*) FILTER (WHERE g."winner" = gp.color),
++         count(*) FILTER (WHERE g."winner" IN ('w', 'b') AND g."winner" <> gp.color),
++         count(*) FILTER (WHERE g."winner" = 'draw')
++  FROM "games" g
++  CROSS JOIN LATERAL (VALUES ('w'::varchar, g."white_player_id"), ('b'::varchar, g."black_player_id"))
++    AS gp(color, user_id)
++  WHERE gp.user_id = p_user
++    AND g."status" = 'finished'
++    AND g."time_control_minutes" IS NOT NULL
++  GROUP BY 1, 2
++$$;
++
++CREATE OR REPLACE FUNCTION purge_expired() RETURNS void
++LANGUAGE plpgsql AS $$
++DECLARE v_days int;
++BEGIN
++  SELECT "value" INTO v_days FROM "system_settings" WHERE "key" = 'notificationRetentionDays';
++
++  DELETE FROM "rooms" WHERE "status" = 'waiting' AND "expires_at" < NOW();
++  DELETE FROM "email_tokens" WHERE "expires_at" < NOW() - INTERVAL '7 days';
++  DELETE FROM "email_outbox" WHERE "sent_at" IS NOT NULL AND "sent_at" < NOW() - INTERVAL '7 days';
++  DELETE FROM "notifications" WHERE "created_at" < NOW() - make_interval(days => coalesce(v_days, 30));
++END
++$$;
++
++-- Лимит наблюдателей (аналог листинга 36) — значение берётся из system_settings.
++CREATE OR REPLACE FUNCTION trg_rooms_observers_limit() RETURNS trigger
++LANGUAGE plpgsql AS $$
++DECLARE v_max int;
++BEGIN
++  IF NEW.observers IS NULL OR cardinality(NEW.observers) = 0 THEN
++    RETURN NEW;
++  END IF;
++  SELECT "value" INTO v_max FROM "system_settings" WHERE "key" = 'maxObservers';
++  IF cardinality(NEW.observers) > coalesce(v_max, 20) THEN
++    RAISE EXCEPTION 'Превышен лимит наблюдателей в комнате';
++  END IF;
++  RETURN NEW;
++END
++$$;
++
++DROP TRIGGER IF EXISTS rooms_observers_limit ON "rooms";
++CREATE TRIGGER rooms_observers_limit BEFORE INSERT OR UPDATE OF "observers" ON "rooms"
++  FOR EACH ROW EXECUTE FUNCTION trg_rooms_observers_limit();
+```
+
+### `apps/server/prisma/verify-integrity.sql` — новый файл
+
+```diff
+@@ -0,0 +1,95 @@
++-- Проверка объектов, созданных миграцией 20261130150000_spec_integrity.
++-- Запуск: psql "$DATABASE_URL" -f apps/server/prisma/verify-integrity.sql
++-- Успех: NOTICE "Проверка пройдена". Любой отсутствующий объект — исключение.
++
++DO $verify$
++DECLARE
++  v_missing text[] := ARRAY[]::text[];
++BEGIN
++  IF to_regclass('public.countries') IS NULL THEN v_missing := array_append(v_missing, 'table countries'); END IF;
++  IF to_regclass('public.users') IS NULL THEN v_missing := array_append(v_missing, 'table users'); END IF;
++  IF to_regclass('public.sessions') IS NULL THEN v_missing := array_append(v_missing, 'table sessions'); END IF;
++  IF to_regclass('public.email_tokens') IS NULL THEN v_missing := array_append(v_missing, 'table email_tokens'); END IF;
++  IF to_regclass('public.rooms') IS NULL THEN v_missing := array_append(v_missing, 'table rooms'); END IF;
++  IF to_regclass('public.games') IS NULL THEN v_missing := array_append(v_missing, 'table games'); END IF;
++  IF to_regclass('public.friend_requests') IS NULL THEN v_missing := array_append(v_missing, 'table friend_requests'); END IF;
++  IF to_regclass('public.friendships') IS NULL THEN v_missing := array_append(v_missing, 'table friendships'); END IF;
++  IF to_regclass('public.blocks') IS NULL THEN v_missing := array_append(v_missing, 'table blocks'); END IF;
++  IF to_regclass('public.friend_invitations') IS NULL THEN v_missing := array_append(v_missing, 'table friend_invitations'); END IF;
++  IF to_regclass('public.notifications') IS NULL THEN v_missing := array_append(v_missing, 'table notifications'); END IF;
++  IF to_regclass('public.notification_settings') IS NULL THEN v_missing := array_append(v_missing, 'table notification_settings'); END IF;
++  IF to_regclass('public.system_settings') IS NULL THEN v_missing := array_append(v_missing, 'table system_settings'); END IF;
++  IF to_regclass('public.audit_logs') IS NULL THEN v_missing := array_append(v_missing, 'table audit_logs'); END IF;
++
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_role_check' AND conrelid = 'public.users'::regclass) THEN v_missing := array_append(v_missing, 'CHECK users_role_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_username_format_check' AND conrelid = 'public.users'::regclass) THEN v_missing := array_append(v_missing, 'CHECK users_username_format_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_country_code_format_check' AND conrelid = 'public.users'::regclass) THEN v_missing := array_append(v_missing, 'CHECK users_country_code_format_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'countries_code_format_check' AND conrelid = 'public.countries'::regclass) THEN v_missing := array_append(v_missing, 'CHECK countries_code_format_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sessions_expires_check' AND conrelid = 'public.sessions'::regclass) THEN v_missing := array_append(v_missing, 'CHECK sessions_expires_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'email_tokens_kind_check' AND conrelid = 'public.email_tokens'::regclass) THEN v_missing := array_append(v_missing, 'CHECK email_tokens_kind_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'email_tokens_expires_check' AND conrelid = 'public.email_tokens'::regclass) THEN v_missing := array_append(v_missing, 'CHECK email_tokens_expires_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_code_format_check' AND conrelid = 'public.rooms'::regclass) THEN v_missing := array_append(v_missing, 'CHECK rooms_code_format_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_status_check' AND conrelid = 'public.rooms'::regclass) THEN v_missing := array_append(v_missing, 'CHECK rooms_status_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_creator_color_check' AND conrelid = 'public.rooms'::regclass) THEN v_missing := array_append(v_missing, 'CHECK rooms_creator_color_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_expires_check' AND conrelid = 'public.rooms'::regclass) THEN v_missing := array_append(v_missing, 'CHECK rooms_expires_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_time_control_check' AND conrelid = 'public.rooms'::regclass) THEN v_missing := array_append(v_missing, 'CHECK rooms_time_control_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'games_status_check' AND conrelid = 'public.games'::regclass) THEN v_missing := array_append(v_missing, 'CHECK games_status_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'games_turn_check' AND conrelid = 'public.games'::regclass) THEN v_missing := array_append(v_missing, 'CHECK games_turn_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'games_winner_check' AND conrelid = 'public.games'::regclass) THEN v_missing := array_append(v_missing, 'CHECK games_winner_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'games_reason_check' AND conrelid = 'public.games'::regclass) THEN v_missing := array_append(v_missing, 'CHECK games_reason_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'games_time_control_check' AND conrelid = 'public.games'::regclass) THEN v_missing := array_append(v_missing, 'CHECK games_time_control_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'games_finish_time_check' AND conrelid = 'public.games'::regclass) THEN v_missing := array_append(v_missing, 'CHECK games_finish_time_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friend_requests_pair_check' AND conrelid = 'public.friend_requests'::regclass) THEN v_missing := array_append(v_missing, 'CHECK friend_requests_pair_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friend_requests_status_check' AND conrelid = 'public.friend_requests'::regclass) THEN v_missing := array_append(v_missing, 'CHECK friend_requests_status_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friendships_pair_check' AND conrelid = 'public.friendships'::regclass) THEN v_missing := array_append(v_missing, 'CHECK friendships_pair_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'blocks_pair_check' AND conrelid = 'public.blocks'::regclass) THEN v_missing := array_append(v_missing, 'CHECK blocks_pair_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friend_invitations_pair_check' AND conrelid = 'public.friend_invitations'::regclass) THEN v_missing := array_append(v_missing, 'CHECK friend_invitations_pair_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friend_invitations_color_check' AND conrelid = 'public.friend_invitations'::regclass) THEN v_missing := array_append(v_missing, 'CHECK friend_invitations_color_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friend_invitations_status_check' AND conrelid = 'public.friend_invitations'::regclass) THEN v_missing := array_append(v_missing, 'CHECK friend_invitations_status_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friend_invitations_expires_check' AND conrelid = 'public.friend_invitations'::regclass) THEN v_missing := array_append(v_missing, 'CHECK friend_invitations_expires_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'friend_invitations_time_control_check' AND conrelid = 'public.friend_invitations'::regclass) THEN v_missing := array_append(v_missing, 'CHECK friend_invitations_time_control_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'notifications_type_check' AND conrelid = 'public.notifications'::regclass) THEN v_missing := array_append(v_missing, 'CHECK notifications_type_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'notification_settings_type_check' AND conrelid = 'public.notification_settings'::regclass) THEN v_missing := array_append(v_missing, 'CHECK notification_settings_type_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'system_settings_key_check' AND conrelid = 'public.system_settings'::regclass) THEN v_missing := array_append(v_missing, 'CHECK system_settings_key_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'system_settings_value_range_check' AND conrelid = 'public.system_settings'::regclass) THEN v_missing := array_append(v_missing, 'CHECK system_settings_value_range_check'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'audit_logs_action_check' AND conrelid = 'public.audit_logs'::regclass) THEN v_missing := array_append(v_missing, 'CHECK audit_logs_action_check'); END IF;
++
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'sessions_user_id_fkey' AND conrelid = 'public.sessions'::regclass) THEN v_missing := array_append(v_missing, 'FK sessions_user_id_fkey'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'email_tokens_user_id_fkey' AND conrelid = 'public.email_tokens'::regclass) THEN v_missing := array_append(v_missing, 'FK email_tokens_user_id_fkey'); END IF;
++
++  IF to_regprocedure('public.time_category(integer,integer)') IS NULL THEN v_missing := array_append(v_missing, 'FUNCTION time_category'); END IF;
++  IF to_regprocedure('public.is_blocked_pair(text,text)') IS NULL THEN v_missing := array_append(v_missing, 'FUNCTION is_blocked_pair'); END IF;
++  IF to_regprocedure('public.player_stats(text)') IS NULL THEN v_missing := array_append(v_missing, 'FUNCTION player_stats'); END IF;
++  IF to_regprocedure('public.purge_expired()') IS NULL THEN v_missing := array_append(v_missing, 'FUNCTION purge_expired'); END IF;
++
++  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'rooms_observers_limit' AND tgrelid = 'public.rooms'::regclass AND NOT tgisinternal) THEN v_missing := array_append(v_missing, 'TRIGGER rooms_observers_limit'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'audit_no_update_delete' AND tgrelid = 'public.audit_logs'::regclass AND NOT tgisinternal) THEN v_missing := array_append(v_missing, 'TRIGGER audit_no_update_delete'); END IF;
++
++  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'public.sessions_refresh_token_hash_key'::regclass) THEN v_missing := array_append(v_missing, 'INDEX sessions_refresh_token_hash_key'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'public.idx_rooms_waiting_creator'::regclass) THEN v_missing := array_append(v_missing, 'INDEX idx_rooms_waiting_creator'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'public.idx_friend_requests_pair'::regclass) THEN v_missing := array_append(v_missing, 'INDEX idx_friend_requests_pair'); END IF;
++  IF NOT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'public.idx_friendships_pair'::regclass) THEN v_missing := array_append(v_missing, 'INDEX idx_friendships_pair'); END IF;
++
++  IF array_length(v_missing, 1) > 0 THEN
++    RAISE EXCEPTION 'Не найдены объекты: %', array_to_string(v_missing, ', ');
++  END IF;
++  RAISE NOTICE 'Проверка пройдена: все ограничения, функции, триггеры и индексы на месте';
++END
++$verify$;
++
++-- Строки, не прошедшие NOT VALID-проверки. Пустые столбцы = нарушений нет.
++SELECT 'users.role' AS проверка, count(*) AS нарушений FROM "users" WHERE "role" NOT IN ('player', 'admin')
++UNION ALL SELECT 'users.username', count(*) FROM "users" WHERE "username" !~ '^[A-Za-z0-9_-]{3,20}$'
++UNION ALL SELECT 'users.country_code', count(*) FROM "users" WHERE "country_code" IS NOT NULL AND "country_code" !~ '^[A-Z]{2}$'
++UNION ALL SELECT 'sessions.expires_at', count(*) FROM "sessions" WHERE "expires_at" <= "created_at"
++UNION ALL SELECT 'sessions.user_id', count(*) FROM "sessions" s LEFT JOIN "users" u ON u.id = s.user_id WHERE u.id IS NULL
++UNION ALL SELECT 'email_tokens.kind', count(*) FROM "email_tokens" WHERE "kind" NOT IN ('verify', 'reset')
++UNION ALL SELECT 'email_tokens.expires_at', count(*) FROM "email_tokens" WHERE "expires_at" <= "created_at"
++UNION ALL SELECT 'email_tokens.user_id', count(*) FROM "email_tokens" t LEFT JOIN "users" u ON u.id = t.user_id WHERE u.id IS NULL
++UNION ALL SELECT 'rooms.code', count(*) FROM "rooms" WHERE "code" !~ '^[A-HJ-NP-Z2-9]{8}$'
++UNION ALL SELECT 'rooms.status', count(*) FROM "rooms" WHERE "status" NOT IN ('waiting', 'in_game', 'closed')
++UNION ALL SELECT 'games.status', count(*) FROM "games" WHERE "status" NOT IN ('waiting', 'in_progress', 'finished')
++UNION ALL SELECT 'games.reason', count(*) FROM "games" WHERE "reason" IS NOT NULL AND "reason" NOT IN ('checkmate','resignation','timeout','draw_agreement','aborted','administrative','stalemate','repetition','fifty_moves','insufficient_material')
++UNION ALL SELECT 'notifications.type', count(*) FROM "notifications" WHERE "type" NOT IN ('friend_request','friend_accept','game_start','draw','takeback','rematch','admin')
++UNION ALL SELECT 'system_settings.key', count(*) FROM "system_settings" WHERE "key" NOT IN ('maxObservers','roomTtlMinutes','notificationRetentionDays','mailDailyLimit')
++UNION ALL SELECT 'audit_logs.action', count(*) FROM "audit_logs" WHERE "action" NOT IN ('block','unblock','logout','admin:create','admin:disable');
+```
+
+### `docs/spec-integrity-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,41 @@
++# Целостность БД по спецификации (доработка текущей схемы)
++
++## Цель и архитектура
++
++Приблизить текущую Prisma-схему к инвариантам спецификации, **не меняя модель данных приложения**. Вместо 1:1-переноса 26 таблиц создаётся одна миграция с CHECK-ограничениями, индексами, внутримодульными FK, функциями и триггером под реальные значения домена. Скрипт `prisma/verify-integrity.sql` проверяет наличие объектов и показывает строки, не прошедшие NOT VALID-проверки.
++
++Стек: PostgreSQL 16, Prisma 6, `@chess/shared` как источник енумов. Исходная спека — 43 листинга в задаче.
++
++## Глобальные ограничения
++
++- Межмодульных FK нет (`backend-architecture`): FK добавлены только `sessions`/`email_tokens` → `users` внутри auth.
++- Все CHECK/FK — `NOT VALID`: деплой не падает на существующих данных, но новые строки проверяются. Валидация вручную после проверки данных.
++- Значения CHECK берутся из кода, а не дословно из спеки:
++  - `users.role`: `player|admin`;
++  - `rooms.status`: `waiting|in_game|closed`; `creator_color`: `w|b`;
++  - `games.status`: `waiting|in_progress|finished`; `winner`: `w|b|draw|NULL`; `reason` — 10 значений `Reason` из `@chess/shared`;
++  - `email_tokens.kind`: `verify|reset`;
++  - типы уведомлений: 7 значений из `notification.service.ts`;
++  - ключи настроек и диапазоны: 4 ключа из `admin.service.ts`;
++  - `audit_logs.action`: `block|unblock|logout|admin:create|admin:disable` (последние два пишут скрипты `admin-create.mjs` и `admin-disable.mjs`).
++- Новые таблицы-дубли (`game_players`, `moves`, `game_messages`, `email_queue`, `time_controls`, `refresh_tokens` и др.), процедуры поверх доменной логики и роль `chess_app` не создаются: код их не использует.
++- Prisma-схема обновлена только там, где индекс можно выразить (`Session.refreshTokenHash @unique`). Частичные и expression-индексы, CHECK, функции и триггеры в `schema.prisma` не отражаются.
++
++## Данные
++
++`migration.sql`: CHECK на форматы кодов и цвета, перечисления статусов, диапазоны времени (1–180 мин, инкремент 0–60 с), уникальные пары друзей/блокировок/приглашений, один `waiting`-room на создателя, уникальный refresh-token hash, `expires_at > created_at`, `finished_at >= started_at`. Функции: `time_category`, `is_blocked_pair`, `player_stats`, `purge_expired`. Триггер `rooms_observers_limit` читает `maxObservers` из `system_settings`; триггер неизменяемости `audit_logs` уже существовал.
++
++## Ошибки и проверки
++
++- DDL идемпотентен (`DROP ... IF EXISTS`, `CREATE OR REPLACE`), повторное применение безопасно.
++- Риск: уникальные индексы (`idx_friend_requests_pair`, `idx_friendships_pair`, `idx_rooms_waiting_creator`) упадут, если в БД уже есть конфликтующие строки — проверить перед деплоем.
++- Риск: Prisma `migrate dev` может предложить удалить частичные/expression-индексы, которые не умеет отражать; `migrate deploy` их сохраняет.
++- Проверка: `prisma validate`, `pnpm build`, `pnpm lint`, `verify-integrity.sql` на живой БД.
++
++## План
++
++- [x] Согласовать подход (доработка текущей схемы, без дублей).
++- [x] Написать `apps/server/prisma/migrations/20261130150000_spec_integrity/migration.sql`.
++- [x] Написать `apps/server/prisma/verify-integrity.sql`.
++- [x] Синхронизировать `schema.prisma` с уникальным индексом сессий.
++- [ ] Применить миграцию на живой БД и прогнать проверочный скрипт.
+```
+
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -28,7 +28,7 @@ model Session {
+   id               String    @id
+   userId           String    @map("user_id")
+   familyId         String    @map("family_id")
+-  refreshTokenHash String    @map("refresh_token_hash")
++  refreshTokenHash String    @unique @map("refresh_token_hash")
+   userAgent        String?   @map("user_agent")
+   ip               String?
+   createdAt        DateTime  @default(now()) @map("created_at")
+```
+
 ## 2026-11-29 — Проверка реального фронтенда и исправления UI/UX
 
 Три агента в роли UI/UX-дизайнеров проверили все 16 маршрутов в реальном Chrome headless (1440×900 и 390×844), затем исправили свои находки в непересекающихся зонах файлов. Исправлено: мобильная шапка и доступность бургера, вложенный `.page` и ширина игровых экранов, ошибки TanStack Query в `use-game`, перекрытие доски в просмотрщике, инвертированная скорость и проигрывание с конца, стрелки при перевороте, пустые/загружающие состояния друзей и админки, AX-имена полей и ошибки, тупиковые состояния подтверждения/сброса пароля, легенда статистики по цвету, безопасная кнопка «Выйти везде». Найден и исправлен backend-баг: порядок guards в `AdminController` давал 403 даже администратору.

@@ -599,6 +599,7 @@ select {
 .match-board-column {
   display: grid;
   gap: 12px;
+  width: min(100%, 600px);
   min-width: 0;
 }
 
@@ -634,27 +635,31 @@ select {
 
 .match-board,
 .board-preview {
-  width: min(100%, 560px);
+  width: 100%;
   aspect-ratio: 1;
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
   container-type: inline-size;
-  border: 10px solid var(--wood);
+  border: 12px solid var(--wood);
   border-radius: 6px;
-  box-shadow: inset 0 0 0 2px var(--wood-dark);
+  box-shadow:
+    inset 0 0 0 2px var(--wood-dark),
+    0 10px 22px rgba(52, 41, 23, 0.14);
   overflow: hidden;
 }
 
 .match-board-wrap {
   position: relative;
-  width: min(100%, 560px);
+  width: 100%;
 }
 
 .board-arrows {
   position: absolute;
-  inset: 10px;
-  width: calc(100% - 20px);
-  height: calc(100% - 20px);
+  inset: 12px;
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
   overflow: visible;
   pointer-events: none;
 }
@@ -663,9 +668,12 @@ select {
   position: relative;
   display: grid;
   place-items: center;
+  min-width: 0;
+  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
+  overflow: hidden;
   font: inherit;
   appearance: none;
 }
@@ -736,29 +744,87 @@ select {
   outline-offset: -3px;
 }
 
-.piece {
-  font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', Georgia, serif;
-  font-size: min(11cqw, 46px);
-  line-height: 1;
+.piece-holder {
+  display: grid;
+  place-items: center;
+  width: 88%;
+  height: 88%;
   user-select: none;
+}
+
+.piece {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.piece path,
+.piece circle {
+  fill: currentColor;
+  stroke: var(--piece-stroke);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
 }
 
 .piece--w {
   color: #f7f2e6;
-  -webkit-text-stroke: 1px #5b4931;
-  text-shadow: 0 2px 2px rgba(36, 28, 18, 0.35);
+  --piece-stroke: #5b4931;
+  filter: drop-shadow(0 1px 1px rgba(36, 28, 18, 0.35));
 }
 
 .piece--b {
   color: #22271f;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
+  --piece-stroke: #e8dfc6;
+}
+
+.game-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 12px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.game-status__dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.game-status--active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.game-status--active .game-status__dot {
+  background: var(--accent);
+}
+
+.game-status--done .game-status__dot {
+  background: var(--primary);
+}
+
+.game-status__check {
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
 }
 
 .clocks {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  width: min(100%, 560px);
+  width: 100%;
 }
 
 .clock {
@@ -775,6 +841,22 @@ select {
 .clock--active {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.clock--low {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.clock--low .clock__time {
+  color: var(--danger);
+}
+
+.clock__flag {
+  margin-left: 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--danger);
 }
 
 .clock__swatch {
@@ -845,6 +927,24 @@ select {
   color: var(--muted);
 }
 
+.moves li {
+  padding: 2px 0;
+}
+
+.moves li:last-child {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.actions--game {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.actions--game .button--danger {
+  margin-left: auto;
+}
+
 .moves-head {
   display: flex;
   align-items: center;
@@ -893,12 +993,16 @@ select {
   gap: 4px;
   place-items: center;
   padding: 8px;
-  font-size: 1.8rem;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
   cursor: pointer;
+}
+
+.promotion__piece .piece {
+  width: 34px;
+  height: 34px;
 }
 
 .promotion__name {
