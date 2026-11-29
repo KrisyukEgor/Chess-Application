@@ -1,5 +1,28647 @@
 # Changes
 
+## 2026-11-29 — Проверка реального фронтенда и исправления UI/UX
+
+Три агента в роли UI/UX-дизайнеров проверили все 16 маршрутов в реальном Chrome headless (1440×900 и 390×844), затем исправили свои находки в непересекающихся зонах файлов. Исправлено: мобильная шапка и доступность бургера, вложенный `.page` и ширина игровых экранов, ошибки TanStack Query в `use-game`, перекрытие доски в просмотрщике, инвертированная скорость и проигрывание с конца, стрелки при перевороте, пустые/загружающие состояния друзей и админки, AX-имена полей и ошибки, тупиковые состояния подтверждения/сброса пароля, легенда статистики по цвету, безопасная кнопка «Выйти везде». Найден и исправлен backend-баг: порядок guards в `AdminController` давал 403 даже администратору.
+
+Проверено после исправлений: 16 экранов в реальном браузере, 0 ошибок консоли, 0 горизонтальных переполнений; клиент 16/16, сервер 177/177, typecheck, сборки, lint — зелёные.
+
+### `apps/client/src/app/layouts/PrivateLayout.tsx` — изменён
+
+```diff
+@@ -1,6 +1,8 @@
+ import { Link, Outlet } from 'react-router-dom';
+ 
+ import { useSession } from '@/entities/user';
++import { BurgerMenu, HeaderNav } from '@/features/navigation';
++import { NotificationBell } from '@/features/notifications';
+ import { ru } from '@/shared/i18n';
+ import { LanguageToggle, ThemeToggle } from '@/shared/ui';
+ 
+@@ -13,13 +15,16 @@ export function PrivateLayout() {
+         <Link className="brand" to="/">
+           {ru.appName}
+         </Link>
++        <HeaderNav />
+         <div className="header__side">
+           <span className="header__user">{user?.username}</span>
++          <NotificationBell />
+           <LanguageToggle />
+           <ThemeToggle />
++          <BurgerMenu />
+         </div>
+       </header>
+-      <main className="page">
++      <main>
+         <Outlet />
+       </main>
+     </div>
+```
+
+### `apps/client/src/entities/game/model/use-game.ts` — изменён
+
+```diff
+@@ -1,41 +1,56 @@
+ import type { GameErrorDto, GameStateDto } from '@chess/shared';
+ import { WS_EVENTS } from '@chess/shared';
+-import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { useCallback, useEffect, useRef, useState } from 'react';
+ import type { Socket } from 'socket.io-client';
+ 
+ import { createGameSocket } from '@/entities/game/api/socket';
++import { RttTracker } from '@/entities/game/model/rtt';
+ 
+ export const gameKey = (id: string) => ['game', id] as const;
+ 
+ export function useGame(gameId: string | undefined) {
+-  const queryClient = useQueryClient();
+   const socketRef = useRef<Socket | null>(null);
++  const rttRef = useRef(new RttTracker());
++  const [state, setState] = useState<GameStateDto | undefined>();
+   const [error, setError] = useState<string | null>(null);
+   const [connected, setConnected] = useState(false);
+ 
+   useEffect(() => {
++    setState(undefined);
++    setConnected(false);
+     if (!gameId) return;
+ 
+     setError(null);
++    rttRef.current.reset();
+     const socket = createGameSocket();
+     socketRef.current = socket;
+ 
+     const join = () => {
+       setConnected(true);
++      setError(null);
+       socket.emit(WS_EVENTS.GAME.JOIN, { gameId });
+     };
+-    const onState = (state: GameStateDto) =>
+-      queryClient.setQueryData(gameKey(gameId), state);
++    const onState = (next: GameStateDto) => setState(next);
+     const onError = (payload: GameErrorDto) => setError(payload.message);
++    const onException = (payload: { message?: string }) =>
++      setError(payload.message ?? 'Socket error');
+     const onConnectError = (reason: Error) => setError(reason.message);
+-    const onDisconnect = () => setConnected(false);
++    const onDisconnect = () => {
++      setConnected(false);
++      rttRef.current.reset();
++    };
++    const onPong = (payload: { at: number }) => rttRef.current.update(payload.at);
++    const pingTimer = window.setInterval(() => {
++      if (socket.connected) socket.emit(WS_EVENTS.GAME.PING, { at: Date.now() });
++    }, 5_000);
+ 
+     socket.on('connect', join);
+     socket.on('connect_error', onConnectError);
+     socket.on('disconnect', onDisconnect);
+     socket.on(WS_EVENTS.GAME.STATE, onState);
+     socket.on(WS_EVENTS.GAME.ERROR, onError);
++    socket.on('exception', onException);
++    socket.on(WS_EVENTS.GAME.PONG, onPong);
+     if (socket.connected) join();
+ 
+     return () => {
+@@ -44,19 +59,24 @@ export function useGame(gameId: string | undefined) {
+       socket.off('disconnect', onDisconnect);
+       socket.off(WS_EVENTS.GAME.STATE, onState);
+       socket.off(WS_EVENTS.GAME.ERROR, onError);
++      socket.off('exception', onException);
++      socket.off(WS_EVENTS.GAME.PONG, onPong);
++      window.clearInterval(pingTimer);
+       socket.disconnect();
+       socketRef.current = null;
+     };
+-  }, [gameId, queryClient]);
++  }, [gameId]);
+ 
+   const send = useCallback((event: string, payload: unknown) => {
+     socketRef.current?.emit(event, payload);
+   }, []);
+ 
+-  const { data: state } = useQuery<GameStateDto>({
+-    queryKey: gameKey(gameId ?? ''),
+-    enabled: false,
+-  });
+-
+-  return { state, error, connected, send, clearError: () => setError(null) };
++  return {
++    state,
++    error,
++    connected,
++    send,
++    getRttMs: () => rttRef.current.get(),
++    clearError: () => setError(null),
++  };
+ }
+```
+
+### `apps/client/src/features/admin/ui/AdminPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,308 @@
++import { useEffect, useState } from 'react';
++import { useForm } from 'react-hook-form';
++
++import type { AdminStatsParams } from '@/entities/admin';
++import { useSession } from '@/entities/user';
++import {
++  useAdminActions,
++  useAdminStats,
++  useAdminUsers,
++  useAudit,
++  useSettings,
++} from '@/features/admin/model/use-admin';
++import { ru } from '@/shared/i18n';
++
++type SettingsForm = {
++  maxObservers: number;
++  roomTtlMinutes: number;
++  notificationRetentionDays: number;
++  mailDailyLimit: number;
++};
++
++type PendingAction = 'block' | 'unblock' | 'logout';
++
++const AUDIT_ACTIONS: Record<string, string> = {
++  block: ru.admin.block,
++  unblock: ru.admin.unblock,
++  logout: ru.admin.logout,
++};
++
++export function AdminPanel() {
++  const { data: user } = useSession();
++  const [reason, setReason] = useState('');
++  const [page, setPage] = useState(1);
++  const [confirm, setConfirm] = useState<{ id: string; action: PendingAction } | null>(null);
++  const [period, setPeriod] = useState<'7' | '30' | '90' | 'custom'>('7');
++  const [from, setFrom] = useState('');
++  const [to, setTo] = useState('');
++  const users = useAdminUsers({ page });
++  const audit = useAudit();
++  const settings = useSettings();
++  const customIncomplete = period === 'custom' && (!from || !to);
++  const statsParams: AdminStatsParams =
++    period === 'custom' && from && to
++      ? {
++          from: new Date(`${from}T00:00:00.000Z`).toISOString(),
++          to: new Date(`${to}T23:59:59.999Z`).toISOString(),
++        }
++      : { days: (period === 'custom' ? 7 : Number(period)) as 7 | 30 | 90 };
++  const stats = useAdminStats(statsParams);
++  const actions = useAdminActions();
++  const { register, handleSubmit, reset } = useForm<SettingsForm>();
++
++  useEffect(() => {
++    if (settings.data) reset(settings.data);
++  }, [settings.data, reset]);
++
++  if (user?.role !== 'admin') {
++    return <p className="alert alert--error">{ru.admin.forbidden}</p>;
++  }
++
++  const actionPending =
++    actions.block.isPending || actions.unblock.isPending || actions.logout.isPending;
++
++  return (
++    <div className="admin">
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.users}</h2>
++        <label className="field">
++          <span className="field__label">{ru.admin.reason}</span>
++          <input
++            className="field__input"
++            value={reason}
++            onChange={(event) => setReason(event.target.value)}
++            maxLength={500}
++          />
++        </label>
++        <p className="room-hint">{ru.admin.reasonHint}</p>
++        {(actions.block.error || actions.unblock.error || actions.logout.error) && (
++          <p className="alert alert--error" role="alert">
++            {ru.common.unknownError}
++          </p>
++        )}
++        {users.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++        {users.error && (
++          <p className="alert alert--error" role="alert">
++            {ru.common.unknownError}
++          </p>
++        )}
++        {users.data?.items.length === 0 && <p className="room-hint">{ru.admin.empty}</p>}
++        {users.data?.items.map((item) => {
++          const isConfirming = confirm?.id === item.id;
++          const confirmLabel =
++            confirm?.action === 'block'
++              ? ru.admin.block
++              : confirm?.action === 'unblock'
++                ? ru.admin.unblock
++                : ru.admin.logout;
++          return (
++            <div className="friend-row" key={item.id}>
++              <span className="friend-row__name">{item.username}</span>
++              <span className="friend-row__status">
++                {item.active ? ru.admin.active : ru.admin.blocked}
++              </span>
++              {isConfirming && confirm ? (
++                <div className="actions">
++                  <p className="room-hint">
++                    {confirmLabel}: {item.username}
++                  </p>
++                  <button
++                    className="button button--danger button--small"
++                    type="button"
++                    disabled={!reason || actionPending}
++                    onClick={() => {
++                      if (confirm.action === 'block') {
++                        actions.block.mutate({ id: item.id, reason });
++                      } else if (confirm.action === 'unblock') {
++                        actions.unblock.mutate({ id: item.id, reason });
++                      } else {
++                        actions.logout.mutate({ id: item.id, reason });
++                      }
++                      setConfirm(null);
++                    }}
++                  >
++                    {ru.game.confirm}
++                  </button>
++                  <button
++                    className="button button--ghost button--small"
++                    type="button"
++                    onClick={() => setConfirm(null)}
++                  >
++                    {ru.friends.cancel}
++                  </button>
++                </div>
++              ) : (
++                <div className="actions">
++                  <button
++                    className="button button--ghost button--small"
++                    type="button"
++                    disabled={!reason}
++                    onClick={() => setConfirm({ id: item.id, action: item.active ? 'block' : 'unblock' })}
++                  >
++                    {item.active ? ru.admin.block : ru.admin.unblock}
++                  </button>
++                  <button
++                    className="button button--ghost button--small"
++                    type="button"
++                    disabled={!reason}
++                    onClick={() => setConfirm({ id: item.id, action: 'logout' })}
++                  >
++                    {ru.admin.logout}
++                  </button>
++                </div>
++              )}
++            </div>
++          );
++        })}
++        <div className="actions">
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={page <= 1}
++            onClick={() => {
++              setPage((value) => value - 1);
++              setConfirm(null);
++            }}
++          >
++            {ru.history.prev}
++          </button>
++          <span className="friend-row__status" style={{ fontVariantNumeric: 'tabular-nums' }}>
++            {page} / {users.data?.pages ?? page} · {users.data?.total ?? 0}
++          </span>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={!users.data || page >= users.data.pages}
++            onClick={() => {
++              setPage((value) => value + 1);
++              setConfirm(null);
++            }}
++          >
++            {ru.history.next}
++          </button>
++        </div>
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.settings}</h2>
++        {settings.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++        {settings.error && (
++          <p className="alert alert--error" role="alert">
++            {ru.common.unknownError}
++          </p>
++        )}
++        {settings.data && (
++          <form
++            className="form"
++            onSubmit={handleSubmit((values) => actions.settings.mutate(values))}
++          >
++            {(['maxObservers', 'roomTtlMinutes', 'notificationRetentionDays', 'mailDailyLimit'] as const).map(
++              (key) => (
++                <label className="field" key={key}>
++                  <span className="field__label">{ru.admin.settingKeys[key]}</span>
++                  <input
++                    className="field__input"
++                    type="number"
++                    {...register(key, { valueAsNumber: true })}
++                  />
++                </label>
++              ),
++            )}
++            <button className="button" type="submit" disabled={actions.settings.isPending}>
++              {ru.profile.save}
++            </button>
++          </form>
++        )}
++        {actions.settings.isSuccess && (
++          <p className="alert alert--success">{ru.profile.saved}</p>
++        )}
++        {actions.settings.error && (
++          <p className="alert alert--error" role="alert">
++            {ru.common.unknownError}
++          </p>
++        )}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.stats}</h2>
++        <div className="filter-form">
++          <label className="field">
++            <span className="field__label">{ru.admin.period}</span>
++            <select
++              className="field__input"
++              value={period}
++              onChange={(event) => setPeriod(event.target.value as typeof period)}
++            >
++              <option value="7">{ru.admin.periodDays(7)}</option>
++              <option value="30">{ru.admin.periodDays(30)}</option>
++              <option value="90">{ru.admin.periodDays(90)}</option>
++              <option value="custom">{ru.admin.customPeriod}</option>
++            </select>
++          </label>
++          {period === 'custom' && (
++            <>
++              <label className="field">
++                <span className="field__label">{ru.admin.from}</span>
++                <input
++                  className="field__input"
++                  type="date"
++                  value={from}
++                  onChange={(event) => setFrom(event.target.value)}
++                />
++              </label>
++              <label className="field">
++                <span className="field__label">{ru.admin.to}</span>
++                <input
++                  className="field__input"
++                  type="date"
++                  value={to}
++                  onChange={(event) => setTo(event.target.value)}
++                />
++              </label>
++            </>
++          )}
++        </div>
++        {customIncomplete && <p className="room-hint">{ru.admin.periodHint}</p>}
++        {stats.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++        {stats.error && (
++          <p className="alert alert--error" role="alert">
++            {ru.common.unknownError}
++          </p>
++        )}
++        {!customIncomplete && stats.data && (
++          <dl className="profile">
++            <dt>{ru.admin.registrations}</dt>
++            <dd>{stats.data.registrations}</dd>
++            <dt>{ru.profile.games}</dt>
++            <dd>{stats.data.games}</dd>
++            <dt>{ru.admin.blocked}</dt>
++            <dd>{stats.data.blocked}</dd>
++          </dl>
++        )}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.audit}</h2>
++        {audit.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++        {audit.error && (
++          <p className="alert alert--error" role="alert">
++            {ru.common.unknownError}
++          </p>
++        )}
++        {audit.data?.length === 0 && <p className="room-hint">{ru.admin.empty}</p>}
++        {audit.data?.map((entry) => (
++          <div className="history-item" key={entry.id}>
++            <span className="history-item__date" style={{ fontVariantNumeric: 'tabular-nums' }}>
++              {entry.createdAt.slice(0, 16).replace('T', ' ')}
++            </span>
++            <span>{AUDIT_ACTIONS[entry.action] ?? entry.action}</span>
++            <span className="history-item__meta">
++              {entry.actorId} → {entry.targetId ?? '—'}
++              {entry.reason ? ` · ${ru.admin.reason}: ${entry.reason}` : ''}
++            </span>
++          </div>
++        ))}
++      </section>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/FriendsPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,434 @@
++import { useState } from 'react';
++import { useNavigate } from 'react-router-dom';
++
++import { useSession } from '@/entities/user';
++import {
++  useFriendActions,
++  useFriendGames,
++  useFriends,
++  useFriendSearch,
++  useInvitationActions,
++  useInvitations,
++  useRequests,
++} from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++type Tab = 'friends' | 'search' | 'requests' | 'invitations';
++
++const TABS: { key: Tab; label: string }[] = [
++  { key: 'friends', label: ru.friends.list },
++  { key: 'search', label: ru.friends.search },
++  { key: 'requests', label: ru.friends.requests },
++  { key: 'invitations', label: ru.friends.invitations },
++];
++
++export function FriendsPanel() {
++  const [tab, setTab] = useState<Tab>('friends');
++  const [query, setQuery] = useState('');
++  const [selected, setSelected] = useState<string | null>(null);
++  const [invitee, setInvitee] = useState('');
++  const [inviteColor, setInviteColor] = useState<'w' | 'b'>('w');
++  const [minutes, setMinutes] = useState(5);
++  const [increment, setIncrement] = useState(3);
++  const navigate = useNavigate();
++  const { data: user } = useSession();
++  const friends = useFriends();
++  const incoming = useRequests('incoming');
++  const outgoing = useRequests('outgoing');
++  const search = useFriendSearch(query);
++  const games = useFriendGames(selected);
++  const actions = useFriendActions();
++  const incomingInvites = useInvitations('incoming');
++  const outgoingInvites = useInvitations('outgoing');
++  const inviteActions = useInvitationActions();
++
++  return (
++    <div className="friends">
++      <div className="actions" role="tablist" aria-label={ru.friends.title}>
++        {TABS.map(({ key, label }) => (
++          <button
++            key={key}
++            id={`tab-${key}`}
++            className={tab === key ? 'button' : 'button button--ghost'}
++            type="button"
++            role="tab"
++            aria-selected={tab === key}
++            aria-controls={`panel-${key}`}
++            onClick={() => setTab(key)}
++          >
++            {label}
++          </button>
++        ))}
++      </div>
++
++      {tab === 'friends' && (
++        <div
++          className="friend-list"
++          id="panel-friends"
++          role="tabpanel"
++          aria-labelledby="tab-friends"
++        >
++          {friends.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++          {friends.error && (
++            <p className="alert alert--error" role="alert">
++              {ru.common.unknownError}
++            </p>
++          )}
++          {friends.data?.items.length === 0 && (
++            <div className="panel">
++              <h3 className="panel__title">{ru.friends.list}</h3>
++              <p className="room-hint">
++                {ru.friends.empty}. {ru.friends.emptyHint}
++              </p>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => setTab('search')}
++              >
++                {ru.friends.search}
++              </button>
++            </div>
++          )}
++          {friends.data?.items.map((friend) => (
++            <div className="friend-row" key={friend.id}>
++              <span className="friend-row__name">{friend.username}</span>
++              <span className={`friend-row__status${friend.online ? ' friend-row__status--on' : ''}`}>
++                {friend.inGame ? ru.friends.inGame : friend.online ? ru.friends.online : ru.friends.offline}
++              </span>
++              <div className="actions">
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => setSelected(friend.id)}
++                >
++                  {ru.friends.games}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.block.mutate(friend.id)}
++                >
++                  {ru.friends.block}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.remove.mutate(friend.id)}
++                >
++                  {ru.friends.remove}
++                </button>
++              </div>
++            </div>
++          ))}
++          {selected && (
++            <div className="panel">
++              <h3 className="panel__title">{ru.friends.friendGames}</h3>
++              {games.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++              {games.error && (
++                <p className="alert alert--error" role="alert">
++                  {ru.common.unknownError}
++                </p>
++              )}
++              {games.data?.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
++              {games.data?.map((game) => (
++                <div key={game.id} className="history-item">
++                  <span className="history-item__date">{game.startedAt?.slice(0, 10)}</span>
++                  <span className="history-item__result">{ru.history[game.result]}</span>
++                  <span className="history-item__meta">{game.category ?? '—'}</span>
++                </div>
++              ))}
++            </div>
++          )}
++        </div>
++      )}
++
++      {tab === 'search' && (
++        <div className="panel" id="panel-search" role="tabpanel" aria-labelledby="tab-search">
++          <label className="field">
++            <span className="field__label">{ru.friends.search}</span>
++            <input
++              className="field__input"
++              value={query}
++              onChange={(event) => setQuery(event.target.value)}
++            />
++          </label>
++          {query.length >= 2 && search.isLoading && (
++            <p className="page-loader">{ru.common.loading}</p>
++          )}
++          {query.length >= 2 && search.error && (
++            <p className="alert alert--error" role="alert">
++              {ru.common.unknownError}
++            </p>
++          )}
++          {search.data?.items.map((item) => (
++            <div className="friend-row" key={item.id}>
++              <span className="friend-row__name">{item.username}</span>
++              <span className="friend-row__status">
++                {item.online ? ru.friends.online : ru.friends.offline}
++              </span>
++              <button
++                className="button button--small"
++                type="button"
++                disabled={item.id === user?.id}
++                onClick={() => actions.send.mutate(item.id)}
++              >
++                {ru.friends.add}
++              </button>
++            </div>
++          ))}
++          {(query.length < 2 || search.data?.items.length === 0) && (
++            <div>
++              <p className="room-hint">{ru.friends.emptyHint}</p>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => {
++                  setQuery('');
++                  setTab('friends');
++                }}
++              >
++                {ru.friends.list}
++              </button>
++            </div>
++          )}
++        </div>
++      )}
++
++      {tab === 'requests' && (
++        <div className="panel" id="panel-requests" role="tabpanel" aria-labelledby="tab-requests">
++          {(incoming.isLoading || outgoing.isLoading) && (
++            <p className="page-loader">{ru.common.loading}</p>
++          )}
++          {(incoming.error || outgoing.error) && (
++            <p className="alert alert--error" role="alert">
++              {ru.common.unknownError}
++            </p>
++          )}
++          <h3 className="panel__title">{ru.friends.incoming}</h3>
++          {incoming.data?.map((request) => (
++            <div className="friend-row" key={request.id}>
++              <span className="friend-row__name">
++                {request.requesterName ?? request.requesterId}
++              </span>
++              <div className="actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  onClick={() => actions.answer.mutate({ id: request.id, action: 'accept' })}
++                >
++                  {ru.friends.accept}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.answer.mutate({ id: request.id, action: 'decline' })}
++                >
++                  {ru.friends.decline}
++                </button>
++              </div>
++            </div>
++          ))}
++          <h3 className="panel__title">{ru.friends.outgoing}</h3>
++          {outgoing.data?.map((request) => (
++            <div className="friend-row" key={request.id}>
++              <span className="friend-row__name">
++                {request.addresseeName ?? request.addresseeId}
++              </span>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => actions.answer.mutate({ id: request.id, action: 'cancel' })}
++              >
++                {ru.friends.cancel}
++              </button>
++            </div>
++          ))}
++          {incoming.data?.length === 0 && outgoing.data?.length === 0 && (
++            <div>
++              <p className="room-hint">{ru.friends.emptyRequests}</p>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => setTab('invitations')}
++              >
++                {ru.friends.invitations}
++              </button>
++            </div>
++          )}
++        </div>
++      )}
++
++      {tab === 'invitations' && (
++        <div
++          className="panel"
++          id="panel-invitations"
++          role="tabpanel"
++          aria-labelledby="tab-invitations"
++        >
++          <h3 className="panel__title">{ru.friends.inviteTitle}</h3>
++          <div className="invite-form">
++            <label className="field">
++              <span className="field__label">{ru.friends.list}</span>
++              <select
++                className="field__input"
++                value={invitee}
++                onChange={(event) => setInvitee(event.target.value)}
++              >
++                <option value="">—</option>
++                {friends.data?.items.map((friend) => (
++                  <option key={friend.id} value={friend.id}>
++                    {friend.username}
++                  </option>
++                ))}
++              </select>
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.room.color}</span>
++              <select
++                className="field__input"
++                value={inviteColor}
++                onChange={(event) => setInviteColor(event.target.value as 'w' | 'b')}
++              >
++                <option value="w">{ru.room.white}</option>
++                <option value="b">{ru.room.black}</option>
++              </select>
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.room.minutes}</span>
++              <input
++                className="field__input"
++                type="number"
++                min={1}
++                max={180}
++                value={minutes}
++                onChange={(event) => setMinutes(Number(event.target.value))}
++              />
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.room.increment}</span>
++              <input
++                className="field__input"
++                type="number"
++                min={0}
++                max={60}
++                value={increment}
++                onChange={(event) => setIncrement(Number(event.target.value))}
++              />
++            </label>
++            <button
++              className="button"
++              type="button"
++              disabled={!invitee || inviteActions.send.isPending}
++              onClick={() =>
++                inviteActions.send.mutate({
++                  userId: invitee,
++                  color: inviteColor,
++                  timeControl: { minutes, incrementSeconds: increment },
++                })
++              }
++            >
++              {ru.friends.invite}
++            </button>
++          </div>
++          {inviteActions.send.isSuccess && (
++            <p className="alert alert--success">{ru.friends.inviteSent}</p>
++          )}
++          {inviteActions.send.error && (
++            <p className="alert alert--error" role="alert">
++              {ru.common.unknownError}
++            </p>
++          )}
++
++          {(incomingInvites.isLoading || outgoingInvites.isLoading) && (
++            <p className="page-loader">{ru.common.loading}</p>
++          )}
++          {(incomingInvites.error || outgoingInvites.error) && (
++            <p className="alert alert--error" role="alert">
++              {ru.common.unknownError}
++            </p>
++          )}
++          <h3 className="panel__title">{ru.friends.incoming}</h3>
++          {incomingInvites.data?.map((invite) => (
++            <div className="friend-row" key={invite.id}>
++              <span className="friend-row__name">
++                {invite.inviterName ?? invite.inviterId}
++              </span>
++              <span
++                className="friend-row__status"
++                style={{ fontVariantNumeric: 'tabular-nums' }}
++              >
++                {ru.room.minutes}: {invite.timeControlMinutes ?? '—'} · {ru.room.increment}:{' '}
++                {invite.timeControlIncrementSeconds ?? '—'}
++              </span>
++              <div className="actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  onClick={() =>
++                    inviteActions.answer.mutate(
++                      { id: invite.id, action: 'accept' },
++                      {
++                        onSuccess: (accepted) => {
++                          if (accepted.roomId) navigate(`/room/${accepted.roomId}`);
++                        },
++                      },
++                    )
++                  }
++                >
++                  {ru.friends.acceptInvite}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() =>
++                    inviteActions.answer.mutate({ id: invite.id, action: 'decline' })
++                  }
++                >
++                  {ru.friends.declineInvite}
++                </button>
++              </div>
++            </div>
++          ))}
++
++          <h3 className="panel__title">{ru.friends.outgoing}</h3>
++          {outgoingInvites.data?.map((invite) => (
++            <div className="friend-row" key={invite.id}>
++              <span className="friend-row__name">
++                {invite.inviteeName ?? invite.inviteeId}
++              </span>
++              <span
++                className="friend-row__status"
++                style={{ fontVariantNumeric: 'tabular-nums' }}
++              >
++                {ru.room.minutes}: {invite.timeControlMinutes ?? '—'} · {ru.room.increment}:{' '}
++                {invite.timeControlIncrementSeconds ?? '—'} ·{' '}
++                {invite.expiresAt.slice(0, 16).replace('T', ' ')}
++              </span>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() =>
++                  inviteActions.answer.mutate({ id: invite.id, action: 'cancel' })
++                }
++              >
++                {ru.friends.cancelInvite}
++              </button>
++            </div>
++          ))}
++          {incomingInvites.data?.length === 0 && outgoingInvites.data?.length === 0 && (
++            <div>
++              <p className="room-hint">{ru.friends.emptyInvitations}</p>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => setTab('friends')}
++              >
++                {ru.friends.list}
++              </button>
++            </div>
++          )}
++        </div>
++      )}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/history/ui/HistoryList.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,217 @@
++import { useState } from 'react';
++import { useForm } from 'react-hook-form';
++import { Link } from 'react-router-dom';
++
++import { exportAllPgn, type HistoryListParams } from '@/entities/history';
++import { useHistory, useImportPgn } from '@/features/history/model/use-history';
++import { ru } from '@/shared/i18n';
++
++type Filters = {
++  result: '' | 'win' | 'loss' | 'draw';
++  category: '' | 'bullet' | 'blitz' | 'rapid';
++  color: '' | 'w' | 'b';
++  opponent: string;
++  from: string;
++  to: string;
++};
++
++function download(text: string, name: string): void {
++  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
++  const anchor = document.createElement('a');
++  anchor.href = url;
++  anchor.download = name;
++  anchor.click();
++  URL.revokeObjectURL(url);
++}
++
++export function HistoryList() {
++  const [params, setParams] = useState<HistoryListParams>({ page: 1 });
++  const { register, handleSubmit, reset } = useForm<Filters>({
++    defaultValues: {
++      result: '',
++      category: '',
++      color: '',
++      opponent: '',
++      from: '',
++      to: '',
++    },
++  });
++  const { data, isLoading, error } = useHistory(params);
++  const importing = useImportPgn();
++  const [pgn, setPgn] = useState('');
++  const [exportError, setExportError] = useState('');
++
++  const apply = handleSubmit((values) => {
++    setParams({
++      page: 1,
++      result: values.result || undefined,
++      category: values.category || undefined,
++      color: values.color || undefined,
++      opponent: values.opponent || undefined,
++      from: values.from || undefined,
++      to: values.to || undefined,
++    });
++  });
++
++  return (
++    <div className="history">
++      <form className="filter-form" onSubmit={apply}>
++        <label className="field">
++          <span className="field__label">{ru.history.result}</span>
++          <select className="field__input" {...register('result')}>
++            <option value="">{ru.history.all}</option>
++            <option value="win">{ru.history.win}</option>
++            <option value="loss">{ru.history.loss}</option>
++            <option value="draw">{ru.history.draw}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.category}</span>
++          <select className="field__input" {...register('category')}>
++            <option value="">{ru.history.all}</option>
++            <option value="bullet">Bullet</option>
++            <option value="blitz">Blitz</option>
++            <option value="rapid">Rapid</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.color}</span>
++          <select className="field__input" {...register('color')}>
++            <option value="">{ru.history.all}</option>
++            <option value="w">{ru.room.white}</option>
++            <option value="b">{ru.room.black}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.opponent}</span>
++          <input className="field__input" {...register('opponent')} />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.from}</span>
++          <input className="field__input" type="date" {...register('from')} />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.to}</span>
++          <input className="field__input" type="date" {...register('to')} />
++        </label>
++        <div className="actions">
++          <button className="button" type="submit">
++            {ru.history.apply}
++          </button>
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() => {
++              reset();
++              setParams({ page: 1 });
++            }}
++          >
++            {ru.history.reset}
++          </button>
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() =>
++              exportAllPgn(params)
++                .then((text) => download(text, 'games.pgn'))
++                .catch(() => setExportError(ru.common.unknownError))
++            }
++          >
++            {ru.history.exportAll}
++          </button>
++        </div>
++      </form>
++
++      {exportError && <p className="alert alert--error" role="alert">{exportError}</p>}
++      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++      {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++
++      {data && (
++        <>
++          <div className="history-list">
++            {data.items.length === 0 && <p className="room-hint">{ru.history.empty}</p>}
++            {data.items.map((game) => (
++              <Link className="history-item" key={game.id} to={`/history/${game.id}`}>
++                <span className="history-item__date">
++                  {game.startedAt ? game.startedAt.slice(0, 10) : '—'}
++                </span>
++                <span className="history-item__side">
++                  {game.myColor === 'w' ? ru.room.white : ru.room.black}
++                </span>
++                <span className="history-item__opponent">
++                  {game.myColor === 'w'
++                    ? game.blackName ?? game.blackPlayerId ?? '—'
++                    : game.whiteName ?? game.whitePlayerId ?? '—'}
++                </span>
++                <span className="history-item__result">{ru.history[game.result]}</span>
++                <span className="history-item__meta">
++                  {game.category ?? '—'} · {game.plies} {ru.history.plies}
++                </span>
++                {game.isImported && <span className="badge">{ru.history.imported}</span>}
++              </Link>
++            ))}
++          </div>
++          {data.pages > 1 && (
++            <div className="actions">
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                disabled={(params.page ?? 1) === 1}
++                onClick={() => setParams((current) => ({ ...current, page: (current.page ?? 1) - 1 }))}
++              >
++                {ru.history.prev}
++              </button>
++              <span className="history-page">
++                {params.page} / {data.pages}
++              </span>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                disabled={(params.page ?? 1) >= data.pages}
++                onClick={() => setParams((current) => ({ ...current, page: (current.page ?? 1) + 1 }))}
++              >
++                {ru.history.next}
++              </button>
++            </div>
++          )}
++        </>
++      )}
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.history.importTitle}</h2>
++        <textarea
++          className="field__input history-import"
++          value={pgn}
++          onChange={(event) => setPgn(event.target.value)}
++          placeholder={ru.history.importHint}
++          rows={6}
++        />
++        <input
++          className="field__input"
++          type="file"
++          accept=".pgn,.txt,text/plain"
++          onChange={(event) => {
++            const file = event.target.files?.[0];
++            if (file) void file.text().then(setPgn);
++          }}
++        />
++        <button
++          className="button"
++          type="button"
++          disabled={importing.isPending || !pgn.trim()}
++          onClick={() => importing.mutate(pgn)}
++        >
++          {ru.history.import}
++        </button>
++        {importing.data && (
++          <p className="alert alert--success" role="status">
++            {ru.history.importedCount}: {importing.data.imported}
++            {importing.data.errors.length > 0 &&
++              ` · ${importing.data.errors.map((issue) => `${issue.game}${issue.move ? `:${issue.move}` : ''}`).join(', ')}`}
++          </p>
++        )}
++        {importing.error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++      </section>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/history/ui/HistoryViewer.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,347 @@
++import type { Color, GameHistoryDetailDto } from '@chess/shared';
++import { useEffect, useState } from 'react';
++
++import {
++  formatClock,
++  formatMove,
++  type Notation,
++  parseBoard,
++  PIECE_GLYPH,
++  squareName,
++} from '@/entities/game';
++import { exportPgn } from '@/entities/history';
++import { getLocale, ru } from '@/shared/i18n';
++
++const STANDARD_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++const SPEEDS = [
++  { label: '0.5×', ms: 2000 },
++  { label: '1×', ms: 1000 },
++  { label: '2×', ms: 500 },
++];
++
++function download(text: string, name: string): void {
++  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
++  const anchor = document.createElement('a');
++  anchor.href = url;
++  anchor.download = name;
++  anchor.click();
++  URL.revokeObjectURL(url);
++}
++
++// Клетки хранятся абсолютными индексами, стрелка рисуется в текущем порядке отображения.
++function arrowPoint(index: number, flipped: boolean): { x: number; y: number } {
++  const position = flipped ? 63 - index : index;
++  return {
++    x: ((position % 8) + 0.5) * 12.5,
++    y: (Math.floor(position / 8) + 0.5) * 12.5,
++  };
++}
++
++interface HistoryViewerProps {
++  detail: GameHistoryDetailDto;
++}
++
++export function HistoryViewer({ detail }: HistoryViewerProps) {
++  const [ply, setPly] = useState(detail.state.moves.length);
++  const [flipped, setFlipped] = useState(false);
++  const [playing, setPlaying] = useState(false);
++  const [exportError, setExportError] = useState('');
++  const [notation, setNotation] = useState<Notation>('san');
++  const [speedMs, setSpeedMs] = useState(1000);
++  const russian = getLocale() === 'ru';
++  const [arrowFrom, setArrowFrom] = useState<number | null>(null);
++  const [arrow, setArrow] = useState<{ from: number; to: number } | null>(null);
++  const moves = detail.state.moves;
++
++  useEffect(() => setPly(moves.length), [detail.id, moves.length]);
++  useEffect(() => {
++    if (!playing) return;
++    const timer = window.setInterval(() => {
++      setPly((current) => {
++        if (current >= moves.length) {
++          setPlaying(false);
++          return current;
++        }
++        return current + 1;
++      });
++    }, speedMs);
++    return () => window.clearInterval(timer);
++  }, [playing, moves.length, speedMs]);
++
++  useEffect(() => {
++    const onKey = (event: KeyboardEvent) => {
++      const target = event.target as HTMLElement | null;
++      if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
++      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
++      setPlaying(false);
++      if (event.key === 'ArrowLeft') {
++        event.preventDefault();
++        setPly((current) => Math.max(0, current - 1));
++      } else if (event.key === 'ArrowRight') {
++        event.preventDefault();
++        setPly((current) => Math.min(moves.length, current + 1));
++      } else if (event.key === 'Home') {
++        event.preventDefault();
++        setPly(0);
++      } else if (event.key === 'End') {
++        event.preventDefault();
++        setPly(moves.length);
++      }
++    };
++    window.addEventListener('keydown', onKey);
++    return () => window.removeEventListener('keydown', onKey);
++  }, [moves.length]);
++
++  const fen = ply === 0 ? detail.initialFen ?? STANDARD_FEN : moves[ply - 1].fenAfter;
++  const board = parseBoard(fen);
++  const lastMove = ply > 0 ? moves[ply - 1] : undefined;
++  const mover = (fen.split(' ')[1] ?? 'w') as Color;
++  const clockFor = (color: Color): number | undefined => {
++    for (let index = ply - 1; index >= 0; index -= 1) {
++      const move = moves[index];
++      const movedColor = index % 2 === 0 ? 'w' : 'b';
++      if (movedColor === color) {
++        return color === 'w' ? move.whiteTimeMs : move.blackTimeMs;
++      }
++    }
++    return detail.timeControl ? detail.timeControl.minutes * 60_000 : undefined;
++  };
++  const checkSquare =
++    ply > 0 && moves[ply - 1].san.includes('+')
++      ? (() => {
++          const king = board.findIndex((piece) => piece?.type === 'k' && piece.color !== mover);
++          return king < 0 ? null : squareName(king);
++        })()
++      : null;
++  const order = board.map((_, index) => index);
++  if (flipped) order.reverse();
++
++  const handleSquareClick = (index: number) => {
++    if (arrow) {
++      setArrow(null);
++      setArrowFrom(null);
++      return;
++    }
++    if (arrowFrom === null) {
++      setArrowFrom(index);
++      return;
++    }
++    if (arrowFrom === index) {
++      setArrowFrom(null);
++      return;
++    }
++    setArrow({ from: arrowFrom, to: index });
++    setArrowFrom(null);
++  };
++
++  const start = arrow ? arrowPoint(arrow.from, flipped) : null;
++  const end = arrow ? arrowPoint(arrow.to, flipped) : null;
++
++  const togglePlay = () => {
++    if (playing) {
++      setPlaying(false);
++      return;
++    }
++    if (ply >= moves.length) setPly(0);
++    setPlaying(true);
++  };
++
++  return (
++    <div className="match-card match-card--live">
++      <div className="match-board-column">
++        <div className="clocks">
++          <div className="clock clock--w">
++            <span className="clock__swatch" />
++            <span className="clock__name">{detail.whiteName ?? detail.whitePlayerId}</span>
++            <span className="clock__time">{formatClock(clockFor('w'))}</span>
++          </div>
++          <div className="clock clock--b">
++            <span className="clock__swatch" />
++            <span className="clock__name">{detail.blackName ?? detail.blackPlayerId}</span>
++            <span className="clock__time">{formatClock(clockFor('b'))}</span>
++          </div>
++        </div>
++        <div className="match-board-wrap">
++          <div className="match-board" aria-label={ru.game.boardLabel}>
++            {order.map((index) => {
++              const piece = board[index];
++              const square = squareName(index);
++              const className = [
++                'square',
++                (Math.floor(index / 8) + (index % 8)) % 2 === 0 ? 'square--light' : 'square--dark',
++                lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
++                checkSquare === square ? 'square--check' : '',
++                arrowFrom === index ? 'square--arrow-from' : '',
++              ]
++                .filter(Boolean)
++                .join(' ');
++              return (
++                <button
++                  key={square}
++                  type="button"
++                  className={className}
++                  aria-label={square}
++                  onClick={() => handleSquareClick(index)}
++                >
++                  {piece && (
++                    <span className={`piece piece--${piece.color}`}>
++                      {PIECE_GLYPH[piece.color][piece.type]}
++                    </span>
++                  )}
++                </button>
++              );
++            })}
++          </div>
++          <svg
++            className="board-arrows"
++            viewBox="0 0 100 100"
++            preserveAspectRatio="none"
++            aria-hidden="true"
++          >
++            {start && end && (
++              <>
++                <defs>
++                  <marker
++                    id="history-arrow-head"
++                    viewBox="0 0 10 10"
++                    refX="9"
++                    refY="5"
++                    markerWidth="5"
++                    markerHeight="5"
++                    orient="auto"
++                  >
++                    <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
++                  </marker>
++                </defs>
++                <line
++                  x1={start.x}
++                  y1={start.y}
++                  x2={end.x}
++                  y2={end.y}
++                  stroke="var(--accent)"
++                  strokeWidth="2.5"
++                  strokeLinecap="round"
++                  markerEnd="url(#history-arrow-head)"
++                />
++              </>
++            )}
++          </svg>
++        </div>
++        <div className="actions">
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply === 0}
++            onClick={() => {
++              setPlaying(false);
++              setPly(0);
++            }}
++          >
++            {ru.history.start}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply === 0}
++            onClick={() => {
++              setPlaying(false);
++              setPly((current) => current - 1);
++            }}
++          >
++            {ru.history.backMove}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply >= moves.length}
++            onClick={() => {
++              setPlaying(false);
++              setPly((current) => current + 1);
++            }}
++          >
++            {ru.history.nextMove}
++          </button>
++          <button className="button button--ghost button--small" type="button" onClick={togglePlay}>
++            {playing ? ru.history.pause : ru.history.play}
++          </button>
++          <label className="speed-select">
++            <span className="field__label">{ru.history.speed}</span>
++            <select
++              className="field__input"
++              value={speedMs}
++              onChange={(event) => setSpeedMs(Number(event.target.value))}
++            >
++              {SPEEDS.map((speed) => (
++                <option key={speed.ms} value={speed.ms}>
++                  {speed.label}
++                </option>
++              ))}
++            </select>
++          </label>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            onClick={() => setFlipped((value) => !value)}
++          >
++            {ru.game.flip}
++          </button>
++        </div>
++        <p className="room-hint">{ru.history.keyboardHint}</p>
++      </div>
++
++      <div className="match-panel">
++        <p className="room-hint">
++          {detail.category ?? '—'} · {detail.startedAt?.slice(0, 10) ?? '—'}
++        </p>
++        <div className="moves-head">
++          <h3 className="field__label">{ru.game.moves}</h3>
++          <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
++            <button
++              type="button"
++              aria-pressed={notation === 'san'}
++              onClick={() => setNotation('san')}
++            >
++              {ru.game.notationSan}
++            </button>
++            <button
++              type="button"
++              aria-pressed={notation === 'uci'}
++              onClick={() => setNotation('uci')}
++            >
++              {ru.game.notationUci}
++            </button>
++          </div>
++        </div>
++        <ol className="moves">
++          {moves.map((move, index) => (
++            <li key={move.halfmove}>
++              <button
++                className={index + 1 === ply ? 'moves__active' : undefined}
++                type="button"
++                onClick={() => {
++                  setPlaying(false);
++                  setPly(index + 1);
++                }}
++              >
++                {index % 2 === 0 ? `${Math.floor(index / 2) + 1}. ` : ''}
++                {formatMove(move, notation, russian)}
++              </button>
++            </li>
++          ))}
++        </ol>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={() =>
++            exportPgn(detail.id)
++              .then((text) => download(text, `${detail.id}.pgn`))
++              .catch(() => setExportError(ru.common.unknownError))
++          }
++        >
++          {ru.history.exportOne}
++        </button>
++        {exportError && <p className="alert alert--error" role="alert">{exportError}</p>}
++      </div>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/logout/ui/LogoutAllButton.tsx` — изменён
+
+```diff
+@@ -10,7 +10,7 @@ export function LogoutAllButton() {
+   return (
+     <button
+       type="button"
+-      className="button button--ghost"
++      className="button button--danger"
+       disabled={logoutAllMutation.isPending}
+       onClick={() =>
+         logoutAllMutation.mutate(undefined, {
+```
+
+### `apps/client/src/features/notifications/ui/NotificationsPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,131 @@
++import type { NotificationSettingsDto, NotificationType } from '@chess/shared';
++import { useState } from 'react';
++
++import {
++  useNotificationActions,
++  useNotifications,
++  useNotificationSettings,
++} from '@/features/notifications/model/use-notifications';
++import { ru } from '@/shared/i18n';
++import {
++  type BrowserNotificationPermission,
++  browserNotificationPermission,
++  requestBrowserNotifications,
++} from '@/shared/lib/browser-notifications';
++
++const TYPES: NotificationType[] = [
++  'friend_request',
++  'friend_accept',
++  'game_start',
++  'draw',
++  'takeback',
++  'rematch',
++  'admin',
++];
++
++export function NotificationsPanel() {
++  const { data, isLoading, error } = useNotifications();
++  const settings = useNotificationSettings();
++  const actions = useNotificationActions();
++  const [permission, setPermission] = useState<BrowserNotificationPermission>(
++    browserNotificationPermission(),
++  );
++  const hasUnread = Boolean(data?.items.some((item) => !item.read));
++
++  return (
++    <div className="notifications">
++      <section className="panel">
++        <div className="match-panel__head">
++          <h2 className="panel__title">{ru.notifications.title}</h2>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={actions.readAll.isPending || !hasUnread}
++            onClick={() => actions.readAll.mutate()}
++          >
++            {ru.notifications.readAll}
++          </button>
++        </div>
++        {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++        {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++        {data?.items.length === 0 && <p className="room-hint">{ru.notifications.empty}</p>}
++        {data?.items.map((item) => (
++          <div className={`notification${item.read ? '' : ' notification--unread'}`} key={item.id}>
++            <div>
++              <strong>{ru.notifications.types[item.type]}</strong>
++              <p>{item.body}</p>
++              <span className="sessions__date">{item.createdAt.slice(0, 16).replace('T', ' ')}</span>
++            </div>
++            <div className="actions">
++              {!item.read && (
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.read.mutate(item.id)}
++                >
++                  {ru.notifications.read}
++                </button>
++              )}
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => actions.remove.mutate(item.id)}
++              >
++                {ru.notifications.remove}
++              </button>
++            </div>
++          </div>
++        ))}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.notifications.settings}</h2>
++        {settings.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++        {settings.error && (
++          <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>
++        )}
++        {actions.settings.isSuccess && (
++          <p className="alert alert--success">{ru.notifications.saved}</p>
++        )}
++        {actions.settings.error && (
++          <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>
++        )}
++        {TYPES.map((type) => (
++          <label className="checkbox" key={type}>
++            <input
++              type="checkbox"
++              disabled={!settings.data || settings.isPending || actions.settings.isPending}
++              checked={settings.data?.[type] ?? false}
++              onChange={(event) =>
++                actions.settings.mutate({ [type]: event.target.checked } as Partial<NotificationSettingsDto>)
++              }
++            />
++            {ru.notifications.types[type]}
++          </label>
++        ))}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.notifications.browser}</h2>
++        {permission === 'granted' && (
++          <p className="alert alert--success">{ru.notifications.browserOn}</p>
++        )}
++        {permission === 'denied' && (
++          <p className="alert alert--error" role="alert">{ru.notifications.browserDenied}</p>
++        )}
++        {permission === 'unsupported' && (
++          <p className="room-hint">{ru.notifications.browserUnsupported}</p>
++        )}
++        {permission === 'default' && (
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={async () => setPermission(await requestBrowserNotifications())}
++          >
++            {ru.notifications.browserEnable}
++          </button>
++        )}
++      </section>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/profile/ui/ProfilePanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,190 @@
++import type { ProfileDto } from '@chess/shared';
++import { useState } from 'react';
++import { useForm } from 'react-hook-form';
++
++import {
++  useCountries,
++  useDeleteAccount,
++  useMyProfile,
++  usePublicProfile,
++  useUpdateProfile,
++} from '@/features/profile/model/use-profile';
++import { getLocale, ru } from '@/shared/i18n';
++import { PasswordField } from '@/shared/ui';
++
++type FormValues = { username: string; countryCode: string };
++
++function countryName(country: NonNullable<ProfileDto['country']>): string {
++  return getLocale() === 'en' ? country.nameEn : country.nameRu;
++}
++
++function ColorStats({ color, stats }: { color: 'w' | 'b'; stats: ProfileDto['stats']['byColor']['w'] }) {
++  const cells = [
++    { label: ru.profile.games, value: stats.games },
++    { label: ru.profile.wins, value: stats.wins },
++    { label: ru.profile.losses, value: stats.losses },
++    { label: ru.profile.draws, value: stats.draws },
++  ];
++  return (
++    <div className="color-stats">
++      <strong>{color === 'w' ? ru.profile.asWhite : ru.profile.asBlack}</strong>
++      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
++        {cells.map(({ label, value }) => (
++          <span
++            key={label}
++            style={{ display: 'flex', flexDirection: 'column', fontVariantNumeric: 'tabular-nums' }}
++          >
++            <small style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{label}</small>
++            <strong>{value}</strong>
++          </span>
++        ))}
++      </div>
++    </div>
++  );
++}
++
++function ProfileView({ profile }: { profile: ProfileDto }) {
++  return (
++    <div className="profile-card">
++      <h2 className="panel__title">{profile.username}</h2>
++      <dl className="profile">
++        <dt>{ru.profile.country}</dt>
++        <dd>{profile.country ? countryName(profile.country) : '—'}</dd>
++        <dt>{ru.profile.games}</dt>
++        <dd>{profile.stats.games}</dd>
++        <dt>{ru.profile.wins}</dt>
++        <dd>{profile.stats.wins}</dd>
++        <dt>{ru.profile.losses}</dt>
++        <dd>{profile.stats.losses}</dd>
++        <dt>{ru.profile.draws}</dt>
++        <dd>{profile.stats.draws}</dd>
++      </dl>
++      <div className="profile-categories">
++        {Object.entries(profile.stats.byCategory).map(([category, count]) => (
++          <span className="badge" key={category}>
++            {category}: {count}
++          </span>
++        ))}
++      </div>
++      <div className="profile-colors">
++        <ColorStats color="w" stats={profile.stats.byColor.w} />
++        <ColorStats color="b" stats={profile.stats.byColor.b} />
++      </div>
++    </div>
++  );
++}
++
++export function ProfilePanel() {
++  const { data, isLoading, error } = useMyProfile();
++  const countries = useCountries();
++  const updating = useUpdateProfile();
++  const deleting = useDeleteAccount();
++  const [password, setPassword] = useState('');
++  const [confirmDelete, setConfirmDelete] = useState(false);
++  const { register, handleSubmit, reset } = useForm<FormValues>();
++
++  if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
++  if (error || !data) return <p className="alert alert--error">{ru.common.unknownError}</p>;
++
++  return (
++    <div className="profile-layout">
++      <ProfileView profile={data} />
++      <form
++        className="panel"
++        onSubmit={handleSubmit((values) => {
++          updating.mutate({
++            username: values.username,
++            countryCode: values.countryCode || null,
++          });
++          reset(values);
++        })}
++      >
++        <h2 className="panel__title">{ru.profile.edit}</h2>
++        <label className="field">
++          <span className="field__label">{ru.home.username}</span>
++          <input
++            className="field__input"
++            defaultValue={data.username}
++            {...register('username')}
++          />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.profile.country}</span>
++          <select className="field__input" defaultValue={data.country?.code ?? ''} {...register('countryCode')}>
++            <option value="">—</option>
++            {countries.data?.map((country) => (
++              <option key={country.code} value={country.code}>
++                {countryName(country)}
++              </option>
++            ))}
++          </select>
++        </label>
++        <button className="button" type="submit" disabled={updating.isPending}>
++          {ru.profile.save}
++        </button>
++        {updating.isSuccess && <p className="alert alert--success">{ru.profile.saved}</p>}
++        {updating.error && <p className="alert alert--error">{ru.common.unknownError}</p>}
++      </form>
++
++      <section className="panel danger-zone">
++        <h2 className="panel__title">{ru.profile.deleteAccount}</h2>
++        <p className="room-hint">{ru.profile.deleteWarning}</p>
++        {!confirmDelete ? (
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() => setConfirmDelete(true)}
++          >
++            {ru.profile.deleteAccount}
++          </button>
++        ) : (
++          <form
++            onSubmit={(event) => {
++              event.preventDefault();
++              deleting.mutate(password);
++            }}
++          >
++            <PasswordField
++              id="delete-password"
++              label={ru.profile.password}
++              autoComplete="current-password"
++              value={password}
++              onChange={(event) => setPassword(event.target.value)}
++            />
++            <div className="actions">
++              <button
++                className="button button--danger"
++                type="submit"
++                disabled={!password || deleting.isPending}
++              >
++                {ru.profile.deleteConfirm}
++              </button>
++              <button
++                className="button button--ghost"
++                type="button"
++                onClick={() => {
++                  setConfirmDelete(false);
++                  setPassword('');
++                }}
++              >
++                {ru.friends.cancel}
++              </button>
++            </div>
++            {deleting.error && (
++              <p className="alert alert--error" role="alert">
++                {ru.profile.deleteFailed}
++              </p>
++            )}
++          </form>
++        )}
++      </section>
++    </div>
++  );
++}
++
++export function PublicProfile({ id }: { id: string }) {
++  const { data, isLoading, error } = usePublicProfile(id);
++  if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
++  if (error || !data) return <p className="alert alert--error">{ru.profile.notFound}</p>;
++  return <ProfileView profile={data} />;
++}
+```
+
+### `apps/client/src/features/reset-password/ui/ResetPasswordForm.tsx` — изменён
+
+```diff
+@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
+ import { useResetPassword } from '@/features/reset-password/model/use-reset-password';
+ import { ru } from '@/shared/i18n';
+ import { errorMessage, PASSWORD_PATTERN } from '@/shared/lib';
+-import { Alert, Field } from '@/shared/ui';
++import { Alert, PasswordField } from '@/shared/ui';
+ 
+ interface ResetPasswordValues {
+   password: string;
+@@ -21,7 +21,15 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+   } = useForm<ResetPasswordValues>();
+ 
+   if (!token) {
+-    return <Alert>{ru.reset.missingToken}</Alert>;
++    return (
++      <div className="form">
++        <Alert>{ru.reset.missingToken}</Alert>
++        <div className="auth-links">
++          <Link to="/forgot-password">{ru.forgot.title}</Link>
++          <Link to="/login">{ru.common.backToLogin}</Link>
++        </div>
++      </div>
++    );
+   }
+ 
+   if (resetMutation.isSuccess) {
+@@ -43,9 +51,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+       )}
+       noValidate
+     >
+-      <Field
++      <PasswordField
+         id="password"
+-        type="password"
+         label={ru.common.password}
+         autoComplete="new-password"
+         error={errors.password?.message}
+@@ -57,9 +64,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+           },
+         })}
+       />
+-      <Field
++      <PasswordField
+         id="passwordRepeat"
+-        type="password"
+         label={ru.common.passwordRepeat}
+         autoComplete="new-password"
+         error={errors.passwordRepeat?.message}
+```
+
+### `apps/client/src/features/verify-email/ui/VerifyEmailStatus.tsx` — изменён
+
+```diff
+@@ -18,7 +18,15 @@ export function VerifyEmailStatus({ token }: { token: string | null }) {
+   }, [token, verifyMutation]);
+ 
+   if (!token) {
+-    return <Alert>{ru.verify.missingToken}</Alert>;
++    return (
++      <div className="form">
++        <Alert>{ru.verify.missingToken}</Alert>
++        <div className="auth-links">
++          <Link to="/login">{ru.common.backToLogin}</Link>
++          <Link to="/register">{ru.register.title}</Link>
++        </div>
++      </div>
++    );
+   }
+ 
+   if (verifyMutation.isSuccess) {
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -56,6 +56,10 @@
+   color-scheme: dark;
+ }
+ 
++:root[data-theme='dark'] .field__toggle {
++  color: var(--accent);
++}
++
+ * {
+   box-sizing: border-box;
+   scrollbar-width: thin;
+@@ -142,7 +146,8 @@ select {
+ 
+ .auth-card__title {
+   margin-top: 8px;
+-  font-size: 1.5rem;
++  font-size: 1.6rem;
++  font-weight: 700;
+ }
+ 
+ .auth-card__subtitle {
+@@ -203,6 +208,35 @@ select {
+   color: var(--danger);
+ }
+ 
++.field__password {
++  position: relative;
++  display: block;
++}
++
++.field__password .field__input {
++  padding-right: 132px;
++}
++
++.field__toggle {
++  position: absolute;
++  top: 50%;
++  right: 8px;
++  transform: translateY(-50%);
++  padding: 4px 6px;
++  font: inherit;
++  font-size: 0.75rem;
++  color: #8a622c;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.field__toggle:hover,
++.field__toggle:focus-visible {
++  text-decoration: underline;
++}
++
+ .checkbox {
+   display: flex;
+   gap: 8px;
+@@ -253,6 +287,12 @@ select {
+   font-size: 0.85rem;
+ }
+ 
++.button--large {
++  justify-self: start;
++  padding: 14px 24px;
++  font-size: 1.05rem;
++}
++
+ .alert {
+   padding: 10px 12px;
+   font-size: 0.9rem;
+@@ -325,6 +365,82 @@ select {
+   color: var(--muted);
+ }
+ 
++.header__nav {
++  display: flex;
++  gap: 4px;
++  margin-left: auto;
++}
++
++.header__link {
++  padding: 8px 10px;
++  border-radius: 8px;
++  color: var(--muted);
++  font-size: 0.9rem;
++  text-decoration: none;
++}
++
++.header__link:hover,
++.header__link--active {
++  color: var(--text);
++  background: var(--surface-alt);
++}
++
++.burger {
++  position: relative;
++}
++
++.burger__button {
++  display: grid;
++  gap: 4px;
++  width: 36px;
++  height: 36px;
++  padding: 9px 8px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.burger__button span {
++  display: block;
++  height: 2px;
++  background: var(--text);
++  border-radius: 2px;
++}
++
++.burger__panel {
++  position: absolute;
++  top: calc(100% + 8px);
++  right: 0;
++  z-index: 20;
++  display: grid;
++  gap: 2px;
++  width: 240px;
++  max-height: 70vh;
++  overflow-y: auto;
++  padding: 12px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 14px;
++  box-shadow: var(--shadow);
++}
++
++.burger__panel .field__label {
++  margin-top: 8px;
++}
++
++.burger__link {
++  padding: 8px 10px;
++  border-radius: 8px;
++  color: var(--text);
++  text-decoration: none;
++}
++
++.burger__link:hover,
++.burger__link--active {
++  background: var(--surface-alt);
++}
++
+ .theme-toggle {
+   width: 36px;
+   height: 36px;
+@@ -521,13 +637,28 @@ select {
+   width: min(100%, 560px);
+   aspect-ratio: 1;
+   display: grid;
+-  grid-template-columns: repeat(8, 1fr);
++  grid-template-columns: repeat(8, minmax(0, 1fr));
++  container-type: inline-size;
+   border: 10px solid var(--wood);
+   border-radius: 6px;
+   box-shadow: inset 0 0 0 2px var(--wood-dark);
+   overflow: hidden;
+ }
+ 
++.match-board-wrap {
++  position: relative;
++  width: min(100%, 560px);
++}
++
++.board-arrows {
++  position: absolute;
++  inset: 10px;
++  width: calc(100% - 20px);
++  height: calc(100% - 20px);
++  overflow: visible;
++  pointer-events: none;
++}
++
+ .square {
+   position: relative;
+   display: grid;
+@@ -599,9 +730,15 @@ select {
+   pointer-events: none;
+ }
+ 
++.square--premove,
++.square--arrow-from {
++  outline: 3px dashed var(--accent);
++  outline-offset: -3px;
++}
++
+ .piece {
+   font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', Georgia, serif;
+-  font-size: clamp(22px, 5.2vw, 46px);
++  font-size: min(11cqw, 46px);
+   line-height: 1;
+   user-select: none;
+ }
+@@ -708,6 +845,38 @@ select {
+   color: var(--muted);
+ }
+ 
++.moves-head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++}
++
++.notation-toggle {
++  display: inline-flex;
++  gap: 2px;
++  padding: 2px;
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 8px;
++}
++
++.notation-toggle button {
++  padding: 3px 10px;
++  font-size: 0.78rem;
++  color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.notation-toggle button[aria-pressed='true'] {
++  color: var(--text);
++  font-weight: 700;
++  background: var(--accent-soft);
++}
++
+ .promotion {
+   display: grid;
+   gap: 8px;
+@@ -749,11 +918,232 @@ select {
+   }
+ }
+ 
++.filter-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
++  gap: 12px;
++}
++
++.filter-form .actions {
++  grid-column: 1 / -1;
++  flex-direction: row;
++}
++
++.invite-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
++  gap: 12px;
++  align-items: end;
++}
++
++.speed-select {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++}
++
++.speed-select .field__input {
++  width: 72px;
++}
++
++.history-list,
++.friend-list {
++  display: grid;
++  gap: 8px;
++}
++
++.history-item,
++.friend-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 12px;
++  padding: 12px 16px;
++  color: var(--text);
++  text-decoration: none;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.history-item:hover {
++  border-color: var(--accent);
++  text-decoration: none;
++}
++
++.history-item__date {
++  min-width: 96px;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.history-item__result {
++  font-weight: 600;
++}
++
++.history-item__meta {
++  margin-left: auto;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.history-page {
++  align-self: center;
++  font-variant-numeric: tabular-nums;
++}
++
++.history-import {
++  min-height: 120px;
++  resize: vertical;
++  font-family: ui-monospace, 'SFMono-Regular', monospace;
++  font-size: 0.85rem;
++}
++
++.friend-row__name {
++  font-weight: 600;
++}
++
++.friend-row__status {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-row__status--on {
++  color: var(--success);
++}
++
++.profile-layout {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  gap: 24px;
++}
++
++.profile-card {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.profile-categories {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.profile-colors {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
++  gap: 12px;
++  margin-top: 12px;
++}
++
++.color-stats {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  padding: 10px 12px;
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++.danger-zone {
++  border-color: var(--danger, #b23a3a);
++}
++
++.moves button {
++  padding: 2px 6px;
++  font: inherit;
++  color: inherit;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.moves button:hover,
++.moves button.moves__active {
++  color: var(--primary-text);
++  background: var(--primary);
++}
++
++.admin,
++.notifications {
++  display: grid;
++  gap: 16px;
++}
++
++.notification {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 12px 16px;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.notification--unread {
++  border-color: var(--accent);
++  background: var(--accent-soft);
++}
++
++.notification p {
++  margin: 4px 0;
++}
++
++.notification-bell {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-weight: 600;
++  color: var(--text);
++  text-decoration: none;
++}
++
++@media (max-width: 900px) {
++  .profile-layout {
++    grid-template-columns: 1fr;
++  }
++
++  .header__nav {
++    display: none;
++  }
++}
++
+ @media (max-width: 520px) {
+   .header {
++    gap: 8px;
+     padding: 12px 16px;
+   }
+ 
++  .brand {
++    white-space: nowrap;
++  }
++
++  .header__side {
++    gap: 8px;
++  }
++
++  .header__user {
++    display: none;
++  }
++
++  .notification-bell {
++    gap: 4px;
++    font-size: 0;
++  }
++
++  .notification-bell::before {
++    content: '🔔';
++    font-size: 1rem;
++  }
++
+   .auth-card {
+     padding: 24px 20px;
+   }
+```
+
+### `apps/client/src/pages/home/ui/HomePage.tsx` — изменён
+
+```diff
+@@ -14,22 +14,47 @@ export function HomePage() {
+ 
+   return (
+     <div className="page">
+-      <section className="panel">
+-        <h1 className="panel__title">{ru.home.title}</h1>
++      <section className="panel dashboard__hero">
++        <div className="hub-heading">
++          <h1 className="page-title">{ru.nav.home}</h1>
++          <p className="hub-subtitle">{ru.room.hubSubtitle}</p>
++        </div>
++        <Link className="button button--large" to="/room">
++          {ru.home.play}
++        </Link>
+         <dl className="profile">
+           <dt>{ru.home.username}</dt>
+           <dd>{user.username}</dd>
+           <dt>{ru.home.email}</dt>
+           <dd>
+-            {user.email} <span className="badge">{ru.home.verified}</span>
++            {user.email}{' '}
++            {user.emailVerified && <span className="badge">{ru.home.verified}</span>}
+           </dd>
+           <dt>{ru.home.role}</dt>
+           <dd>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</dd>
+         </dl>
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.nav.sections}</h2>
+         <div className="actions">
+-          <Link className="button" to="/room">
+-            {ru.home.play}
++          <Link className="button button--ghost" to="/history">
++            {ru.home.history}
++          </Link>
++          <Link className="button button--ghost" to="/friends">
++            {ru.home.friends}
++          </Link>
++          <Link className="button button--ghost" to="/profile">
++            {ru.home.profile}
++          </Link>
++          <Link className="button button--ghost" to="/notifications">
++            {ru.home.notifications}
+           </Link>
++          {user.role === 'admin' && (
++            <Link className="button button--ghost" to="/admin">
++              {ru.home.admin}
++            </Link>
++          )}
+           <LogoutButton />
+           <LogoutAllButton />
+         </div>
+```
+
+### `apps/client/src/pages/profile-public/ui/PublicProfilePage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,21 @@
++import { Link, useParams } from 'react-router-dom';
++
++import { PublicProfile } from '@/features/profile';
++import { ru } from '@/shared/i18n';
++
++export function PublicProfilePage() {
++  const { id = '' } = useParams();
++  return (
++    <div className="page page--wide">
++      <h1 className="page-title">{ru.profile.public}</h1>
++      <PublicProfile id={id} />
++      <Link
++        className="button button--ghost button--small"
++        style={{ justifySelf: 'start' }}
++        to="/friends"
++      >
++        ← {ru.nav.friends}
++      </Link>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён
+
+```diff
+@@ -51,6 +51,7 @@ export function RoomDetailPage() {
+           error={game.error}
+           clearError={game.clearError}
+           send={game.send}
++          getRttMs={game.getRttMs}
+         />
+       ) : (
+         <div className="match-card match-card--setup">
+@@ -74,7 +75,7 @@ export function RoomDetailPage() {
+               <dt>{ru.room.white}</dt>
+               <dd>{room.whitePlayerId ? ru.game.seated : ru.room.waiting}</dd>
+               <dt>{ru.room.black}</dt>
+-              <dd>{room.blackPlayerId ? ru.game.seated : ru.room.waiting}</dd>
++              <dd>{room.blackPlayerId ? ru.game.seated : '—'}</dd>
+               <dt>{ru.room.time}</dt>
+               <dd>
+                 {room.timeControl
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -9,6 +9,8 @@ export const en = {
+     username: 'Username',
+     password: 'Password',
+     passwordRepeat: 'Repeat password',
++    showPassword: 'Show password',
++    hidePassword: 'Hide password',
+     networkError: 'Server is unavailable. Check your connection.',
+     unknownError: 'Something went wrong. Try again.',
+   },
+@@ -44,7 +46,7 @@ export const en = {
+     title: 'Email confirmation',
+     loading: 'Confirming email…',
+     success: 'Email confirmed. You can sign in now.',
+-    missingToken: 'The link has no confirmation token.',
++    missingToken: 'The link is incomplete or expired. Request a new email or return to sign in.',
+   },
+   forgot: {
+     title: 'Password recovery',
+@@ -56,7 +58,28 @@ export const en = {
+     title: 'New password',
+     submit: 'Change password',
+     done: 'Password changed. All sessions are closed, sign in again.',
+-    missingToken: 'The link has no recovery token.',
++    missingToken: 'The link is incomplete or expired. Request a new one or return to sign in.',
++  },
++  nav: {
++    title: 'Navigation',
++    menu: 'Menu',
++    close: 'Close menu',
++    sections: 'Sections',
++    public: 'Public pages',
++    home: 'Home',
++    play: 'Play',
++    room: 'Room',
++    history: 'History',
++    friends: 'Friends',
++    profile: 'Profile',
++    notifications: 'Notifications',
++    admin: 'Administration',
++    login: 'Sign in',
++    register: 'Sign up',
++    forgot: 'Forgot password',
++    reset: 'Reset password',
++    confirm: 'Confirm email',
++    privacy: 'Privacy',
+   },
+   home: {
+     title: 'You are signed in',
+@@ -69,6 +92,11 @@ export const en = {
+     logout: 'Sign out',
+     logoutAll: 'Sign out everywhere',
+     play: 'Play',
++    history: 'History',
++    friends: 'Friends',
++    profile: 'Profile',
++    admin: 'Administration',
++    notifications: 'Notifications',
+   },
+   sessions: {
+     title: 'Active sessions',
+@@ -95,7 +123,7 @@ export const en = {
+     joinAsBlack: 'Take black',
+     joinAsObserver: 'Watch',
+     waiting: 'Waiting for an opponent',
+-    waitingHint: 'Share the code — your opponent joins by link',
++    waitingHint: 'Share the code — your opponent enters it when joining',
+     leave: 'Leave room',
+     cancel: 'Cancel room',
+     rematchRequest: 'Offer rematch',
+@@ -110,11 +138,20 @@ export const en = {
+     connecting: 'Connecting to the game…',
+     check: 'Check',
+     illegalMove: 'That move is not available',
++    premovePlanned: 'Move planned',
++    premoveCancel: 'Cancel move',
+     moves: 'Moves',
++    notation: 'Notation',
++    notationSan: 'SAN',
++    notationUci: 'UCI',
+     noMoves: 'No moves yet',
+     flip: 'Flip board',
+     promotion: 'Promotion',
+     resign: 'Resign',
++    resignConfirm: 'Resign? The game will be lost.',
++    drawConfirm: 'Offer a draw to your opponent?',
++    confirm: 'Confirm',
++    cancelAction: 'Cancel',
+     drawOffer: 'Offer draw',
+     takeback: 'Request takeback',
+     drawAccept: 'Accept draw',
+@@ -135,7 +172,6 @@ export const en = {
+       timeout: 'Time out',
+       draw_agreement: 'Draw by agreement',
+       aborted: 'Game aborted',
+-      abandonment: 'Player left',
+       administrative: 'Administrative decision',
+       stalemate: 'Stalemate',
+       repetition: 'Threefold repetition',
+@@ -143,11 +179,151 @@ export const en = {
+       insufficient_material: 'Insufficient material',
+     },
+   },
++  history: {
++    title: 'Game history',
++    all: 'All',
++    result: 'Result',
++    win: 'Win',
++    loss: 'Loss',
++    draw: 'Draw',
++    category: 'Category',
++    color: 'Color',
++    opponent: 'Opponent',
++    from: 'From',
++    to: 'To',
++    apply: 'Apply',
++    reset: 'Reset',
++    exportAll: 'Export all to PGN',
++    exportOne: 'Export game to PGN',
++    importTitle: 'Import PGN',
++    importHint: 'Paste PGN or choose a file',
++    import: 'Import',
++    importedCount: 'Games imported',
++    imported: 'Import',
++    empty: 'No games',
++    prev: 'Previous',
++    next: 'Next',
++    back: 'Back to history',
++    start: 'Start',
++    backMove: 'Previous move',
++    nextMove: 'Next move',
++    play: 'Play',
++    pause: 'Pause',
++    speed: 'Speed',
++    viewer: 'Game viewer',
++    plies: 'plies',
++    keyboardHint: 'Keys: ←/→ — move, Home/End — start and end',
++  },
++  friends: {
++    title: 'Friends',
++    list: 'My friends',
++    search: 'Find players',
++    requests: 'Requests',
++    add: 'Add friend',
++    accept: 'Accept',
++    decline: 'Decline',
++    cancel: 'Cancel',
++    remove: 'Remove friend',
++    block: 'Block',
++    games: 'Games',
++    friendGames: 'Friend games',
++    empty: 'Nobody here',
++    emptyHint: 'Find a player by name and send a request — they will appear here once accepted.',
++    emptyRequests: 'No requests yet. Invite a friend or wait for your request to be accepted.',
++    emptyInvitations: 'No invitations. Invite a friend to play — they will appear here.',
++    online: 'Online',
++    offline: 'Offline',
++    inGame: 'In game',
++    incoming: 'Incoming',
++    outgoing: 'Outgoing',
++    invitations: 'Invitations',
++    inviteTitle: 'Invite a friend to play',
++    invite: 'Invite',
++    inviteSent: 'Invitation sent',
++    noInvitations: 'No invitations',
++    acceptInvite: 'Accept game',
++    declineInvite: 'Decline',
++    cancelInvite: 'Cancel',
++  },
++  profile: {
++    title: 'My profile',
++    public: 'Player profile',
++    country: 'Country',
++    games: 'Games',
++    wins: 'Wins',
++    losses: 'Losses',
++    draws: 'Draws',
++    edit: 'Edit profile',
++    save: 'Save',
++    saved: 'Saved',
++    notFound: 'Profile is unavailable or hidden',
++    asWhite: 'As white',
++    asBlack: 'As black',
++    deleteAccount: 'Delete account',
++    deleteWarning:
++      'Account, sessions, friends and rooms will be deleted permanently. Games stay anonymized.',
++    password: 'Password',
++    deleteConfirm: 'Delete permanently',
++    deleteFailed: 'Wrong password or deletion failed',
++  },
++  admin: {
++    title: 'Administration',
++    forbidden: 'Administrator role required',
++    users: 'Users',
++    reason: 'Reason',
++    active: 'Active',
++    blocked: 'Blocked',
++    block: 'Block',
++    unblock: 'Unblock',
++    logout: 'Revoke sessions',
++    settings: 'System settings',
++    settingKeys: {
++      maxObservers: 'Max observers',
++      roomTtlMinutes: 'Room TTL, min',
++      notificationRetentionDays: 'Notification retention, days',
++      mailDailyLimit: 'Mails per day',
++    },
++    stats: 'Statistics',
++    registrations: 'Registrations',
++    audit: 'Audit log',
++    period: 'Period',
++    periodDays: (days: number) => `${days} days`,
++    customPeriod: 'Custom',
++    from: 'From',
++    to: 'To',
++    empty: 'No records',
++    periodHint: 'Provide both dates or choose a preset period',
++    reasonHint: 'A reason is required and will be written to the audit log',
++  },
++  notifications: {
++    title: 'Notifications',
++    empty: 'No notifications yet',
++    read: 'Mark read',
++    readAll: 'Read all',
++    remove: 'Delete',
++    settings: 'Notification settings',
++    browser: 'Browser notifications',
++    browserEnable: 'Enable browser notifications',
++    browserOn: 'Browser notifications are enabled',
++    browserDenied: 'Browser notifications are blocked in browser settings',
++    browserUnsupported: 'Browser notifications are not supported in this environment',
++    saved: 'Settings saved',
++    newCount: (count: number) => `New notifications: ${count}`,
++    types: {
++      friend_request: 'Friend request',
++      friend_accept: 'Friend request accepted',
++      game_start: 'Game started',
++      draw: 'Draw offer',
++      takeback: 'Takeback request',
++      rematch: 'Rematch',
++      admin: 'Administrator',
++    },
++  },
+   privacy: {
+     title: 'Privacy policy',
+     updated: 'Version of November 13, 2026',
+     intro:
+-      'Chess Platform processes personal data only to operate accounts and game features.',
++      'Chess Application processes personal data only to operate accounts and game features.',
+     dataTitle: 'What data is stored',
+     data: 'Email address, username, password hash, session and game history. Passwords are never stored in plain text.',
+     purposeTitle: 'Why',
+@@ -155,12 +331,13 @@ export const en = {
+       'Authentication, email confirmation, access recovery, account protection and game statistics.',
+     storageTitle: 'Retention and sharing',
+     storage:
+-      'Data is stored on the platform server. Email is used only for service messages and is never shared with other players.',
+-    rightsTitle: 'Your rights',
++      'Notifications are kept for 30 days, waiting rooms for 30 minutes, unverified accounts for 7 days. Email is used only for service messages and is never shared with other players.',
++    rightsTitle: 'Manage your data',
+     rights:
+-      'You can request account deletion or data correction through platform support.',
+-    contactTitle: 'Contact',
+-    contact: 'For data processing questions, contact the platform administrator.',
++      'You can delete your account and its data in your profile: the "Delete account" section.',
++    contactTitle: 'Service emails',
++    contact:
++      'Verification and recovery emails are sent to the address you provided at registration.',
+     back: 'Back to sign up',
+   },
+ } satisfies Messages;
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -7,6 +7,8 @@ export const ru = {
+     username: 'Имя',
+     password: 'Пароль',
+     passwordRepeat: 'Пароль ещё раз',
++    showPassword: 'Показать пароль',
++    hidePassword: 'Скрыть пароль',
+     networkError: 'Сервер недоступен. Проверьте подключение.',
+     unknownError: 'Что-то пошло не так. Попробуйте ещё раз.',
+   },
+@@ -42,7 +44,7 @@ export const ru = {
+     title: 'Подтверждение почты',
+     loading: 'Подтверждаем почту…',
+     success: 'Почта подтверждена. Теперь можно войти.',
+-    missingToken: 'В ссылке нет токена подтверждения.',
++    missingToken: 'Ссылка неполная или устарела. Запросите новое письмо или вернитесь ко входу.',
+   },
+   forgot: {
+     title: 'Восстановление пароля',
+@@ -54,7 +56,28 @@ export const ru = {
+     title: 'Новый пароль',
+     submit: 'Сменить пароль',
+     done: 'Пароль изменён. Все сессии завершены, войдите заново.',
+-    missingToken: 'В ссылке нет токена восстановления.',
++    missingToken: 'Ссылка неполная или устарела. Запросите новую ссылку или вернитесь ко входу.',
++  },
++  nav: {
++    title: 'Навигация',
++    menu: 'Меню',
++    close: 'Закрыть меню',
++    sections: 'Разделы',
++    public: 'Публичные страницы',
++    home: 'Главная',
++    play: 'Игра',
++    room: 'Комната',
++    history: 'История',
++    friends: 'Друзья',
++    profile: 'Профиль',
++    notifications: 'Уведомления',
++    admin: 'Админка',
++    login: 'Вход',
++    register: 'Регистрация',
++    forgot: 'Забыли пароль',
++    reset: 'Сброс пароля',
++    confirm: 'Подтверждение почты',
++    privacy: 'Конфиденциальность',
+   },
+   home: {
+     title: 'Вы вошли',
+@@ -67,6 +90,11 @@ export const ru = {
+     logout: 'Выйти',
+     logoutAll: 'Выйти везде',
+     play: 'Играть',
++    history: 'История',
++    friends: 'Друзья',
++    profile: 'Профиль',
++    admin: 'Админка',
++    notifications: 'Уведомления',
+   },
+   sessions: {
+     title: 'Активные сессии',
+@@ -93,7 +121,7 @@ export const ru = {
+     joinAsBlack: 'Сесть за чёрных',
+     joinAsObserver: 'Наблюдать',
+     waiting: 'Ожидаем соперника',
+-    waitingHint: 'Передайте код — соперник войдёт по ссылке',
++    waitingHint: 'Передайте код — соперник введёт его при входе',
+     leave: 'Покинуть комнату',
+     cancel: 'Отменить комнату',
+     rematchRequest: 'Предложить реванш',
+@@ -108,11 +136,20 @@ export const ru = {
+     connecting: 'Подключение к партии…',
+     check: 'Шах',
+     illegalMove: 'Этот ход недоступен',
++    premovePlanned: 'Ход запланирован',
++    premoveCancel: 'Отменить ход',
+     moves: 'Ходы',
++    notation: 'Нотация',
++    notationSan: 'SAN',
++    notationUci: 'UCI',
+     noMoves: 'Ходов пока нет',
+     flip: 'Перевернуть доску',
+     promotion: 'Превращение',
+     resign: 'Сдаться',
++    resignConfirm: 'Сдаться? Партия закончится поражением.',
++    drawConfirm: 'Предложить сопернику ничью?',
++    confirm: 'Подтвердить',
++    cancelAction: 'Отмена',
+     drawOffer: 'Предложить ничью',
+     takeback: 'Просить отмену хода',
+     drawAccept: 'Принять ничью',
+@@ -133,7 +170,6 @@ export const ru = {
+       timeout: 'Просрочка времени',
+       draw_agreement: 'Ничья по соглашению',
+       aborted: 'Партия отменена',
+-      abandonment: 'Уход игрока',
+       administrative: 'Решение администрации',
+       stalemate: 'Пат',
+       repetition: 'Троекратное повторение',
+@@ -141,11 +177,151 @@ export const ru = {
+       insufficient_material: 'Недостаточно материала',
+     },
+   },
++  history: {
++    title: 'История партий',
++    all: 'Все',
++    result: 'Результат',
++    win: 'Победа',
++    loss: 'Поражение',
++    draw: 'Ничья',
++    category: 'Категория',
++    color: 'Цвет',
++    opponent: 'Соперник',
++    from: 'С',
++    to: 'По',
++    apply: 'Применить',
++    reset: 'Сбросить',
++    exportAll: 'Экспорт всех в PGN',
++    exportOne: 'Экспорт партии в PGN',
++    importTitle: 'Импорт PGN',
++    importHint: 'Вставьте PGN или выберите файл',
++    import: 'Импортировать',
++    importedCount: 'Импортировано партий',
++    imported: 'Импорт',
++    empty: 'Партий нет',
++    prev: 'Назад',
++    next: 'Вперёд',
++    back: 'К истории',
++    start: 'В начало',
++    backMove: 'Предыдущий ход',
++    nextMove: 'Следующий ход',
++    play: 'Проиграть',
++    pause: 'Пауза',
++    speed: 'Скорость',
++    viewer: 'Просмотр партии',
++    plies: 'полуходов',
++    keyboardHint: 'Клавиши: ←/→ — ход, Home/End — начало и конец',
++  },
++  friends: {
++    title: 'Друзья',
++    list: 'Мои друзья',
++    search: 'Поиск игроков',
++    requests: 'Заявки',
++    add: 'Добавить в друзья',
++    accept: 'Принять',
++    decline: 'Отклонить',
++    cancel: 'Отменить',
++    remove: 'Удалить из друзей',
++    block: 'Заблокировать',
++    games: 'Партии',
++    friendGames: 'Партии друга',
++    empty: 'Никого нет',
++    emptyHint: 'Найдите игрока по имени и отправьте заявку — он появится здесь после принятия.',
++    emptyRequests: 'Заявок пока нет. Пригласите друга или подождите ответа на свою заявку.',
++    emptyInvitations: 'Приглашений нет. Пригласите друга на партию — они появятся здесь.',
++    online: 'В сети',
++    offline: 'Не в сети',
++    inGame: 'В игре',
++    incoming: 'Входящие',
++    outgoing: 'Исходящие',
++    invitations: 'Приглашения',
++    inviteTitle: 'Пригласить друга в игру',
++    invite: 'Пригласить',
++    inviteSent: 'Приглашение отправлено',
++    noInvitations: 'Приглашений нет',
++    acceptInvite: 'Принять игру',
++    declineInvite: 'Отклонить',
++    cancelInvite: 'Отменить',
++  },
++  profile: {
++    title: 'Мой профиль',
++    public: 'Профиль игрока',
++    country: 'Страна',
++    games: 'Партий',
++    wins: 'Побед',
++    losses: 'Поражений',
++    draws: 'Ничьих',
++    edit: 'Изменить профиль',
++    save: 'Сохранить',
++    saved: 'Сохранено',
++    notFound: 'Профиль недоступен или скрыт',
++    asWhite: 'Белыми',
++    asBlack: 'Чёрными',
++    deleteAccount: 'Удалить учётную запись',
++    deleteWarning:
++      'Учётная запись, сессии, друзья и комнаты будут удалены безвозвратно. Партии останутся обезличенными.',
++    password: 'Пароль',
++    deleteConfirm: 'Удалить навсегда',
++    deleteFailed: 'Неверный пароль или ошибка удаления',
++  },
++  admin: {
++    title: 'Администрирование',
++    forbidden: 'Раздел доступен только администратору',
++    users: 'Учётные записи',
++    reason: 'Причина',
++    active: 'Активна',
++    blocked: 'Заблокирована',
++    block: 'Заблокировать',
++    unblock: 'Разблокировать',
++    logout: 'Завершить сессии',
++    settings: 'Системные настройки',
++    settingKeys: {
++      maxObservers: 'Максимум наблюдателей',
++      roomTtlMinutes: 'Срок комнаты, мин',
++      notificationRetentionDays: 'Хранение уведомлений, сут',
++      mailDailyLimit: 'Писем в сутки',
++    },
++    stats: 'Статистика',
++    registrations: 'Регистраций',
++    audit: 'Журнал аудита',
++    period: 'Период',
++    periodDays: (days: number) => `${days} дней`,
++    customPeriod: 'Произвольный',
++    from: 'С',
++    to: 'По',
++    empty: 'Записей нет',
++    periodHint: 'Укажите обе даты или выберите готовый период',
++    reasonHint: 'Причина обязательна и попадёт в журнал аудита',
++  },
++  notifications: {
++    title: 'Уведомления',
++    empty: 'Уведомлений пока нет',
++    read: 'Прочитать',
++    readAll: 'Прочитать все',
++    remove: 'Удалить',
++    settings: 'Настройки уведомлений',
++    browser: 'Уведомления браузера',
++    browserEnable: 'Включить уведомления браузера',
++    browserOn: 'Уведомления браузера включены',
++    browserDenied: 'Уведомления браузера запрещены в настройках браузера',
++    browserUnsupported: 'Уведомления браузера недоступны в этом окружении',
++    saved: 'Настройки сохранены',
++    newCount: (count: number) => `Новых уведомлений: ${count}`,
++    types: {
++      friend_request: 'Заявка в друзья',
++      friend_accept: 'Заявка принята',
++      game_start: 'Начало партии',
++      draw: 'Предложение ничьи',
++      takeback: 'Запрос отмены хода',
++      rematch: 'Реванш',
++      admin: 'Администратор',
++    },
++  },
+   privacy: {
+     title: 'Политика конфиденциальности',
+     updated: 'Редакция от 13 ноября 2026 года',
+     intro:
+-      'Chess Platform обрабатывает персональные данные только для работы учётной записи и игровых функций.',
++      'Chess Application обрабатывает персональные данные только для работы учётной записи и игровых функций.',
+     dataTitle: 'Какие данные хранятся',
+     data: 'Адрес почты, имя, хеш пароля, история сессий и партий. Пароль в открытом виде не хранится.',
+     purposeTitle: 'Зачем',
+@@ -153,12 +329,13 @@ export const ru = {
+       'Аутентификация, подтверждение почты, восстановление доступа, защита учётной записи и статистика партий.',
+     storageTitle: 'Сроки и передача',
+     storage:
+-      'Данные хранятся на сервере платформы. Почта используется только для служебных писем и не передаётся другим игрокам.',
+-    rightsTitle: 'Права пользователя',
++      'Уведомления хранятся 30 дней, ожидающие комнаты — 30 минут, неподтверждённые учётки — 7 дней. Почта используется только для служебных писем и не передаётся другим игрокам.',
++    rightsTitle: 'Управление данными',
+     rights:
+-      'Можно запросить удаление учётной записи и уточнение данных через поддержку платформы.',
+-    contactTitle: 'Контакт',
+-    contact: 'По вопросам обработки данных пишите администратору платформы.',
++      'Удалить учётную запись вместе с данными можно в своём профиле: раздел «Удалить учётную запись».',
++    contactTitle: 'Сервисные письма',
++    contact:
++      'Письма подтверждения и восстановления отправляются на адрес, указанный при регистрации.',
+     back: 'Назад к регистрации',
+   },
+ };
+```
+
+### `apps/client/src/shared/ui/Alert.tsx` — изменён
+
+```diff
+@@ -6,5 +6,9 @@ interface AlertProps {
+ }
+ 
+ export function Alert({ tone = 'error', children }: AlertProps) {
+-  return <p className={`alert alert--${tone}`}>{children}</p>;
++  return (
++    <p className={`alert alert--${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
++      {children}
++    </p>
++  );
+ }
+```
+
+### `apps/client/src/shared/ui/Field.tsx` — изменён
+
+```diff
+@@ -1,4 +1,4 @@
+-import { forwardRef, InputHTMLAttributes } from 'react';
++import { forwardRef, InputHTMLAttributes, useId } from 'react';
+ 
+ interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
+   label: string;
+@@ -6,18 +6,30 @@ interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
+ }
+ 
+ export const Field = forwardRef<HTMLInputElement, FieldProps>(
+-  ({ label, error, id, ...input }, ref) => (
+-    <label className="field" htmlFor={id}>
+-      <span className="field__label">{label}</span>
+-      <input
+-        ref={ref}
+-        id={id}
+-        className={`field__input${error ? ' field__input--invalid' : ''}`}
+-        {...input}
+-      />
+-      {error && <span className="field__error">{error}</span>}
+-    </label>
+-  ),
++  ({ label, error, id, ...input }, ref) => {
++    const errorId = useId();
++
++    return (
++      <div className="field">
++        <label className="field__label" htmlFor={id}>
++          {label}
++        </label>
++        <input
++          ref={ref}
++          id={id}
++          className={`field__input${error ? ' field__input--invalid' : ''}`}
++          {...input}
++          aria-invalid={error ? true : undefined}
++          aria-describedby={error ? errorId : undefined}
++        />
++        {error && (
++          <span id={errorId} className="field__error" role="alert">
++            {error}
++          </span>
++        )}
++      </div>
++    );
++  },
+ );
+ 
+ Field.displayName = 'Field';
+```
+
+### `apps/client/src/shared/ui/PasswordField.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,52 @@
++import type { InputHTMLAttributes } from 'react';
++import { forwardRef, useId, useState } from 'react';
++
++import { ru } from '@/shared/i18n';
++
++interface PasswordFieldProps extends InputHTMLAttributes<HTMLInputElement> {
++  label: string;
++  error?: string;
++}
++
++export const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
++  ({ label, error, id, ...input }, ref) => {
++    const [visible, setVisible] = useState(false);
++    const errorId = useId();
++    const action = visible ? ru.common.hidePassword : ru.common.showPassword;
++
++    return (
++      <div className="field">
++        <label className="field__label" htmlFor={id}>
++          {label}
++        </label>
++        <span className="field__password">
++          <input
++            ref={ref}
++            id={id}
++            className={`field__input${error ? ' field__input--invalid' : ''}`}
++            {...input}
++            type={visible ? 'text' : 'password'}
++            aria-invalid={error ? true : undefined}
++            aria-describedby={error ? errorId : undefined}
++          />
++          <button
++            className="field__toggle"
++            type="button"
++            aria-pressed={visible}
++            aria-label={`${action}: ${label}`}
++            onClick={() => setVisible((value) => !value)}
++          >
++            {action}
++          </button>
++        </span>
++        {error && (
++          <span id={errorId} className="field__error" role="alert">
++            {error}
++          </span>
++        )}
++      </div>
++    );
++  },
++);
++
++PasswordField.displayName = 'PasswordField';
+```
+
+### `apps/server/src/admin/presentation/admin.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,102 @@
++import type {
++  AdminSettingsDto as AdminSettingsResponse,
++  AdminStatsDto,
++  AdminUserDto,
++  AuditLogDto,
++} from '@chess/shared';
++import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
++import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
++
++import { AdminService } from '@/admin/application';
++import { CurrentUser, UseAuth } from '@/auth';
++
++import {
++  AdminPageQueryDto,
++  AdminReasonDto,
++  AdminSettingsDto,
++  AdminStatsQueryDto,
++  AdminUserQueryDto,
++} from './dto';
++import { AdminGuard } from './guards';
++
++@ApiTags('admin')
++@ApiBearerAuth()
++@UseGuards(AdminGuard)
++@UseAuth()
++@Controller('admin')
++export class AdminController {
++  constructor(private readonly admin: AdminService) {}
++
++  @Get('users')
++  @ApiOperation({ summary: 'Список учётных записей' })
++  public users(@Query() query: AdminUserQueryDto) {
++    return this.admin.listUsers({
++      page: query.page ?? 1,
++      limit: 20,
++      query: query.query,
++      blocked: query.blocked === undefined ? undefined : query.blocked === 'true',
++    });
++  }
++
++  @Post('users/:id/block')
++  @ApiOperation({ summary: 'Заблокировать пользователя' })
++  public block(
++    @CurrentUser('sub') actorId: string,
++    @Param('id') id: string,
++    @Body() body: AdminReasonDto,
++  ): Promise<AdminUserDto> {
++    return this.admin.block(actorId, id, body.reason);
++  }
++
++  @Post('users/:id/unblock')
++  @ApiOperation({ summary: 'Разблокировать пользователя' })
++  public unblock(
++    @CurrentUser('sub') actorId: string,
++    @Param('id') id: string,
++    @Body() body: AdminReasonDto,
++  ): Promise<void> {
++    return this.admin.unblock(actorId, id, body.reason);
++  }
++
++  @Post('users/:id/logout')
++  @ApiOperation({ summary: 'Принудительно завершить сессии' })
++  public logout(
++    @CurrentUser('sub') actorId: string,
++    @Param('id') id: string,
++    @Body() body: AdminReasonDto,
++  ): Promise<void> {
++    return this.admin.logout(actorId, id, body.reason);
++  }
++
++  @Get('audit')
++  @ApiOperation({ summary: 'Журнал аудита' })
++  public audit(@Query() query: AdminPageQueryDto): Promise<AuditLogDto[]> {
++    return this.admin.listAudit(query.page ?? 1, 20);
++  }
++
++  @Get('settings')
++  @ApiOperation({ summary: 'Системные настройки' })
++  public settings(): Promise<AdminSettingsResponse> {
++    return this.admin.getSettings();
++  }
++
++  @Patch('settings')
++  @ApiOperation({ summary: 'Изменить системные настройки' })
++  public async updateSettings(@Body() body: AdminSettingsDto): Promise<AdminSettingsResponse> {
++    for (const [key, value] of Object.entries(body)) {
++      if (value !== undefined) {
++        await this.admin.setSetting(key as keyof AdminSettingsResponse, value);
++      }
++    }
++    return this.admin.getSettings();
++  }
++
++  @Get('stats')
++  @ApiOperation({ summary: 'Статистика регистраций и партий' })
++  public stats(@Query() query: AdminStatsQueryDto): Promise<AdminStatsDto> {
++    if (query.from && query.to) {
++      return this.admin.stats({ from: new Date(query.from), to: new Date(query.to) });
++    }
++    return this.admin.stats({ days: query.days ?? 7 });
++  }
++}
+```
+
+## 2026-11-29 — Навигация: бургер, ссылки в шапке и дашборд
+
+Новый срез `features/navigation` с единым списком маршрутов. `HeaderNav` даёт быстрые ссылки «Игра / История / Друзья», `BurgerMenu` — все приватные и публичные страницы (админка только для роли admin), закрывается по Escape, клику вне меню и смене маршрута. Главная собрана из того же списка. Динамические страницы доступны из своих списков. Добавлены ключи i18n RU/EN и стили.
+
+Проверки: клиент 16/16, typecheck, сборка, lint — без ошибок.
+
+### `apps/client/src/app/layouts/PrivateLayout.tsx` — изменён
+
+```diff
+@@ -1,6 +1,8 @@
+ import { Link, Outlet } from 'react-router-dom';
+ 
+ import { useSession } from '@/entities/user';
++import { BurgerMenu, HeaderNav } from '@/features/navigation';
++import { NotificationBell } from '@/features/notifications';
+ import { ru } from '@/shared/i18n';
+ import { LanguageToggle, ThemeToggle } from '@/shared/ui';
+ 
+@@ -13,10 +15,13 @@ export function PrivateLayout() {
+         <Link className="brand" to="/">
+           {ru.appName}
+         </Link>
++        <HeaderNav />
+         <div className="header__side">
+           <span className="header__user">{user?.username}</span>
++          <NotificationBell />
+           <LanguageToggle />
+           <ThemeToggle />
++          <BurgerMenu />
+         </div>
+       </header>
+       <main className="page">
+```
+
+### `apps/client/src/features/navigation/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './model/nav-items';
++export * from './ui/BurgerMenu';
++export * from './ui/HeaderNav';
+```
+
+### `apps/client/src/features/navigation/model/nav-items.ts` — новый файл
+
+```diff
+@@ -0,0 +1,35 @@
++import { ru } from '@/shared/i18n';
++
++export interface NavItem {
++  to: string;
++  label: string;
++}
++
++export function headerNavItems(): NavItem[] {
++  return [
++    { to: '/room', label: ru.nav.play },
++    { to: '/history', label: ru.nav.history },
++    { to: '/friends', label: ru.nav.friends },
++  ];
++}
++
++export function privateNavItems(isAdmin: boolean): NavItem[] {
++  return [
++    { to: '/', label: ru.nav.home },
++    ...headerNavItems(),
++    { to: '/profile', label: ru.nav.profile },
++    { to: '/notifications', label: ru.nav.notifications },
++    ...(isAdmin ? [{ to: '/admin', label: ru.nav.admin }] : []),
++  ];
++}
++
++export function publicNavItems(): NavItem[] {
++  return [
++    { to: '/login', label: ru.nav.login },
++    { to: '/register', label: ru.nav.register },
++    { to: '/forgot-password', label: ru.nav.forgot },
++    { to: '/reset-password', label: ru.nav.reset },
++    { to: '/confirm-email', label: ru.nav.confirm },
++    { to: '/privacy', label: ru.nav.privacy },
++  ];
++}
+```
+
+### `apps/client/src/features/navigation/ui/BurgerMenu.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,67 @@
++import { useEffect, useRef, useState } from 'react';
++import { NavLink, useLocation } from 'react-router-dom';
++
++import { useSession } from '@/entities/user';
++import { type NavItem, privateNavItems, publicNavItems } from '@/features/navigation/model/nav-items';
++import { ru } from '@/shared/i18n';
++
++export function BurgerMenu() {
++  const [open, setOpen] = useState(false);
++  const { pathname } = useLocation();
++  const { data: user } = useSession();
++  const containerRef = useRef<HTMLDivElement>(null);
++
++  useEffect(() => setOpen(false), [pathname]);
++
++  useEffect(() => {
++    if (!open) return;
++    const onKeyDown = (event: KeyboardEvent) => {
++      if (event.key === 'Escape') setOpen(false);
++    };
++    const onPointerDown = (event: PointerEvent) => {
++      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
++    };
++    window.addEventListener('keydown', onKeyDown);
++    window.addEventListener('pointerdown', onPointerDown);
++    return () => {
++      window.removeEventListener('keydown', onKeyDown);
++      window.removeEventListener('pointerdown', onPointerDown);
++    };
++  }, [open]);
++
++  const links = (items: NavItem[]) =>
++    items.map((item) => (
++      <NavLink
++        key={item.to}
++        to={item.to}
++        className={({ isActive }) => `burger__link${isActive ? ' burger__link--active' : ''}`}
++        onClick={() => setOpen(false)}
++      >
++        {item.label}
++      </NavLink>
++    ));
++
++  return (
++    <div className="burger" ref={containerRef}>
++      <button
++        className="burger__button"
++        type="button"
++        aria-label={open ? ru.nav.close : ru.nav.menu}
++        aria-expanded={open}
++        onClick={() => setOpen((value) => !value)}
++      >
++        <span />
++        <span />
++        <span />
++      </button>
++      {open && (
++        <nav className="burger__panel" aria-label={ru.nav.title}>
++          <p className="field__label">{ru.nav.sections}</p>
++          {links(privateNavItems(user?.role === 'admin'))}
++          <p className="field__label">{ru.nav.public}</p>
++          {links(publicNavItems())}
++        </nav>
++      )}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/navigation/ui/HeaderNav.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++import { NavLink } from 'react-router-dom';
++
++import { headerNavItems } from '@/features/navigation/model/nav-items';
++import { ru } from '@/shared/i18n';
++
++export function HeaderNav() {
++  return (
++    <nav className="header__nav" aria-label={ru.nav.title}>
++      {headerNavItems().map((item) => (
++        <NavLink
++          key={item.to}
++          to={item.to}
++          className={({ isActive }) =>
++            `header__link${isActive ? ' header__link--active' : ''}`
++          }
++        >
++          {item.label}
++        </NavLink>
++      ))}
++    </nav>
++  );
++}
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -203,6 +203,35 @@ select {
+   color: var(--danger);
+ }
+ 
++.field__password {
++  position: relative;
++  display: block;
++}
++
++.field__password .field__input {
++  padding-right: 110px;
++}
++
++.field__toggle {
++  position: absolute;
++  top: 50%;
++  right: 8px;
++  transform: translateY(-50%);
++  padding: 4px 6px;
++  font: inherit;
++  font-size: 0.75rem;
++  color: var(--accent);
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.field__toggle:hover,
++.field__toggle:focus-visible {
++  text-decoration: underline;
++}
++
+ .checkbox {
+   display: flex;
+   gap: 8px;
+@@ -325,6 +354,82 @@ select {
+   color: var(--muted);
+ }
+ 
++.header__nav {
++  display: flex;
++  gap: 4px;
++  margin-left: auto;
++}
++
++.header__link {
++  padding: 8px 10px;
++  border-radius: 8px;
++  color: var(--muted);
++  font-size: 0.9rem;
++  text-decoration: none;
++}
++
++.header__link:hover,
++.header__link--active {
++  color: var(--text);
++  background: var(--surface-alt);
++}
++
++.burger {
++  position: relative;
++}
++
++.burger__button {
++  display: grid;
++  gap: 4px;
++  width: 36px;
++  height: 36px;
++  padding: 9px 8px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.burger__button span {
++  display: block;
++  height: 2px;
++  background: var(--text);
++  border-radius: 2px;
++}
++
++.burger__panel {
++  position: absolute;
++  top: calc(100% + 8px);
++  right: 0;
++  z-index: 20;
++  display: grid;
++  gap: 2px;
++  width: 240px;
++  max-height: 70vh;
++  overflow-y: auto;
++  padding: 12px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 14px;
++  box-shadow: var(--shadow);
++}
++
++.burger__panel .field__label {
++  margin-top: 8px;
++}
++
++.burger__link {
++  padding: 8px 10px;
++  border-radius: 8px;
++  color: var(--text);
++  text-decoration: none;
++}
++
++.burger__link:hover,
++.burger__link--active {
++  background: var(--surface-alt);
++}
++
+ .theme-toggle {
+   width: 36px;
+   height: 36px;
+@@ -528,6 +633,20 @@ select {
+   overflow: hidden;
+ }
+ 
++.match-board-wrap {
++  position: relative;
++  width: min(100%, 560px);
++}
++
++.board-arrows {
++  position: absolute;
++  inset: 10px;
++  width: calc(100% - 20px);
++  height: calc(100% - 20px);
++  overflow: visible;
++  pointer-events: none;
++}
++
+ .square {
+   position: relative;
+   display: grid;
+@@ -599,6 +718,12 @@ select {
+   pointer-events: none;
+ }
+ 
++.square--premove,
++.square--arrow-from {
++  outline: 3px dashed var(--accent);
++  outline-offset: -3px;
++}
++
+ .piece {
+   font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', Georgia, serif;
+   font-size: clamp(22px, 5.2vw, 46px);
+@@ -708,6 +833,38 @@ select {
+   color: var(--muted);
+ }
+ 
++.moves-head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++}
++
++.notation-toggle {
++  display: inline-flex;
++  gap: 2px;
++  padding: 2px;
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 8px;
++}
++
++.notation-toggle button {
++  padding: 3px 10px;
++  font-size: 0.78rem;
++  color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.notation-toggle button[aria-pressed='true'] {
++  color: var(--text);
++  font-weight: 700;
++  background: var(--accent-soft);
++}
++
+ .promotion {
+   display: grid;
+   gap: 8px;
+@@ -749,6 +906,204 @@ select {
+   }
+ }
+ 
++.filter-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
++  gap: 12px;
++}
++
++.filter-form .actions {
++  grid-column: 1 / -1;
++  flex-direction: row;
++}
++
++.invite-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
++  gap: 12px;
++  align-items: end;
++}
++
++.speed-select {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++}
++
++.speed-select .field__input {
++  width: 72px;
++}
++
++.history-list,
++.friend-list {
++  display: grid;
++  gap: 8px;
++}
++
++.history-item,
++.friend-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 12px;
++  padding: 12px 16px;
++  color: var(--text);
++  text-decoration: none;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.history-item:hover {
++  border-color: var(--accent);
++  text-decoration: none;
++}
++
++.history-item__date {
++  min-width: 96px;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.history-item__result {
++  font-weight: 600;
++}
++
++.history-item__meta {
++  margin-left: auto;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.history-page {
++  align-self: center;
++  font-variant-numeric: tabular-nums;
++}
++
++.history-import {
++  min-height: 120px;
++  resize: vertical;
++  font-family: ui-monospace, 'SFMono-Regular', monospace;
++  font-size: 0.85rem;
++}
++
++.friend-row__name {
++  font-weight: 600;
++}
++
++.friend-row__status {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-row__status--on {
++  color: var(--success);
++}
++
++.profile-layout {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  gap: 24px;
++}
++
++.profile-card {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.profile-categories {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.profile-colors {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
++  gap: 12px;
++  margin-top: 12px;
++}
++
++.color-stats {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  padding: 10px 12px;
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++.danger-zone {
++  border-color: var(--danger, #b23a3a);
++}
++
++.moves button {
++  padding: 2px 6px;
++  font: inherit;
++  color: inherit;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.moves button:hover,
++.moves button.moves__active {
++  color: var(--primary-text);
++  background: var(--primary);
++}
++
++.admin,
++.notifications {
++  display: grid;
++  gap: 16px;
++}
++
++.notification {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 12px 16px;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.notification--unread {
++  border-color: var(--accent);
++  background: var(--accent-soft);
++}
++
++.notification p {
++  margin: 4px 0;
++}
++
++.notification-bell {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-weight: 600;
++  color: var(--text);
++  text-decoration: none;
++}
++
++@media (max-width: 900px) {
++  .profile-layout {
++    grid-template-columns: 1fr;
++  }
++
++  .header__nav {
++    display: none;
++  }
++}
++
+ @media (max-width: 520px) {
+   .header {
+     padding: 12px 16px;
+```
+
+### `apps/client/src/pages/home/ui/HomePage.tsx` — изменён
+
+```diff
+@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
+ 
+ import { useSession } from '@/entities/user';
+ import { LogoutAllButton, LogoutButton } from '@/features/logout';
++import { privateNavItems, publicNavItems } from '@/features/navigation';
+ import { SessionsPanel } from '@/features/sessions';
+ import { ru } from '@/shared/i18n';
+ 
+@@ -21,18 +22,30 @@ export function HomePage() {
+           <dd>{user.username}</dd>
+           <dt>{ru.home.email}</dt>
+           <dd>
+-            {user.email} <span className="badge">{ru.home.verified}</span>
++            {user.email}{' '}
++            {user.emailVerified && <span className="badge">{ru.home.verified}</span>}
+           </dd>
+           <dt>{ru.home.role}</dt>
+           <dd>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</dd>
+         </dl>
++        <h3 className="field__label">{ru.nav.sections}</h3>
+         <div className="actions">
+-          <Link className="button" to="/room">
+-            {ru.home.play}
+-          </Link>
++          {privateNavItems(user.role === 'admin').map((item) => (
++            <Link className="button button--ghost" key={item.to} to={item.to}>
++              {item.label}
++            </Link>
++          ))}
+           <LogoutButton />
+           <LogoutAllButton />
+         </div>
++        <h3 className="field__label">{ru.nav.public}</h3>
++        <div className="actions">
++          {publicNavItems().map((item) => (
++            <Link className="button button--ghost" key={item.to} to={item.to}>
++              {item.label}
++            </Link>
++          ))}
++        </div>
+       </section>
+ 
+       <SessionsPanel />
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -9,6 +9,8 @@ export const en = {
+     username: 'Username',
+     password: 'Password',
+     passwordRepeat: 'Repeat password',
++    showPassword: 'Show password',
++    hidePassword: 'Hide password',
+     networkError: 'Server is unavailable. Check your connection.',
+     unknownError: 'Something went wrong. Try again.',
+   },
+@@ -58,6 +60,27 @@ export const en = {
+     done: 'Password changed. All sessions are closed, sign in again.',
+     missingToken: 'The link has no recovery token.',
+   },
++  nav: {
++    title: 'Navigation',
++    menu: 'Menu',
++    close: 'Close menu',
++    sections: 'Sections',
++    public: 'Public pages',
++    home: 'Home',
++    play: 'Play',
++    room: 'Room',
++    history: 'History',
++    friends: 'Friends',
++    profile: 'Profile',
++    notifications: 'Notifications',
++    admin: 'Administration',
++    login: 'Sign in',
++    register: 'Sign up',
++    forgot: 'Forgot password',
++    reset: 'Reset password',
++    confirm: 'Confirm email',
++    privacy: 'Privacy',
++  },
+   home: {
+     title: 'You are signed in',
+     email: 'Email',
+@@ -69,6 +92,11 @@ export const en = {
+     logout: 'Sign out',
+     logoutAll: 'Sign out everywhere',
+     play: 'Play',
++    history: 'History',
++    friends: 'Friends',
++    profile: 'Profile',
++    admin: 'Administration',
++    notifications: 'Notifications',
+   },
+   sessions: {
+     title: 'Active sessions',
+@@ -110,11 +138,20 @@ export const en = {
+     connecting: 'Connecting to the game…',
+     check: 'Check',
+     illegalMove: 'That move is not available',
++    premovePlanned: 'Move planned',
++    premoveCancel: 'Cancel move',
+     moves: 'Moves',
++    notation: 'Notation',
++    notationSan: 'SAN',
++    notationUci: 'UCI',
+     noMoves: 'No moves yet',
+     flip: 'Flip board',
+     promotion: 'Promotion',
+     resign: 'Resign',
++    resignConfirm: 'Resign? The game will be lost.',
++    drawConfirm: 'Offer a draw to your opponent?',
++    confirm: 'Confirm',
++    cancelAction: 'Cancel',
+     drawOffer: 'Offer draw',
+     takeback: 'Request takeback',
+     drawAccept: 'Accept draw',
+@@ -135,7 +172,6 @@ export const en = {
+       timeout: 'Time out',
+       draw_agreement: 'Draw by agreement',
+       aborted: 'Game aborted',
+-      abandonment: 'Player left',
+       administrative: 'Administrative decision',
+       stalemate: 'Stalemate',
+       repetition: 'Threefold repetition',
+@@ -143,6 +179,137 @@ export const en = {
+       insufficient_material: 'Insufficient material',
+     },
+   },
++  history: {
++    title: 'Game history',
++    all: 'All',
++    result: 'Result',
++    win: 'Win',
++    loss: 'Loss',
++    draw: 'Draw',
++    category: 'Category',
++    color: 'Color',
++    opponent: 'Opponent',
++    from: 'From',
++    to: 'To',
++    apply: 'Apply',
++    reset: 'Reset',
++    exportAll: 'Export all to PGN',
++    exportOne: 'Export game to PGN',
++    importTitle: 'Import PGN',
++    importHint: 'Paste PGN or choose a file',
++    import: 'Import',
++    importedCount: 'Games imported',
++    imported: 'Import',
++    empty: 'No games',
++    prev: 'Previous',
++    next: 'Next',
++    back: 'Back to history',
++    start: 'Start',
++    backMove: 'Previous move',
++    nextMove: 'Next move',
++    play: 'Play',
++    pause: 'Pause',
++    speed: 'Speed',
++    viewer: 'Game viewer',
++    plies: 'plies',
++  },
++  friends: {
++    title: 'Friends',
++    list: 'My friends',
++    search: 'Find players',
++    requests: 'Requests',
++    add: 'Add friend',
++    accept: 'Accept',
++    decline: 'Decline',
++    cancel: 'Cancel',
++    remove: 'Remove friend',
++    block: 'Block',
++    games: 'Games',
++    friendGames: 'Friend games',
++    empty: 'Nobody here',
++    online: 'Online',
++    offline: 'Offline',
++    inGame: 'In game',
++    incoming: 'Incoming',
++    outgoing: 'Outgoing',
++    invitations: 'Invitations',
++    inviteTitle: 'Invite a friend to play',
++    invite: 'Invite',
++    inviteSent: 'Invitation sent',
++    noInvitations: 'No invitations',
++    acceptInvite: 'Accept game',
++    declineInvite: 'Decline',
++    cancelInvite: 'Cancel',
++  },
++  profile: {
++    title: 'My profile',
++    public: 'Player profile',
++    country: 'Country',
++    games: 'Games',
++    wins: 'Wins',
++    losses: 'Losses',
++    draws: 'Draws',
++    edit: 'Edit profile',
++    save: 'Save',
++    saved: 'Saved',
++    notFound: 'Profile not found',
++    asWhite: 'As white',
++    asBlack: 'As black',
++    deleteAccount: 'Delete account',
++    deleteWarning:
++      'Account, sessions, friends and rooms will be deleted permanently. Games stay anonymized.',
++    password: 'Password',
++    deleteConfirm: 'Delete permanently',
++    deleteFailed: 'Wrong password or deletion failed',
++  },
++  admin: {
++    title: 'Administration',
++    forbidden: 'Administrator role required',
++    users: 'Users',
++    reason: 'Reason',
++    active: 'Active',
++    blocked: 'Blocked',
++    block: 'Block',
++    unblock: 'Unblock',
++    logout: 'Revoke sessions',
++    settings: 'System settings',
++    settingKeys: {
++      maxObservers: 'Max observers',
++      roomTtlMinutes: 'Room TTL, min',
++      notificationRetentionDays: 'Notification retention, days',
++      mailDailyLimit: 'Mails per day',
++    },
++    stats: 'Statistics',
++    registrations: 'Registrations',
++    audit: 'Audit log',
++    period: 'Period',
++    periodDays: (days: number) => `${days} days`,
++    customPeriod: 'Custom',
++    from: 'From',
++    to: 'To',
++  },
++  notifications: {
++    title: 'Notifications',
++    empty: 'No notifications yet',
++    read: 'Mark read',
++    readAll: 'Read all',
++    remove: 'Delete',
++    settings: 'Notification settings',
++    browser: 'Browser notifications',
++    browserEnable: 'Enable browser notifications',
++    browserOn: 'Browser notifications are enabled',
++    browserDenied: 'Browser notifications are blocked in browser settings',
++    newCount: (count: number) => `New notifications: ${count}`,
++    types: {
++      friend_request: 'Friend request',
++      friend_accept: 'Friend request accepted',
++      game_start: 'Game started',
++      draw: 'Draw offer',
++      takeback: 'Takeback request',
++      rematch: 'Rematch',
++      admin: 'Administrator',
++    },
++  },
+   privacy: {
+     title: 'Privacy policy',
+     updated: 'Version of November 13, 2026',
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -7,6 +7,8 @@ export const ru = {
+     username: 'Имя',
+     password: 'Пароль',
+     passwordRepeat: 'Пароль ещё раз',
++    showPassword: 'Показать пароль',
++    hidePassword: 'Скрыть пароль',
+     networkError: 'Сервер недоступен. Проверьте подключение.',
+     unknownError: 'Что-то пошло не так. Попробуйте ещё раз.',
+   },
+@@ -56,6 +58,27 @@ export const ru = {
+     done: 'Пароль изменён. Все сессии завершены, войдите заново.',
+     missingToken: 'В ссылке нет токена восстановления.',
+   },
++  nav: {
++    title: 'Навигация',
++    menu: 'Меню',
++    close: 'Закрыть меню',
++    sections: 'Разделы',
++    public: 'Публичные страницы',
++    home: 'Главная',
++    play: 'Игра',
++    room: 'Комната',
++    history: 'История',
++    friends: 'Друзья',
++    profile: 'Профиль',
++    notifications: 'Уведомления',
++    admin: 'Админка',
++    login: 'Вход',
++    register: 'Регистрация',
++    forgot: 'Забыли пароль',
++    reset: 'Сброс пароля',
++    confirm: 'Подтверждение почты',
++    privacy: 'Конфиденциальность',
++  },
+   home: {
+     title: 'Вы вошли',
+     email: 'Почта',
+@@ -67,6 +90,11 @@ export const ru = {
+     logout: 'Выйти',
+     logoutAll: 'Выйти везде',
+     play: 'Играть',
++    history: 'История',
++    friends: 'Друзья',
++    profile: 'Профиль',
++    admin: 'Админка',
++    notifications: 'Уведомления',
+   },
+   sessions: {
+     title: 'Активные сессии',
+@@ -108,11 +136,20 @@ export const ru = {
+     connecting: 'Подключение к партии…',
+     check: 'Шах',
+     illegalMove: 'Этот ход недоступен',
++    premovePlanned: 'Ход запланирован',
++    premoveCancel: 'Отменить ход',
+     moves: 'Ходы',
++    notation: 'Нотация',
++    notationSan: 'SAN',
++    notationUci: 'UCI',
+     noMoves: 'Ходов пока нет',
+     flip: 'Перевернуть доску',
+     promotion: 'Превращение',
+     resign: 'Сдаться',
++    resignConfirm: 'Сдаться? Партия закончится поражением.',
++    drawConfirm: 'Предложить сопернику ничью?',
++    confirm: 'Подтвердить',
++    cancelAction: 'Отмена',
+     drawOffer: 'Предложить ничью',
+     takeback: 'Просить отмену хода',
+     drawAccept: 'Принять ничью',
+@@ -133,7 +170,6 @@ export const ru = {
+       timeout: 'Просрочка времени',
+       draw_agreement: 'Ничья по соглашению',
+       aborted: 'Партия отменена',
+-      abandonment: 'Уход игрока',
+       administrative: 'Решение администрации',
+       stalemate: 'Пат',
+       repetition: 'Троекратное повторение',
+@@ -141,6 +177,137 @@ export const ru = {
+       insufficient_material: 'Недостаточно материала',
+     },
+   },
++  history: {
++    title: 'История партий',
++    all: 'Все',
++    result: 'Результат',
++    win: 'Победа',
++    loss: 'Поражение',
++    draw: 'Ничья',
++    category: 'Категория',
++    color: 'Цвет',
++    opponent: 'Соперник',
++    from: 'С',
++    to: 'По',
++    apply: 'Применить',
++    reset: 'Сбросить',
++    exportAll: 'Экспорт всех в PGN',
++    exportOne: 'Экспорт партии в PGN',
++    importTitle: 'Импорт PGN',
++    importHint: 'Вставьте PGN или выберите файл',
++    import: 'Импортировать',
++    importedCount: 'Импортировано партий',
++    imported: 'Импорт',
++    empty: 'Партий нет',
++    prev: 'Назад',
++    next: 'Вперёд',
++    back: 'К истории',
++    start: 'В начало',
++    backMove: 'Предыдущий ход',
++    nextMove: 'Следующий ход',
++    play: 'Проиграть',
++    pause: 'Пауза',
++    speed: 'Скорость',
++    viewer: 'Просмотр партии',
++    plies: 'полуходов',
++  },
++  friends: {
++    title: 'Друзья',
++    list: 'Мои друзья',
++    search: 'Поиск игроков',
++    requests: 'Заявки',
++    add: 'Добавить в друзья',
++    accept: 'Принять',
++    decline: 'Отклонить',
++    cancel: 'Отменить',
++    remove: 'Удалить из друзей',
++    block: 'Заблокировать',
++    games: 'Партии',
++    friendGames: 'Партии друга',
++    empty: 'Никого нет',
++    online: 'В сети',
++    offline: 'Не в сети',
++    inGame: 'В игре',
++    incoming: 'Входящие',
++    outgoing: 'Исходящие',
++    invitations: 'Приглашения',
++    inviteTitle: 'Пригласить друга в игру',
++    invite: 'Пригласить',
++    inviteSent: 'Приглашение отправлено',
++    noInvitations: 'Приглашений нет',
++    acceptInvite: 'Принять игру',
++    declineInvite: 'Отклонить',
++    cancelInvite: 'Отменить',
++  },
++  profile: {
++    title: 'Мой профиль',
++    public: 'Профиль игрока',
++    country: 'Страна',
++    games: 'Партий',
++    wins: 'Побед',
++    losses: 'Поражений',
++    draws: 'Ничьих',
++    edit: 'Изменить профиль',
++    save: 'Сохранить',
++    saved: 'Сохранено',
++    notFound: 'Профиль не найден',
++    asWhite: 'Белыми',
++    asBlack: 'Чёрными',
++    deleteAccount: 'Удалить учётную запись',
++    deleteWarning:
++      'Учётная запись, сессии, друзья и комнаты будут удалены безвозвратно. Партии останутся обезличенными.',
++    password: 'Пароль',
++    deleteConfirm: 'Удалить навсегда',
++    deleteFailed: 'Неверный пароль или ошибка удаления',
++  },
++  admin: {
++    title: 'Администрирование',
++    forbidden: 'Раздел доступен только администратору',
++    users: 'Учётные записи',
++    reason: 'Причина',
++    active: 'Активна',
++    blocked: 'Заблокирована',
++    block: 'Заблокировать',
++    unblock: 'Разблокировать',
++    logout: 'Завершить сессии',
++    settings: 'Системные настройки',
++    settingKeys: {
++      maxObservers: 'Максимум наблюдателей',
++      roomTtlMinutes: 'Срок комнаты, мин',
++      notificationRetentionDays: 'Хранение уведомлений, сут',
++      mailDailyLimit: 'Писем в сутки',
++    },
++    stats: 'Статистика',
++    registrations: 'Регистраций',
++    audit: 'Журнал аудита',
++    period: 'Период',
++    periodDays: (days: number) => `${days} дней`,
++    customPeriod: 'Произвольный',
++    from: 'С',
++    to: 'По',
++  },
++  notifications: {
++    title: 'Уведомления',
++    empty: 'Уведомлений пока нет',
++    read: 'Прочитать',
++    readAll: 'Прочитать все',
++    remove: 'Удалить',
++    settings: 'Настройки уведомлений',
++    browser: 'Уведомления браузера',
++    browserEnable: 'Включить уведомления браузера',
++    browserOn: 'Уведомления браузера включены',
++    browserDenied: 'Уведомления браузера запрещены в настройках браузера',
++    newCount: (count: number) => `Новых уведомлений: ${count}`,
++    types: {
++      friend_request: 'Заявка в друзья',
++      friend_accept: 'Заявка принята',
++      game_start: 'Начало партии',
++      draw: 'Предложение ничьи',
++      takeback: 'Запрос отмены хода',
++      rematch: 'Реванш',
++      admin: 'Администратор',
++    },
++  },
+   privacy: {
+     title: 'Политика конфиденциальности',
+     updated: 'Редакция от 13 ноября 2026 года',
+```
+
+### `docs/navigation-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,21 @@
++# Навигация клиента — kursach
++
++Согласовано 29 ноября 2026 года.
++
++## Состав
++
++- `features/navigation/model/nav-items.ts` — единый список ссылок: `headerNavItems()`, `privateNavItems(isAdmin)`, `publicNavItems()`. Метки берутся из активного словаря i18n.
++- `features/navigation/ui/HeaderNav.tsx` — быстрые ссылки «Игра / История / Друзья» в шапке.
++- `features/navigation/ui/BurgerMenu.tsx` — кнопка и выезжающее меню со всеми приватными и публичными страницами, сгруппированными по разделам. Админка видна только администратору. Меню закрывается при смене маршрута и по Escape.
++- Динамические страницы (`/room/:id`, `/history/:id`, `/profiles/:id`) в меню не добавляются: переход к ним идёт из списков комнат, истории и профилей.
++
++## Подключение
++
++- `PrivateLayout`: шапка = бренд → `HeaderNav` → пользователь → колокольчик → язык → тема → `BurgerMenu`.
++- `HomePage`: дашборд строится из того же списка ссылок, плюс существующие кнопки выхода и панель сессий.
++- Новые ключи i18n в `locales/ru.ts` и `locales/en.ts`, стили в `index.css`.
++
++## Ошибки и проверки
++
++- Ссылки на `/reset-password` и `/confirm-email` без токена ведут на страницы с понятным сообщением об отсутствии токена — это ожидаемое поведение, не ошибка навигации.
++- Проверки: typecheck, сборка, lint, клиентские тесты.
+```
+
+## 2026-11-29 — Локальная отправка почты через Mailpit
+
+Добавлен сервис `mailpit` в docker-compose (SMTP :1025, веб-инбокс :8025). В `.env.example` и локальном `apps/server/.env` (файл в .gitignore, секреты не записываются в журнал) выставлены `SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, `SMTP_SECURE=false`, `MAIL_FROM`. Существующая очередь `EmailQueueService` теперь использует `SmtpMailer` вместо `ConsoleMailer`; обновлён runbook.
+
+Проверено вживую: после `POST /auth/register` письмо «Подтверждение почты» появилось в инбоксе Mailpit, строка outbox без ошибок. Тестовый пользователь удалён.
+
+### `apps/server/.env.example` — изменён
+
+```diff
+@@ -12,10 +12,11 @@ JWT_REFRESH_SECRET=change-me-refresh-secret
+ JWT_ACCESS_EXPIRES_IN=15m
+ JWT_REFRESH_EXPIRES_IN=30d
+ 
+-# Mail (адрес отправителя; SMTP_HOST пуст — письма пишутся в лог)
+-MAIL_FROM="Chess Platform <no-reply@localhost>"
+-SMTP_HOST=
+-SMTP_PORT=587
++# Mail (локальный Mailpit из docker-compose: SMTP :1025, инбокс http://localhost:8025)
++# SMTP_HOST пуст — письма пишутся в лог сервера вместо отправки.
++MAIL_FROM="Chess Platform <no-reply@chess.local>"
++SMTP_HOST=127.0.0.1
++SMTP_PORT=1025
+ SMTP_SECURE=false
+ SMTP_USER=
+ SMTP_PASSWORD=
+```
+
+### `docker-compose.yml` — изменён
+
+```diff
+@@ -17,19 +17,13 @@ services:
+       timeout: 5s
+       retries: 5
+ 
+-  redis:
+-    image: redis:7-alpine
+-    container_name: chess-redis
++  mailpit:
++    image: axllent/mailpit:latest
++    container_name: chess-mailpit
+     restart: unless-stopped
+     ports:
+-      - '6379:6379'
+-    volumes:
+-      - redis_data:/data
+-    healthcheck:
+-      test: ['CMD', 'redis-cli', 'ping']
+-      interval: 5s
+-      timeout: 5s
+-      retries: 5
++      - '1025:1025' # SMTP
++      - '8025:8025' # веб-инбокс
+ 
+   # backend:
+   #   build:
+@@ -60,4 +54,3 @@ services:
+ 
+ volumes:
+   postgres_data:
+-  redis_data:
+```
+
+### `docs/runbook.md` — новый файл
+
+```diff
+@@ -0,0 +1,89 @@
++# Runbook — локальный запуск и приёмка
++
++Краткая инструкция для ветки `kursach`. RabbitMQ, CI и бэкапы в проекте не используются.
++
++## 1. Подготовка
++
++```bash
++pnpm install
++docker compose up -d                 # postgres :5432 + mailpit (SMTP :1025, инбокс :8025)
++```
++
++`apps/server/.env` (или окружение процесса):
++
++```dotenv
++DATABASE_URL=postgresql://chess:chess_password@localhost:5432/chess_db?schema=public
++JWT_ACCESS_SECRET=<случайная строка>
++JWT_REFRESH_SECRET=<другая случайная строка>
++PORT=3000
++CLIENT_URL=http://localhost:5173
++MAIL_FROM="Chess Platform <no-reply@chess.local>"
++SMTP_HOST=127.0.0.1
++SMTP_PORT=1025
++SMTP_SECURE=false
++```
++
++Обязательны `DATABASE_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` — иначе сервер
++упадёт на старте с сообщением «Не заданы переменные окружения». Заполненный `SMTP_HOST`
++включает реальную отправку через `SmtpMailer`: в разработке это локальный Mailpit,
++письма видны в веб-инбоксе http://localhost:8025. Если `SMTP_HOST` пуст, используется
++`ConsoleMailer` и письма только печатаются в лог сервера; в обоих случаях копия
++остаётся в таблице `EmailOutbox`.
++
++```bash
++pnpm prisma:generate                         # сгенерировать Prisma Client
++pnpm --filter @chess/server prisma:deploy    # prisma migrate deploy
++```
++
++## 2. Запуск
++
++```bash
++pnpm dev                 # turbo: client :5173 + server :3000
++# или по отдельности:
++pnpm dev:backend
++pnpm dev:frontend
++```
++
++- API: http://localhost:3000/api/v1 (health: `/api/v1/health`)
++- Swagger: http://localhost:3000/api/docs (ссылка на AsyncAPI — в описании)
++- WebSocket: `ws://localhost:3000/game`, схема событий — `docs/asyncapi.yaml`
++- Клиент: http://localhost:5173 (Vite проксирует `/api` на `:3000`)
++
++Сервисы `backend`/`frontend` в `docker-compose.yml` закомментированы: приложение
++запускается локально через pnpm, в Docker поднимается только БД.
++
++## 3. Проверки
++
++```bash
++pnpm lint
++pnpm typecheck
++pnpm test
++pnpm --filter @chess/server build          # если менялся main.ts
++node --check apps/server/scripts/acceptance-full.mjs
++node --check apps/server/scripts/contract-check.mjs
++
++pnpm --filter @chess/server check:contracts # контракты @chess/shared, без сервера
++pnpm --filter @chess/server check:auth      # e2e авторизации, нужен сервер и БД
++pnpm --filter @chess/server check:e2e       # полный сценарий, нужен сервер и БД
++```
++
++E2E-скрипты обращаются к `http://localhost:3000` (переопределяется `BASE_URL`). Если
++сервер недоступен, скрипт печатает понятное сообщение и завершается с кодом 1. Сценарии
++создают тестовых пользователей с уникальным суффиксом; при неудачной уборке данные
++остаются в БД (в консоли будет напечатан email для ручной очистки).
++
++## 4. Типовые проблемы
++
++| Симптом | Проверка / действие |
++| --- | --- |
++| `Не заданы переменные окружения: ...` | Добавить три обязательных env-переменных и перезапустить сервер. |
++| `P2015 / P2021` при запросе | Не применены миграции: `pnpm --filter @chess/server prisma:deploy`. |
++| `EMAIL_NOT_VERIFIED` | Открой инбокс Mailpit http://localhost:8025, скопируй ссылку `confirm-email?token=...` из письма «Подтверждение почты» и вызови `POST /api/v1/auth/verify-email`. Токен из таблицы `EmailOutbox` — запасной вариант. |
++| Письма не приходят | Проверь, что контейнер `chess-mailpit` запущен, `SMTP_HOST=127.0.0.1` и `SMTP_PORT=1025`, затем перезапусти сервер. Без `SMTP_HOST` письма идут только в лог. |
++| `ECONNREFUSED 3000` в e2e | Сервер не запущен или слушает другой порт; задать `BASE_URL`. |
++| `game:error` с кодом `FORBIDDEN` | Ход вне очереди или нет доступа к партии; проверьте `game:state` и `game:join`. |
++
++## 5. Администрирование
++
++Создание/отзыв прав — `admin:create` / `admin:disable`, экраны и REST — в
++[admin-guide.md](admin-guide.md). Вопросы безопасности — [owasp-checklist.md](owasp-checklist.md).
+```
+
+## 2026-11-29 — Пароли: показ/скрытие и повтор на регистрации
+
+Новый `PasswordField` в `shared/ui` с кнопкой «Показать/Скрыть пароль»; использован в формах входа, регистрации, сброса пароля и удаления учётки. В регистрации добавлено поле повтора пароля с валидацией совпадения; в DTO запроса `passwordRepeat` не отправляется.
+
+Проверки: клиент 16/16, typecheck, сборка, lint — без ошибок.
+
+### `apps/client/src/features/login/ui/LoginForm.tsx` — изменён
+
+```diff
+@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
+ import { useLogin } from '@/features/login/model/use-login';
+ import { ru } from '@/shared/i18n';
+ import { errorMessage } from '@/shared/lib';
+-import { Alert, Field } from '@/shared/ui';
++import { Alert, Field, PasswordField } from '@/shared/ui';
+ 
+ interface LoginFormValues {
+   login: string;
+@@ -32,9 +32,8 @@ export function LoginForm() {
+         error={errors.login?.message}
+         {...register('login', { required: 'Укажите почту или имя' })}
+       />
+-      <Field
++      <PasswordField
+         id="password"
+-        type="password"
+         label={ru.common.password}
+         autoComplete="current-password"
+         error={errors.password?.message}
+```
+
+### `apps/client/src/features/profile/ui/ProfilePanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,172 @@
++import type { ProfileDto } from '@chess/shared';
++import { useState } from 'react';
++import { useForm } from 'react-hook-form';
++
++import {
++  useCountries,
++  useDeleteAccount,
++  useMyProfile,
++  usePublicProfile,
++  useUpdateProfile,
++} from '@/features/profile/model/use-profile';
++import { ru } from '@/shared/i18n';
++import { PasswordField } from '@/shared/ui';
++
++type FormValues = { username: string; countryCode: string };
++
++function ColorStats({ color, stats }: { color: 'w' | 'b'; stats: ProfileDto['stats']['byColor']['w'] }) {
++  return (
++    <div className="color-stats">
++      <strong>{color === 'w' ? ru.profile.asWhite : ru.profile.asBlack}</strong>
++      <span>
++        {stats.games} / {stats.wins} / {stats.losses} / {stats.draws}
++      </span>
++    </div>
++  );
++}
++
++function ProfileView({ profile }: { profile: ProfileDto }) {
++  return (
++    <div className="profile-card">
++      <h2 className="panel__title">{profile.username}</h2>
++      <dl className="profile">
++        <dt>{ru.profile.country}</dt>
++        <dd>{profile.country?.nameRu ?? '—'}</dd>
++        <dt>{ru.profile.games}</dt>
++        <dd>{profile.stats.games}</dd>
++        <dt>{ru.profile.wins}</dt>
++        <dd>{profile.stats.wins}</dd>
++        <dt>{ru.profile.losses}</dt>
++        <dd>{profile.stats.losses}</dd>
++        <dt>{ru.profile.draws}</dt>
++        <dd>{profile.stats.draws}</dd>
++      </dl>
++      <div className="profile-categories">
++        {Object.entries(profile.stats.byCategory).map(([category, count]) => (
++          <span className="badge" key={category}>
++            {category}: {count}
++          </span>
++        ))}
++      </div>
++      <div className="profile-colors">
++        <ColorStats color="w" stats={profile.stats.byColor.w} />
++        <ColorStats color="b" stats={profile.stats.byColor.b} />
++      </div>
++    </div>
++  );
++}
++
++export function ProfilePanel() {
++  const { data, isLoading, error } = useMyProfile();
++  const countries = useCountries();
++  const updating = useUpdateProfile();
++  const deleting = useDeleteAccount();
++  const [password, setPassword] = useState('');
++  const [confirmDelete, setConfirmDelete] = useState(false);
++  const { register, handleSubmit, reset } = useForm<FormValues>();
++
++  if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
++  if (error || !data) return <p className="alert alert--error">{ru.common.unknownError}</p>;
++
++  return (
++    <div className="profile-layout">
++      <ProfileView profile={data} />
++      <form
++        className="panel"
++        onSubmit={handleSubmit((values) => {
++          updating.mutate({
++            username: values.username,
++            countryCode: values.countryCode || null,
++          });
++          reset(values);
++        })}
++      >
++        <h2 className="panel__title">{ru.profile.edit}</h2>
++        <label className="field">
++          <span className="field__label">{ru.home.username}</span>
++          <input
++            className="field__input"
++            defaultValue={data.username}
++            {...register('username')}
++          />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.profile.country}</span>
++          <select className="field__input" defaultValue={data.country?.code ?? ''} {...register('countryCode')}>
++            <option value="">—</option>
++            {countries.data?.map((country) => (
++              <option key={country.code} value={country.code}>
++                {country.nameRu}
++              </option>
++            ))}
++          </select>
++        </label>
++        <button className="button" type="submit" disabled={updating.isPending}>
++          {ru.profile.save}
++        </button>
++        {updating.isSuccess && <p className="alert alert--success">{ru.profile.saved}</p>}
++        {updating.error && <p className="alert alert--error">{ru.common.unknownError}</p>}
++      </form>
++
++      <section className="panel danger-zone">
++        <h2 className="panel__title">{ru.profile.deleteAccount}</h2>
++        <p className="room-hint">{ru.profile.deleteWarning}</p>
++        {!confirmDelete ? (
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() => setConfirmDelete(true)}
++          >
++            {ru.profile.deleteAccount}
++          </button>
++        ) : (
++          <form
++            onSubmit={(event) => {
++              event.preventDefault();
++              deleting.mutate(password);
++            }}
++          >
++            <PasswordField
++              id="delete-password"
++              label={ru.profile.password}
++              autoComplete="current-password"
++              value={password}
++              onChange={(event) => setPassword(event.target.value)}
++            />
++            <div className="actions">
++              <button
++                className="button"
++                type="submit"
++                disabled={!password || deleting.isPending}
++              >
++                {ru.profile.deleteConfirm}
++              </button>
++              <button
++                className="button button--ghost"
++                type="button"
++                onClick={() => {
++                  setConfirmDelete(false);
++                  setPassword('');
++                }}
++              >
++                {ru.friends.cancel}
++              </button>
++            </div>
++            {deleting.error && (
++              <p className="alert alert--error" role="alert">
++                {ru.profile.deleteFailed}
++              </p>
++            )}
++          </form>
++        )}
++      </section>
++    </div>
++  );
++}
++
++export function PublicProfile({ id }: { id: string }) {
++  const { data, isLoading, error } = usePublicProfile(id);
++  if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
++  if (error || !data) return <p className="alert alert--error">{ru.profile.notFound}</p>;
++  return <ProfileView profile={data} />;
++}
+```
+
+### `apps/client/src/features/register/ui/RegisterForm.tsx` — изменён
+
+```diff
+@@ -4,12 +4,13 @@ import { Link } from 'react-router-dom';
+ import { useRegister } from '@/features/register/model/use-register';
+ import { ru } from '@/shared/i18n';
+ import { EMAIL_PATTERN, errorMessage, PASSWORD_PATTERN, USERNAME_PATTERN } from '@/shared/lib';
+-import { Alert, Field } from '@/shared/ui';
++import { Alert, Field, PasswordField } from '@/shared/ui';
+ 
+ interface RegisterFormValues {
+   email: string;
+   username: string;
+   password: string;
++  passwordRepeat: string;
+   consent: boolean;
+ }
+ 
+@@ -18,6 +19,7 @@ export function RegisterForm() {
+   const {
+     register,
+     handleSubmit,
++    getValues,
+     formState: { errors },
+   } = useForm<RegisterFormValues>();
+ 
+@@ -35,7 +37,14 @@ export function RegisterForm() {
+   return (
+     <form
+       className="form"
+-      onSubmit={handleSubmit((values) => registerMutation.mutate(values))}
++      onSubmit={handleSubmit((values) =>
++        registerMutation.mutate({
++          email: values.email,
++          username: values.username,
++          password: values.password,
++          consent: values.consent,
++        }),
++      )}
+       noValidate
+     >
+       <Field
+@@ -62,9 +71,8 @@ export function RegisterForm() {
+           },
+         })}
+       />
+-      <Field
++      <PasswordField
+         id="password"
+-        type="password"
+         label={ru.register.password}
+         autoComplete="new-password"
+         error={errors.password?.message}
+@@ -76,6 +84,16 @@ export function RegisterForm() {
+           },
+         })}
+       />
++      <PasswordField
++        id="passwordRepeat"
++        label={ru.common.passwordRepeat}
++        autoComplete="new-password"
++        error={errors.passwordRepeat?.message}
++        {...register('passwordRepeat', {
++          required: 'Повторите пароль',
++          validate: (value) => value === getValues('password') || 'Пароли не совпадают',
++        })}
++      />
+ 
+       <label className="checkbox">
+         <input
+```
+
+### `apps/client/src/features/reset-password/ui/ResetPasswordForm.tsx` — изменён
+
+```diff
+@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
+ import { useResetPassword } from '@/features/reset-password/model/use-reset-password';
+ import { ru } from '@/shared/i18n';
+ import { errorMessage, PASSWORD_PATTERN } from '@/shared/lib';
+-import { Alert, Field } from '@/shared/ui';
++import { Alert, PasswordField } from '@/shared/ui';
+ 
+ interface ResetPasswordValues {
+   password: string;
+@@ -43,9 +43,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+       )}
+       noValidate
+     >
+-      <Field
++      <PasswordField
+         id="password"
+-        type="password"
+         label={ru.common.password}
+         autoComplete="new-password"
+         error={errors.password?.message}
+@@ -57,9 +56,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+           },
+         })}
+       />
+-      <Field
++      <PasswordField
+         id="passwordRepeat"
+-        type="password"
+         label={ru.common.passwordRepeat}
+         autoComplete="new-password"
+         error={errors.passwordRepeat?.message}
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -203,6 +203,35 @@ select {
+   color: var(--danger);
+ }
+ 
++.field__password {
++  position: relative;
++  display: block;
++}
++
++.field__password .field__input {
++  padding-right: 110px;
++}
++
++.field__toggle {
++  position: absolute;
++  top: 50%;
++  right: 8px;
++  transform: translateY(-50%);
++  padding: 4px 6px;
++  font: inherit;
++  font-size: 0.75rem;
++  color: var(--accent);
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.field__toggle:hover,
++.field__toggle:focus-visible {
++  text-decoration: underline;
++}
++
+ .checkbox {
+   display: flex;
+   gap: 8px;
+@@ -528,6 +557,20 @@ select {
+   overflow: hidden;
+ }
+ 
++.match-board-wrap {
++  position: relative;
++  width: min(100%, 560px);
++}
++
++.board-arrows {
++  position: absolute;
++  inset: 10px;
++  width: calc(100% - 20px);
++  height: calc(100% - 20px);
++  overflow: visible;
++  pointer-events: none;
++}
++
+ .square {
+   position: relative;
+   display: grid;
+@@ -599,6 +642,12 @@ select {
+   pointer-events: none;
+ }
+ 
++.square--premove,
++.square--arrow-from {
++  outline: 3px dashed var(--accent);
++  outline-offset: -3px;
++}
++
+ .piece {
+   font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', Georgia, serif;
+   font-size: clamp(22px, 5.2vw, 46px);
+@@ -708,6 +757,38 @@ select {
+   color: var(--muted);
+ }
+ 
++.moves-head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++}
++
++.notation-toggle {
++  display: inline-flex;
++  gap: 2px;
++  padding: 2px;
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 8px;
++}
++
++.notation-toggle button {
++  padding: 3px 10px;
++  font-size: 0.78rem;
++  color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.notation-toggle button[aria-pressed='true'] {
++  color: var(--text);
++  font-weight: 700;
++  background: var(--accent-soft);
++}
++
+ .promotion {
+   display: grid;
+   gap: 8px;
+@@ -749,6 +830,200 @@ select {
+   }
+ }
+ 
++.filter-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
++  gap: 12px;
++}
++
++.filter-form .actions {
++  grid-column: 1 / -1;
++  flex-direction: row;
++}
++
++.invite-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
++  gap: 12px;
++  align-items: end;
++}
++
++.speed-select {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++}
++
++.speed-select .field__input {
++  width: 72px;
++}
++
++.history-list,
++.friend-list {
++  display: grid;
++  gap: 8px;
++}
++
++.history-item,
++.friend-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 12px;
++  padding: 12px 16px;
++  color: var(--text);
++  text-decoration: none;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.history-item:hover {
++  border-color: var(--accent);
++  text-decoration: none;
++}
++
++.history-item__date {
++  min-width: 96px;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.history-item__result {
++  font-weight: 600;
++}
++
++.history-item__meta {
++  margin-left: auto;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.history-page {
++  align-self: center;
++  font-variant-numeric: tabular-nums;
++}
++
++.history-import {
++  min-height: 120px;
++  resize: vertical;
++  font-family: ui-monospace, 'SFMono-Regular', monospace;
++  font-size: 0.85rem;
++}
++
++.friend-row__name {
++  font-weight: 600;
++}
++
++.friend-row__status {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-row__status--on {
++  color: var(--success);
++}
++
++.profile-layout {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  gap: 24px;
++}
++
++.profile-card {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.profile-categories {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.profile-colors {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
++  gap: 12px;
++  margin-top: 12px;
++}
++
++.color-stats {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  padding: 10px 12px;
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++.danger-zone {
++  border-color: var(--danger, #b23a3a);
++}
++
++.moves button {
++  padding: 2px 6px;
++  font: inherit;
++  color: inherit;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.moves button:hover,
++.moves button.moves__active {
++  color: var(--primary-text);
++  background: var(--primary);
++}
++
++.admin,
++.notifications {
++  display: grid;
++  gap: 16px;
++}
++
++.notification {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 12px 16px;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.notification--unread {
++  border-color: var(--accent);
++  background: var(--accent-soft);
++}
++
++.notification p {
++  margin: 4px 0;
++}
++
++.notification-bell {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-weight: 600;
++  color: var(--text);
++  text-decoration: none;
++}
++
++@media (max-width: 900px) {
++  .profile-layout {
++    grid-template-columns: 1fr;
++  }
++}
++
+ @media (max-width: 520px) {
+   .header {
+     padding: 12px 16px;
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -9,6 +9,8 @@ export const en = {
+     username: 'Username',
+     password: 'Password',
+     passwordRepeat: 'Repeat password',
++    showPassword: 'Show password',
++    hidePassword: 'Hide password',
+     networkError: 'Server is unavailable. Check your connection.',
+     unknownError: 'Something went wrong. Try again.',
+   },
+@@ -69,6 +71,11 @@ export const en = {
+     logout: 'Sign out',
+     logoutAll: 'Sign out everywhere',
+     play: 'Play',
++    history: 'History',
++    friends: 'Friends',
++    profile: 'Profile',
++    admin: 'Administration',
++    notifications: 'Notifications',
+   },
+   sessions: {
+     title: 'Active sessions',
+@@ -110,11 +117,20 @@ export const en = {
+     connecting: 'Connecting to the game…',
+     check: 'Check',
+     illegalMove: 'That move is not available',
++    premovePlanned: 'Move planned',
++    premoveCancel: 'Cancel move',
+     moves: 'Moves',
++    notation: 'Notation',
++    notationSan: 'SAN',
++    notationUci: 'UCI',
+     noMoves: 'No moves yet',
+     flip: 'Flip board',
+     promotion: 'Promotion',
+     resign: 'Resign',
++    resignConfirm: 'Resign? The game will be lost.',
++    drawConfirm: 'Offer a draw to your opponent?',
++    confirm: 'Confirm',
++    cancelAction: 'Cancel',
+     drawOffer: 'Offer draw',
+     takeback: 'Request takeback',
+     drawAccept: 'Accept draw',
+@@ -135,7 +151,6 @@ export const en = {
+       timeout: 'Time out',
+       draw_agreement: 'Draw by agreement',
+       aborted: 'Game aborted',
+-      abandonment: 'Player left',
+       administrative: 'Administrative decision',
+       stalemate: 'Stalemate',
+       repetition: 'Threefold repetition',
+@@ -143,6 +158,137 @@ export const en = {
+       insufficient_material: 'Insufficient material',
+     },
+   },
++  history: {
++    title: 'Game history',
++    all: 'All',
++    result: 'Result',
++    win: 'Win',
++    loss: 'Loss',
++    draw: 'Draw',
++    category: 'Category',
++    color: 'Color',
++    opponent: 'Opponent',
++    from: 'From',
++    to: 'To',
++    apply: 'Apply',
++    reset: 'Reset',
++    exportAll: 'Export all to PGN',
++    exportOne: 'Export game to PGN',
++    importTitle: 'Import PGN',
++    importHint: 'Paste PGN or choose a file',
++    import: 'Import',
++    importedCount: 'Games imported',
++    imported: 'Import',
++    empty: 'No games',
++    prev: 'Previous',
++    next: 'Next',
++    back: 'Back to history',
++    start: 'Start',
++    backMove: 'Previous move',
++    nextMove: 'Next move',
++    play: 'Play',
++    pause: 'Pause',
++    speed: 'Speed',
++    viewer: 'Game viewer',
++    plies: 'plies',
++  },
++  friends: {
++    title: 'Friends',
++    list: 'My friends',
++    search: 'Find players',
++    requests: 'Requests',
++    add: 'Add friend',
++    accept: 'Accept',
++    decline: 'Decline',
++    cancel: 'Cancel',
++    remove: 'Remove friend',
++    block: 'Block',
++    games: 'Games',
++    friendGames: 'Friend games',
++    empty: 'Nobody here',
++    online: 'Online',
++    offline: 'Offline',
++    inGame: 'In game',
++    incoming: 'Incoming',
++    outgoing: 'Outgoing',
++    invitations: 'Invitations',
++    inviteTitle: 'Invite a friend to play',
++    invite: 'Invite',
++    inviteSent: 'Invitation sent',
++    noInvitations: 'No invitations',
++    acceptInvite: 'Accept game',
++    declineInvite: 'Decline',
++    cancelInvite: 'Cancel',
++  },
++  profile: {
++    title: 'My profile',
++    public: 'Player profile',
++    country: 'Country',
++    games: 'Games',
++    wins: 'Wins',
++    losses: 'Losses',
++    draws: 'Draws',
++    edit: 'Edit profile',
++    save: 'Save',
++    saved: 'Saved',
++    notFound: 'Profile not found',
++    asWhite: 'As white',
++    asBlack: 'As black',
++    deleteAccount: 'Delete account',
++    deleteWarning:
++      'Account, sessions, friends and rooms will be deleted permanently. Games stay anonymized.',
++    password: 'Password',
++    deleteConfirm: 'Delete permanently',
++    deleteFailed: 'Wrong password or deletion failed',
++  },
++  admin: {
++    title: 'Administration',
++    forbidden: 'Administrator role required',
++    users: 'Users',
++    reason: 'Reason',
++    active: 'Active',
++    blocked: 'Blocked',
++    block: 'Block',
++    unblock: 'Unblock',
++    logout: 'Revoke sessions',
++    settings: 'System settings',
++    settingKeys: {
++      maxObservers: 'Max observers',
++      roomTtlMinutes: 'Room TTL, min',
++      notificationRetentionDays: 'Notification retention, days',
++      mailDailyLimit: 'Mails per day',
++    },
++    stats: 'Statistics',
++    registrations: 'Registrations',
++    audit: 'Audit log',
++    period: 'Period',
++    periodDays: (days: number) => `${days} days`,
++    customPeriod: 'Custom',
++    from: 'From',
++    to: 'To',
++  },
++  notifications: {
++    title: 'Notifications',
++    empty: 'No notifications yet',
++    read: 'Mark read',
++    readAll: 'Read all',
++    remove: 'Delete',
++    settings: 'Notification settings',
++    browser: 'Browser notifications',
++    browserEnable: 'Enable browser notifications',
++    browserOn: 'Browser notifications are enabled',
++    browserDenied: 'Browser notifications are blocked in browser settings',
++    newCount: (count: number) => `New notifications: ${count}`,
++    types: {
++      friend_request: 'Friend request',
++      friend_accept: 'Friend request accepted',
++      game_start: 'Game started',
++      draw: 'Draw offer',
++      takeback: 'Takeback request',
++      rematch: 'Rematch',
++      admin: 'Administrator',
++    },
++  },
+   privacy: {
+     title: 'Privacy policy',
+     updated: 'Version of November 13, 2026',
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -7,6 +7,8 @@ export const ru = {
+     username: 'Имя',
+     password: 'Пароль',
+     passwordRepeat: 'Пароль ещё раз',
++    showPassword: 'Показать пароль',
++    hidePassword: 'Скрыть пароль',
+     networkError: 'Сервер недоступен. Проверьте подключение.',
+     unknownError: 'Что-то пошло не так. Попробуйте ещё раз.',
+   },
+@@ -67,6 +69,11 @@ export const ru = {
+     logout: 'Выйти',
+     logoutAll: 'Выйти везде',
+     play: 'Играть',
++    history: 'История',
++    friends: 'Друзья',
++    profile: 'Профиль',
++    admin: 'Админка',
++    notifications: 'Уведомления',
+   },
+   sessions: {
+     title: 'Активные сессии',
+@@ -108,11 +115,20 @@ export const ru = {
+     connecting: 'Подключение к партии…',
+     check: 'Шах',
+     illegalMove: 'Этот ход недоступен',
++    premovePlanned: 'Ход запланирован',
++    premoveCancel: 'Отменить ход',
+     moves: 'Ходы',
++    notation: 'Нотация',
++    notationSan: 'SAN',
++    notationUci: 'UCI',
+     noMoves: 'Ходов пока нет',
+     flip: 'Перевернуть доску',
+     promotion: 'Превращение',
+     resign: 'Сдаться',
++    resignConfirm: 'Сдаться? Партия закончится поражением.',
++    drawConfirm: 'Предложить сопернику ничью?',
++    confirm: 'Подтвердить',
++    cancelAction: 'Отмена',
+     drawOffer: 'Предложить ничью',
+     takeback: 'Просить отмену хода',
+     drawAccept: 'Принять ничью',
+@@ -133,7 +149,6 @@ export const ru = {
+       timeout: 'Просрочка времени',
+       draw_agreement: 'Ничья по соглашению',
+       aborted: 'Партия отменена',
+-      abandonment: 'Уход игрока',
+       administrative: 'Решение администрации',
+       stalemate: 'Пат',
+       repetition: 'Троекратное повторение',
+@@ -141,6 +156,137 @@ export const ru = {
+       insufficient_material: 'Недостаточно материала',
+     },
+   },
++  history: {
++    title: 'История партий',
++    all: 'Все',
++    result: 'Результат',
++    win: 'Победа',
++    loss: 'Поражение',
++    draw: 'Ничья',
++    category: 'Категория',
++    color: 'Цвет',
++    opponent: 'Соперник',
++    from: 'С',
++    to: 'По',
++    apply: 'Применить',
++    reset: 'Сбросить',
++    exportAll: 'Экспорт всех в PGN',
++    exportOne: 'Экспорт партии в PGN',
++    importTitle: 'Импорт PGN',
++    importHint: 'Вставьте PGN или выберите файл',
++    import: 'Импортировать',
++    importedCount: 'Импортировано партий',
++    imported: 'Импорт',
++    empty: 'Партий нет',
++    prev: 'Назад',
++    next: 'Вперёд',
++    back: 'К истории',
++    start: 'В начало',
++    backMove: 'Предыдущий ход',
++    nextMove: 'Следующий ход',
++    play: 'Проиграть',
++    pause: 'Пауза',
++    speed: 'Скорость',
++    viewer: 'Просмотр партии',
++    plies: 'полуходов',
++  },
++  friends: {
++    title: 'Друзья',
++    list: 'Мои друзья',
++    search: 'Поиск игроков',
++    requests: 'Заявки',
++    add: 'Добавить в друзья',
++    accept: 'Принять',
++    decline: 'Отклонить',
++    cancel: 'Отменить',
++    remove: 'Удалить из друзей',
++    block: 'Заблокировать',
++    games: 'Партии',
++    friendGames: 'Партии друга',
++    empty: 'Никого нет',
++    online: 'В сети',
++    offline: 'Не в сети',
++    inGame: 'В игре',
++    incoming: 'Входящие',
++    outgoing: 'Исходящие',
++    invitations: 'Приглашения',
++    inviteTitle: 'Пригласить друга в игру',
++    invite: 'Пригласить',
++    inviteSent: 'Приглашение отправлено',
++    noInvitations: 'Приглашений нет',
++    acceptInvite: 'Принять игру',
++    declineInvite: 'Отклонить',
++    cancelInvite: 'Отменить',
++  },
++  profile: {
++    title: 'Мой профиль',
++    public: 'Профиль игрока',
++    country: 'Страна',
++    games: 'Партий',
++    wins: 'Побед',
++    losses: 'Поражений',
++    draws: 'Ничьих',
++    edit: 'Изменить профиль',
++    save: 'Сохранить',
++    saved: 'Сохранено',
++    notFound: 'Профиль не найден',
++    asWhite: 'Белыми',
++    asBlack: 'Чёрными',
++    deleteAccount: 'Удалить учётную запись',
++    deleteWarning:
++      'Учётная запись, сессии, друзья и комнаты будут удалены безвозвратно. Партии останутся обезличенными.',
++    password: 'Пароль',
++    deleteConfirm: 'Удалить навсегда',
++    deleteFailed: 'Неверный пароль или ошибка удаления',
++  },
++  admin: {
++    title: 'Администрирование',
++    forbidden: 'Раздел доступен только администратору',
++    users: 'Учётные записи',
++    reason: 'Причина',
++    active: 'Активна',
++    blocked: 'Заблокирована',
++    block: 'Заблокировать',
++    unblock: 'Разблокировать',
++    logout: 'Завершить сессии',
++    settings: 'Системные настройки',
++    settingKeys: {
++      maxObservers: 'Максимум наблюдателей',
++      roomTtlMinutes: 'Срок комнаты, мин',
++      notificationRetentionDays: 'Хранение уведомлений, сут',
++      mailDailyLimit: 'Писем в сутки',
++    },
++    stats: 'Статистика',
++    registrations: 'Регистраций',
++    audit: 'Журнал аудита',
++    period: 'Период',
++    periodDays: (days: number) => `${days} дней`,
++    customPeriod: 'Произвольный',
++    from: 'С',
++    to: 'По',
++  },
++  notifications: {
++    title: 'Уведомления',
++    empty: 'Уведомлений пока нет',
++    read: 'Прочитать',
++    readAll: 'Прочитать все',
++    remove: 'Удалить',
++    settings: 'Настройки уведомлений',
++    browser: 'Уведомления браузера',
++    browserEnable: 'Включить уведомления браузера',
++    browserOn: 'Уведомления браузера включены',
++    browserDenied: 'Уведомления браузера запрещены в настройках браузера',
++    newCount: (count: number) => `Новых уведомлений: ${count}`,
++    types: {
++      friend_request: 'Заявка в друзья',
++      friend_accept: 'Заявка принята',
++      game_start: 'Начало партии',
++      draw: 'Предложение ничьи',
++      takeback: 'Запрос отмены хода',
++      rematch: 'Реванш',
++      admin: 'Администратор',
++    },
++  },
+   privacy: {
+     title: 'Политика конфиденциальности',
+     updated: 'Редакция от 13 ноября 2026 года',
+```
+
+### `apps/client/src/shared/ui/PasswordField.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,42 @@
++import type { InputHTMLAttributes } from 'react';
++import { forwardRef, useState } from 'react';
++
++import { ru } from '@/shared/i18n';
++
++interface PasswordFieldProps extends InputHTMLAttributes<HTMLInputElement> {
++  label: string;
++  error?: string;
++}
++
++export const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
++  ({ label, error, id, ...input }, ref) => {
++    const [visible, setVisible] = useState(false);
++
++    return (
++      <label className="field" htmlFor={id}>
++        <span className="field__label">{label}</span>
++        <span className="field__password">
++          <input
++            ref={ref}
++            id={id}
++            className={`field__input${error ? ' field__input--invalid' : ''}`}
++            {...input}
++            type={visible ? 'text' : 'password'}
++          />
++          <button
++            className="field__toggle"
++            type="button"
++            aria-pressed={visible}
++            aria-label={visible ? ru.common.hidePassword : ru.common.showPassword}
++            onClick={() => setVisible((value) => !value)}
++          >
++            {visible ? ru.common.hidePassword : ru.common.showPassword}
++          </button>
++        </span>
++        {error && <span className="field__error">{error}</span>}
++      </label>
++    );
++  },
++);
++
++PasswordField.displayName = 'PasswordField';
+```
+
+### `apps/client/src/shared/ui/index.ts` — изменён
+
+```diff
+@@ -3,4 +3,5 @@ export * from './AuthCard';
+ export * from './Field';
+ export * from './LanguageToggle';
+ export * from './PageLoader';
++export * from './PasswordField';
+ export * from './ThemeToggle';
+```
+
+## 2026-11-29 — Raw SQL репозитории (параллельные, не подключены)
+
+Добавлены 11 новых репозиториев для всех 9 модулей: auth (user/session/email-token/email-outbox), room, game, history, friends, notifications, profile, admin. Каждый реализует доменный интерфейс и работает только через `$queryRaw`/`$executeRaw` (+ `Prisma.sql`, `$transaction` с raw-запросами). Старые репозитории, баррели, DI-модули и схема не тронуты; новые провайдеры не зарегистрированы. Тестов по заданию нет.
+
+Проверки: сервер 177/177, typecheck, сборка, lint — без ошибок.
+
+### `apps/server/src/admin/infrastructure/raw-admin.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,231 @@
++import { randomUUID } from 'node:crypto';
++
++import type { AdminSettingsDto, AdminStatsDto, AdminUserDto, AuditLogDto } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import type { AdminStatsPeriod, AdminUserFilter, IAdminRepository } from '@/admin/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type UserRow = {
++  id: string;
++  username: string;
++  role: string;
++  blockedReason: string | null;
++};
++
++type CountRow = { count: number };
++
++type GameRow = {
++  id: string;
++  whitePlayerId: string;
++  blackPlayerId: string | null;
++};
++
++type AuditRow = {
++  id: string;
++  actorId: string;
++  action: string;
++  targetId: string | null;
++  reason: string | null;
++  createdAt: Date;
++};
++
++type SettingRow = { key: string; value: number };
++
++@Injectable()
++export class RawAdminRepository implements IAdminRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async listUsers(
++    filter: AdminUserFilter,
++  ): Promise<{ items: AdminUserDto[]; total: number }> {
++    const conditions: Prisma.Sql[] = [];
++    if (filter.query) {
++      conditions.push(Prisma.sql`username_normalized LIKE ${`%${filter.query.toLowerCase()}%`}`);
++    }
++    if (filter.blocked !== undefined) {
++      conditions.push(
++        filter.blocked
++          ? Prisma.sql`blocked_reason IS NOT NULL`
++          : Prisma.sql`blocked_reason IS NULL`,
++      );
++    }
++    const where =
++      conditions.length > 0
++        ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
++        : Prisma.sql``;
++
++    const [rows, total] = await this.prisma.$transaction([
++      this.prisma.$queryRaw<UserRow[]>(Prisma.sql`
++        SELECT id, username, role, blocked_reason AS "blockedReason"
++        FROM users
++        ${where}
++        ORDER BY username_normalized ASC
++        LIMIT ${filter.limit} OFFSET ${(filter.page - 1) * filter.limit}
++      `),
++      this.prisma.$queryRaw<CountRow[]>(Prisma.sql`
++        SELECT COUNT(*)::int AS count FROM users ${where}
++      `),
++    ]);
++
++    return {
++      items: rows.map((row) => this.toUser(row)),
++      total: total[0]?.count ?? 0,
++    };
++  }
++
++  public async findUser(id: string): Promise<AdminUserDto | null> {
++    const rows = await this.prisma.$queryRaw<UserRow[]>`
++      SELECT id, username, role, blocked_reason AS "blockedReason"
++      FROM users
++      WHERE id = ${id}
++      LIMIT 1
++    `;
++    const row = rows[0];
++    return row ? this.toUser(row) : null;
++  }
++
++  public async setBlocked(id: string, reason: string | null, at: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE users SET blocked_reason = ${reason}, updated_at = ${at} WHERE id = ${id}
++    `;
++  }
++
++  public async revokeSessions(id: string, at: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE sessions SET revoked_at = ${at}
++      WHERE user_id = ${id} AND revoked_at IS NULL
++    `;
++  }
++
++  public async finishActiveGames(id: string, at: Date): Promise<string[]> {
++    const games = await this.prisma.$queryRaw<GameRow[]>`
++      SELECT id, white_player_id AS "whitePlayerId", black_player_id AS "blackPlayerId"
++      FROM games
++      WHERE status = 'in_progress'
++        AND (white_player_id = ${id} OR black_player_id = ${id})
++    `;
++
++    const opponents: string[] = [];
++    for (const game of games) {
++      const opponent = game.whitePlayerId === id ? game.blackPlayerId : game.whitePlayerId;
++      if (opponent) opponents.push(opponent);
++      await this.prisma.$executeRaw`
++        UPDATE games
++        SET status = 'finished', winner = ${opponent ?? null},
++            reason = 'administrative', finished_at = ${at}
++        WHERE id = ${game.id}
++      `;
++    }
++    return opponents;
++  }
++
++  public async removeRooms(id: string): Promise<void> {
++    await this.prisma.$executeRaw`
++      DELETE FROM rooms
++      WHERE creator_id = ${id} OR white_player_id = ${id} OR black_player_id = ${id}
++    `;
++  }
++
++  public async removeFriendships(id: string): Promise<void> {
++    await this.prisma.$transaction([
++      this.prisma.$executeRaw`
++        DELETE FROM friendships WHERE user_id = ${id} OR friend_id = ${id}
++      `,
++      this.prisma.$executeRaw`
++        DELETE FROM friend_requests WHERE requester_id = ${id} OR addressee_id = ${id}
++      `,
++    ]);
++  }
++
++  public async writeAudit(
++    actorId: string,
++    action: string,
++    targetId: string,
++    reason: string,
++  ): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO audit_logs (id, actor_id, action, target_id, reason)
++      VALUES (${randomUUID()}, ${actorId}, ${action}, ${targetId}, ${reason})
++    `;
++  }
++
++  public async listAudit(page: number, limit: number): Promise<AuditLogDto[]> {
++    const rows = await this.prisma.$queryRaw<AuditRow[]>`
++      SELECT id, actor_id AS "actorId", action, target_id AS "targetId", reason,
++             created_at AS "createdAt"
++      FROM audit_logs
++      ORDER BY created_at DESC
++      LIMIT ${limit} OFFSET ${(page - 1) * limit}
++    `;
++    return rows.map((row) => ({
++      id: row.id,
++      actorId: row.actorId,
++      action: row.action,
++      targetId: row.targetId ?? undefined,
++      reason: row.reason ?? undefined,
++      createdAt: row.createdAt.toISOString(),
++    }));
++  }
++
++  public async getSettings(): Promise<AdminSettingsDto> {
++    const rows = await this.prisma.$queryRaw<SettingRow[]>`
++      SELECT key, value FROM system_settings
++    `;
++    const values: Record<string, number> = Object.fromEntries(
++      rows.map((row) => [row.key, row.value]),
++    );
++    return {
++      maxObservers: values.maxObservers ?? 20,
++      roomTtlMinutes: values.roomTtlMinutes ?? 30,
++      notificationRetentionDays: values.notificationRetentionDays ?? 30,
++      mailDailyLimit: values.mailDailyLimit ?? 300,
++    };
++  }
++
++  public async setSetting(key: keyof AdminSettingsDto, value: number): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO system_settings (key, value, updated_at)
++      VALUES (${key}, ${value}, NOW())
++      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
++    `;
++  }
++
++  public async stats(period: AdminStatsPeriod): Promise<AdminStatsDto> {
++    const { from, to } =
++      'days' in period
++        ? { from: new Date(Date.now() - period.days * 24 * 60 * 60 * 1000), to: new Date() }
++        : period;
++
++    const [registrations, games, blocked] = await this.prisma.$transaction([
++      this.prisma.$queryRaw<CountRow[]>`
++        SELECT COUNT(*)::int AS count FROM users
++        WHERE created_at >= ${from} AND created_at <= ${to}
++      `,
++      this.prisma.$queryRaw<CountRow[]>`
++        SELECT COUNT(*)::int AS count FROM games
++        WHERE started_at >= ${from} AND started_at <= ${to}
++      `,
++      this.prisma.$queryRaw<CountRow[]>`
++        SELECT COUNT(*)::int AS count FROM users WHERE blocked_reason IS NOT NULL
++      `,
++    ]);
++
++    return {
++      registrations: registrations[0]?.count ?? 0,
++      games: games[0]?.count ?? 0,
++      blocked: blocked[0]?.count ?? 0,
++    };
++  }
++
++  private toUser(row: UserRow): AdminUserDto {
++    return {
++      id: row.id,
++      username: row.username,
++      role: row.role === 'admin' ? 'admin' : 'player',
++      blockedReason: row.blockedReason ?? undefined,
++      active: !row.blockedReason,
++    };
++  }
++}
+```
+
+### `apps/server/src/auth/infrastructure/repositories/raw-email-outbox.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,76 @@
++import { Injectable } from '@nestjs/common';
++
++import { EmailMessage, EmailOutboxRecord, IEmailOutboxRepository } from '@/auth/application';
++import { EMAIL_MAX_ATTEMPTS } from '@/auth/application/auth.constants';
++import { PrismaService } from '@/shared/infrastructure';
++
++interface EmailOutboxRow {
++  id: string;
++  to: string;
++  kind: string;
++  subject: string;
++  body: string;
++  attempts: number;
++  next_attempt_at: Date;
++}
++
++@Injectable()
++export class RawEmailOutboxRepository implements IEmailOutboxRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async enqueue(message: EmailMessage): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO email_outbox ("to", kind, subject, body)
++      VALUES (${message.to}, ${message.kind}, ${message.subject}, ${message.body})
++    `;
++  }
++
++  public async findDue(at: Date, limit: number): Promise<EmailOutboxRecord[]> {
++    const rows = await this.prisma.$queryRaw<EmailOutboxRow[]>`
++      SELECT id, "to", kind, subject, body, attempts, next_attempt_at
++      FROM email_outbox
++      WHERE sent_at IS NULL
++        AND attempts < ${EMAIL_MAX_ATTEMPTS}
++        AND next_attempt_at <= ${at}
++      ORDER BY created_at ASC
++      LIMIT ${limit}
++    `;
++
++    return rows.map((record) => ({
++      id: record.id,
++      to: record.to,
++      kind: record.kind,
++      subject: record.subject,
++      body: record.body,
++      attempts: record.attempts,
++      nextAttemptAt: record.next_attempt_at,
++    }));
++  }
++
++  public async countSentSince(to: string, since: Date): Promise<number> {
++    const rows = await this.prisma.$queryRaw<{ count: number }[]>`
++      SELECT COUNT(*)::int AS count FROM email_outbox WHERE "to" = ${to} AND sent_at >= ${since}
++    `;
++    return rows[0].count;
++  }
++
++  public async markSent(id: string, at: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE email_outbox SET sent_at = ${at}, error = NULL WHERE id = ${id}
++    `;
++  }
++
++  public async markFailed(id: string, error: string, nextAttemptAt?: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE email_outbox
++      SET error = ${error}, attempts = attempts + 1, next_attempt_at = ${nextAttemptAt ?? new Date()}
++      WHERE id = ${id}
++    `;
++  }
++
++  public async postpone(id: string, nextAttemptAt: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE email_outbox SET next_attempt_at = ${nextAttemptAt} WHERE id = ${id}
++    `;
++  }
++}
+```
+
+### `apps/server/src/auth/infrastructure/repositories/raw-email-token.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,66 @@
++import { Injectable } from '@nestjs/common';
++
++import { EmailTokenKind, EmailTokenRecord, IEmailTokenRepository } from '@/auth/application';
++import { PrismaService } from '@/shared/infrastructure';
++
++interface EmailTokenRow {
++  id: string;
++  user_id: string;
++  kind: string;
++  token_hash: string;
++  expires_at: Date;
++  consumed_at: Date | null;
++}
++
++@Injectable()
++export class RawEmailTokenRepository implements IEmailTokenRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async create(record: Omit<EmailTokenRecord, 'consumedAt'>): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO email_tokens (id, user_id, kind, token_hash, expires_at)
++      VALUES (${record.id}, ${record.userId}, ${record.kind}, ${record.tokenHash}, ${record.expiresAt})
++    `;
++  }
++
++  public async findValid(
++    tokenHash: string,
++    kind: EmailTokenKind,
++  ): Promise<EmailTokenRecord | null> {
++    const rows = await this.prisma.$queryRaw<EmailTokenRow[]>`
++      SELECT id, user_id, kind, token_hash, expires_at, consumed_at
++      FROM email_tokens
++      WHERE token_hash = ${tokenHash}
++        AND kind = ${kind}
++        AND consumed_at IS NULL
++        AND expires_at > ${new Date()}
++      LIMIT 1
++    `;
++
++    if (!rows[0]) {
++      return null;
++    }
++
++    return {
++      id: rows[0].id,
++      userId: rows[0].user_id,
++      kind: rows[0].kind as EmailTokenKind,
++      tokenHash: rows[0].token_hash,
++      expiresAt: rows[0].expires_at,
++      consumedAt: rows[0].consumed_at ?? undefined,
++    };
++  }
++
++  public async consume(id: string, at: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE email_tokens SET consumed_at = ${at} WHERE id = ${id}
++    `;
++  }
++
++  public async invalidate(userId: string, kind: EmailTokenKind, at: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE email_tokens SET consumed_at = ${at}
++      WHERE user_id = ${userId} AND kind = ${kind} AND consumed_at IS NULL
++    `;
++  }
++}
+```
+
+### `apps/server/src/auth/infrastructure/repositories/raw-session.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,98 @@
++import { Injectable } from '@nestjs/common';
++
++import { ISessionRepository, Session } from '@/auth/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++interface SessionRow {
++  id: string;
++  user_id: string;
++  family_id: string;
++  refresh_token_hash: string;
++  user_agent: string | null;
++  ip: string | null;
++  created_at: Date;
++  last_used_at: Date;
++  used_at: Date | null;
++  revoked_at: Date | null;
++  expires_at: Date;
++}
++
++@Injectable()
++export class RawSessionRepository implements ISessionRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findById(id: string): Promise<Session | null> {
++    const rows = await this.prisma.$queryRaw<SessionRow[]>`
++      SELECT * FROM sessions WHERE id = ${id}
++    `;
++    return rows[0] ? this.toDomain(rows[0]) : null;
++  }
++
++  public async findActiveByUserId(userId: string): Promise<Session[]> {
++    const rows = await this.prisma.$queryRaw<SessionRow[]>`
++      SELECT * FROM sessions
++      WHERE user_id = ${userId}
++        AND revoked_at IS NULL
++        AND used_at IS NULL
++        AND expires_at > ${new Date()}
++      ORDER BY created_at DESC
++    `;
++
++    return rows.map((record) => this.toDomain(record));
++  }
++
++  public async save(session: Session): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO sessions (
++        id, user_id, family_id, refresh_token_hash, user_agent, ip,
++        created_at, last_used_at, used_at, revoked_at, expires_at
++      ) VALUES (
++        ${session.id}, ${session.userId}, ${session.familyId}, ${session.refreshTokenHash},
++        ${session.userAgent ?? null}, ${session.ip ?? null},
++        ${session.createdAt}, ${session.lastUsedAt}, ${session.usedAt ?? null},
++        ${session.revokedAt ?? null}, ${session.expiresAt}
++      )
++      ON CONFLICT (id) DO UPDATE SET
++        last_used_at = EXCLUDED.last_used_at,
++        used_at = EXCLUDED.used_at,
++        revoked_at = EXCLUDED.revoked_at
++    `;
++  }
++
++  public async consume(id: string, at: Date): Promise<boolean> {
++    const affected = await this.prisma.$executeRaw`
++      UPDATE sessions SET used_at = ${at}, last_used_at = ${at}
++      WHERE id = ${id} AND used_at IS NULL AND revoked_at IS NULL
++    `;
++    return affected === 1;
++  }
++
++  public async revokeFamily(familyId: string, at: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE sessions SET revoked_at = ${at}
++      WHERE family_id = ${familyId} AND revoked_at IS NULL
++    `;
++  }
++
++  public async revokeAllForUser(userId: string, at: Date): Promise<void> {
++    await this.prisma.$executeRaw`
++      UPDATE sessions SET revoked_at = ${at}
++      WHERE user_id = ${userId} AND revoked_at IS NULL
++    `;
++  }
++
++  private toDomain(record: SessionRow): Session {
++    return Session.restore(record.id, {
++      userId: record.user_id,
++      familyId: record.family_id,
++      refreshTokenHash: record.refresh_token_hash,
++      userAgent: record.user_agent ?? undefined,
++      ip: record.ip ?? undefined,
++      createdAt: record.created_at,
++      lastUsedAt: record.last_used_at,
++      usedAt: record.used_at ?? undefined,
++      revokedAt: record.revoked_at ?? undefined,
++      expiresAt: record.expires_at,
++    });
++  }
++}
+```
+
+### `apps/server/src/auth/infrastructure/repositories/raw-user.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,166 @@
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import { IUserRepository, User, UserId } from '@/auth/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++const DELETED_PLAYER_NAME = 'Удалённый игрок';
++
++interface UserRow {
++  id: string;
++  email: string;
++  username: string;
++  username_normalized: string;
++  password_hash: string;
++  role: string;
++  country_code: string | null;
++  consent_at: Date;
++  email_verified_at: Date | null;
++  blocked_reason: string | null;
++  created_at: Date;
++  updated_at: Date;
++}
++
++interface GameRow {
++  id: string;
++  white_player_id: string;
++  status: string;
++}
++
++@Injectable()
++export class RawUserRepository implements IUserRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findById(id: UserId): Promise<User | null> {
++    const rows = await this.prisma.$queryRaw<UserRow[]>`
++      SELECT * FROM users WHERE id = ${id.value}
++    `;
++    return rows[0] ? this.toDomain(rows[0]) : null;
++  }
++
++  public async findByEmail(email: string): Promise<User | null> {
++    const rows = await this.prisma.$queryRaw<UserRow[]>`
++      SELECT * FROM users WHERE email = ${User.normalizeEmail(email)}
++    `;
++    return rows[0] ? this.toDomain(rows[0]) : null;
++  }
++
++  public async findByUsernameNormalized(username: string): Promise<User | null> {
++    const rows = await this.prisma.$queryRaw<UserRow[]>`
++      SELECT * FROM users WHERE username_normalized = ${User.normalizeUsername(username)}
++    `;
++    return rows[0] ? this.toDomain(rows[0]) : null;
++  }
++
++  public async save(user: User): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO users (
++        id, email, username, username_normalized, password_hash, role, country_code,
++        consent_at, email_verified_at, blocked_reason, created_at, updated_at
++      ) VALUES (
++        ${user.id}, ${user.email}, ${user.username}, ${user.usernameNormalized},
++        ${user.password}, ${user.role}, ${user.countryCode ?? null},
++        ${user.consentAt}, ${user.emailVerifiedAt ?? null}, ${user.blockedReason ?? null},
++        ${user.created_at}, ${user.updated_at}
++      )
++      ON CONFLICT (id) DO UPDATE SET
++        email = EXCLUDED.email,
++        username = EXCLUDED.username,
++        username_normalized = EXCLUDED.username_normalized,
++        password_hash = EXCLUDED.password_hash,
++        role = EXCLUDED.role,
++        country_code = EXCLUDED.country_code,
++        email_verified_at = EXCLUDED.email_verified_at,
++        blocked_reason = EXCLUDED.blocked_reason,
++        updated_at = EXCLUDED.updated_at
++    `;
++  }
++
++  public async deleteAccount(userId: UserId, email: string): Promise<void> {
++    const id = userId.value;
++    const now = new Date();
++    const games = await this.prisma.$queryRaw<GameRow[]>`
++      SELECT id, white_player_id, status
++      FROM games
++      WHERE white_player_id = ${id} OR black_player_id = ${id}
++    `;
++
++    const gameUpdates = games.map((game) => {
++      const asWhite = game.white_player_id === id;
++      const finish =
++        game.status === 'in_progress'
++          ? Prisma.sql`, status = 'finished', winner = ${asWhite ? 'b' : 'w'}, reason = 'resignation', finished_at = ${now}`
++          : Prisma.empty;
++      const nameColumn = asWhite ? Prisma.sql`white_name` : Prisma.sql`black_name`;
++      return this.prisma.$executeRaw(Prisma.sql`
++        UPDATE games SET ${nameColumn} = ${DELETED_PLAYER_NAME}${finish} WHERE id = ${game.id}
++      `);
++    });
++
++    await this.prisma.$transaction([
++      this.prisma.$executeRaw`DELETE FROM sessions WHERE user_id = ${id}`,
++      ...gameUpdates,
++      this.prisma.$executeRaw`
++        DELETE FROM rooms
++        WHERE creator_id = ${id} OR white_player_id = ${id} OR black_player_id = ${id}
++          OR ${id} = ANY(observers)
++      `,
++      this.prisma.$executeRaw`
++        DELETE FROM friend_invitations WHERE inviter_id = ${id} OR invitee_id = ${id}
++      `,
++      this.prisma.$executeRaw`
++        DELETE FROM friend_requests WHERE requester_id = ${id} OR addressee_id = ${id}
++      `,
++      this.prisma.$executeRaw`
++        DELETE FROM friendships WHERE user_id = ${id} OR friend_id = ${id}
++      `,
++      this.prisma.$executeRaw`
++        DELETE FROM blocks WHERE user_id = ${id} OR blocked_id = ${id}
++      `,
++      this.prisma.$executeRaw`DELETE FROM email_tokens WHERE user_id = ${id}`,
++      this.prisma.$executeRaw`DELETE FROM email_outbox WHERE "to" = ${email}`,
++      this.prisma.$executeRaw`DELETE FROM users WHERE id = ${id}`,
++    ]);
++  }
++
++  public async deleteExpiredUnverified(before: Date): Promise<number> {
++    const expired = await this.prisma.$queryRaw<{ id: string }[]>`
++      SELECT id FROM users WHERE email_verified_at IS NULL AND created_at < ${before}
++    `;
++
++    if (expired.length === 0) {
++      return 0;
++    }
++
++    const ids = expired.map((user) => user.id);
++    await this.prisma.$transaction([
++      this.prisma.$executeRaw(Prisma.sql`
++        DELETE FROM sessions WHERE user_id IN (${Prisma.join(ids)})
++      `),
++      this.prisma.$executeRaw(Prisma.sql`
++        DELETE FROM email_tokens WHERE user_id IN (${Prisma.join(ids)})
++      `),
++      this.prisma.$executeRaw(Prisma.sql`
++        DELETE FROM users WHERE id IN (${Prisma.join(ids)})
++      `),
++    ]);
++
++    return ids.length;
++  }
++
++  private toDomain(record: UserRow): User {
++    return User.restore(UserId.create(record.id), {
++      email: record.email,
++      username: record.username,
++      usernameNormalized: record.username_normalized,
++      passwordHash: record.password_hash,
++      role: record.role === 'admin' ? 'admin' : 'player',
++      countryCode: record.country_code ?? undefined,
++      consentAt: record.consent_at,
++      emailVerifiedAt: record.email_verified_at ?? undefined,
++      blockedReason: record.blocked_reason ?? undefined,
++      created_at: record.created_at,
++      updated_at: record.updated_at,
++    });
++  }
++}
+```
+
+### `apps/server/src/friends/infrastructure/raw-friend.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,267 @@
++import type {
++  Color,
++  FriendInvitationStatus,
++  FriendRequestStatus,
++} from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import type { InvitationDirection, RequestDirection } from '@/friends/domain';
++import {
++  FriendInvitation,
++  FriendRequest,
++  IFriendRepository,
++} from '@/friends/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type RequestRow = {
++  id: string;
++  requesterId: string;
++  addresseeId: string;
++  status: string;
++  createdAt: Date;
++  respondedAt: Date | null;
++};
++
++type InvitationRow = {
++  id: string;
++  inviterId: string;
++  inviteeId: string;
++  color: string;
++  timeControlMinutes: number | null;
++  timeControlIncrementSeconds: number | null;
++  status: string;
++  createdAt: Date;
++  expiresAt: Date;
++};
++
++type CountRow = { count: number };
++
++@Injectable()
++export class RawFriendRepository implements IFriendRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findRequestById(id: string): Promise<FriendRequest | null> {
++    const rows = await this.prisma.$queryRaw<RequestRow[]>`
++      SELECT id, requester_id AS "requesterId", addressee_id AS "addresseeId", status,
++             created_at AS "createdAt", responded_at AS "respondedAt"
++      FROM friend_requests
++      WHERE id = ${id}
++      LIMIT 1
++    `;
++    const row = rows[0];
++    return row ? this.toEntity(row) : null;
++  }
++
++  public async findRequestBetween(
++    requesterId: string,
++    addresseeId: string,
++  ): Promise<FriendRequest | null> {
++    const rows = await this.prisma.$queryRaw<RequestRow[]>`
++      SELECT id, requester_id AS "requesterId", addressee_id AS "addresseeId", status,
++             created_at AS "createdAt", responded_at AS "respondedAt"
++      FROM friend_requests
++      WHERE requester_id = ${requesterId} AND addressee_id = ${addresseeId}
++      LIMIT 1
++    `;
++    const row = rows[0];
++    return row ? this.toEntity(row) : null;
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequest[]> {
++    const column =
++      direction === 'incoming' ? Prisma.sql`addressee_id` : Prisma.sql`requester_id`;
++    const rows = await this.prisma.$queryRaw<RequestRow[]>(Prisma.sql`
++      SELECT id, requester_id AS "requesterId", addressee_id AS "addresseeId", status,
++             created_at AS "createdAt", responded_at AS "respondedAt"
++      FROM friend_requests
++      WHERE status = 'pending' AND ${column} = ${userId}
++      ORDER BY created_at DESC
++    `);
++    return rows.map((row) => this.toEntity(row));
++  }
++
++  public async countOutgoing(userId: string): Promise<number> {
++    const rows = await this.prisma.$queryRaw<CountRow[]>`
++      SELECT COUNT(*)::int AS count
++      FROM friend_requests
++      WHERE requester_id = ${userId} AND status = 'pending'
++    `;
++    return rows[0]?.count ?? 0;
++  }
++
++  public async saveRequest(request: FriendRequest): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO friend_requests (id, requester_id, addressee_id, status, created_at, responded_at)
++      VALUES (${request.id}, ${request.requesterId}, ${request.addresseeId}, ${request.status},
++              ${request.createdAt}, ${request.respondedAt ?? null})
++      ON CONFLICT (requester_id, addressee_id)
++      DO UPDATE SET status = EXCLUDED.status, responded_at = EXCLUDED.responded_at
++    `;
++  }
++
++  public async areFriends(userId: string, friendId: string): Promise<boolean> {
++    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
++      SELECT id FROM friendships
++      WHERE user_id = ${userId} AND friend_id = ${friendId}
++      LIMIT 1
++    `;
++    return rows.length > 0;
++  }
++
++  public async listFriendIds(userId: string): Promise<string[]> {
++    const rows = await this.prisma.$queryRaw<{ friendId: string }[]>`
++      SELECT friend_id AS "friendId" FROM friendships WHERE user_id = ${userId}
++    `;
++    return rows.map((row) => row.friendId);
++  }
++
++  public async addFriendship(userId: string, friendId: string): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO friendships (user_id, friend_id)
++      VALUES (${userId}, ${friendId})
++      ON CONFLICT (user_id, friend_id) DO NOTHING
++    `;
++  }
++
++  public async removeFriendship(userId: string, friendId: string): Promise<void> {
++    await this.prisma.$executeRaw`
++      DELETE FROM friendships WHERE user_id = ${userId} AND friend_id = ${friendId}
++    `;
++  }
++
++  public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {
++    await this.prisma.$executeRaw`
++      DELETE FROM friend_requests
++      WHERE (requester_id = ${userId} AND addressee_id = ${otherId})
++         OR (requester_id = ${otherId} AND addressee_id = ${userId})
++    `;
++  }
++
++  public async isBlocked(userId: string, blockedId: string): Promise<boolean> {
++    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
++      SELECT id FROM blocks
++      WHERE user_id = ${userId} AND blocked_id = ${blockedId}
++      LIMIT 1
++    `;
++    return rows.length > 0;
++  }
++
++  public async listBlockedIds(userId: string): Promise<string[]> {
++    const rows = await this.prisma.$queryRaw<{ blockedId: string }[]>`
++      SELECT blocked_id AS "blockedId" FROM blocks WHERE user_id = ${userId}
++    `;
++    return rows.map((row) => row.blockedId);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO blocks (user_id, blocked_id)
++      VALUES (${userId}, ${blockedId})
++      ON CONFLICT (user_id, blocked_id) DO NOTHING
++    `;
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    await this.prisma.$executeRaw`
++      DELETE FROM blocks WHERE user_id = ${userId} AND blocked_id = ${blockedId}
++    `;
++  }
++
++  public async findInvitationById(id: string): Promise<FriendInvitation | null> {
++    const rows = await this.prisma.$queryRaw<InvitationRow[]>`
++      SELECT id, inviter_id AS "inviterId", invitee_id AS "inviteeId", color,
++             time_control_minutes AS "timeControlMinutes",
++             time_control_increment_seconds AS "timeControlIncrementSeconds",
++             status, created_at AS "createdAt", expires_at AS "expiresAt"
++      FROM friend_invitations
++      WHERE id = ${id}
++      LIMIT 1
++    `;
++    const row = rows[0];
++    return row ? this.toInvitationEntity(row) : null;
++  }
++
++  public async findInvitationBetween(
++    inviterId: string,
++    inviteeId: string,
++  ): Promise<FriendInvitation | null> {
++    const rows = await this.prisma.$queryRaw<InvitationRow[]>`
++      SELECT id, inviter_id AS "inviterId", invitee_id AS "inviteeId", color,
++             time_control_minutes AS "timeControlMinutes",
++             time_control_increment_seconds AS "timeControlIncrementSeconds",
++             status, created_at AS "createdAt", expires_at AS "expiresAt"
++      FROM friend_invitations
++      WHERE inviter_id = ${inviterId} AND invitee_id = ${inviteeId}
++      LIMIT 1
++    `;
++    const row = rows[0];
++    return row ? this.toInvitationEntity(row) : null;
++  }
++
++  public async listInvitations(
++    userId: string,
++    direction: InvitationDirection,
++  ): Promise<FriendInvitation[]> {
++    const column =
++      direction === 'incoming' ? Prisma.sql`invitee_id` : Prisma.sql`inviter_id`;
++    const rows = await this.prisma.$queryRaw<InvitationRow[]>(Prisma.sql`
++      SELECT id, inviter_id AS "inviterId", invitee_id AS "inviteeId", color,
++             time_control_minutes AS "timeControlMinutes",
++             time_control_increment_seconds AS "timeControlIncrementSeconds",
++             status, created_at AS "createdAt", expires_at AS "expiresAt"
++      FROM friend_invitations
++      WHERE status = 'pending' AND expires_at > ${new Date()} AND ${column} = ${userId}
++      ORDER BY created_at DESC
++    `);
++    return rows.map((row) => this.toInvitationEntity(row));
++  }
++
++  public async saveInvitation(invitation: FriendInvitation): Promise<void> {
++    await this.prisma.$executeRaw`
++      INSERT INTO friend_invitations (id, inviter_id, invitee_id, color,
++                                      time_control_minutes, time_control_increment_seconds,
++                                      status, created_at, expires_at)
++      VALUES (${invitation.id}, ${invitation.inviterId}, ${invitation.inviteeId},
++              ${invitation.color}, ${invitation.timeControl?.minutes ?? null},
++              ${invitation.timeControl?.incrementSeconds ?? null},
++              ${invitation.status}, ${invitation.createdAt}, ${invitation.expiresAt})
++      ON CONFLICT (inviter_id, invitee_id)
++      DO UPDATE SET status = EXCLUDED.status
++    `;
++  }
++
++  public async deleteInvitationsBetween(userId: string, otherId: string): Promise<void> {
++    await this.prisma.$executeRaw`
++      DELETE FROM friend_invitations
++      WHERE (inviter_id = ${userId} AND invitee_id = ${otherId})
++         OR (inviter_id = ${otherId} AND invitee_id = ${userId})
++    `;
++  }
++
++  private toInvitationEntity(row: InvitationRow): FriendInvitation {
++    return FriendInvitation.restore(row.id, {
++      inviterId: row.inviterId,
++      inviteeId: row.inviteeId,
++      color: row.color as Color,
++      timeControlMinutes: row.timeControlMinutes ?? undefined,
++      timeControlIncrementSeconds: row.timeControlIncrementSeconds ?? undefined,
++      status: row.status as FriendInvitationStatus,
++      createdAt: row.createdAt,
++      expiresAt: row.expiresAt,
++    });
++  }
++
++  private toEntity(row: RequestRow): FriendRequest {
++    return FriendRequest.restore(row.id, {
++      requesterId: row.requesterId,
++      addresseeId: row.addresseeId,
++      status: row.status as FriendRequestStatus,
++      createdAt: row.createdAt,
++      respondedAt: row.respondedAt ?? undefined,
++    });
++  }
++}
+```
+
+### `apps/server/src/game/infrastructure/raw-game.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,243 @@
++import { Color, GameStatus, MoveDto, Reason, Winner } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import {
++  DrawOffer,
++  FenString,
++  Game,
++  GameId,
++  IGameRepository,
++  Move,
++  Player,
++  TakebackRequest,
++  TimeControl,
++} from '@/game/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++interface GameRow {
++  id: string;
++  white_player_id: string;
++  white_player_time_ms: number | null;
++  black_player_id: string | null;
++  black_player_time_ms: number | null;
++  fen: string;
++  status: string;
++  turn: string;
++  moves: unknown;
++  winner: string | null;
++  reason: string | null;
++  time_control_minutes: number | null;
++  time_control_increment_seconds: number | null;
++  last_move_at: Date | null;
++  draw_offer_by: string | null;
++  draw_offer_player_moves: number | null;
++  last_draw_offer_by: string | null;
++  last_draw_offer_player_moves: number | null;
++  takeback_by: string | null;
++  takeback_plies: number | null;
++  processed_message_ids: string[];
++  started_at: Date | null;
++  finished_at: Date | null;
++}
++
++@Injectable()
++export class RawGameRepository implements IGameRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findById(id: GameId): Promise<Game | null> {
++    const rows = await this.prisma.$queryRaw<GameRow[]>(Prisma.sql`
++      SELECT
++        id,
++        white_player_id,
++        white_player_time_ms,
++        black_player_id,
++        black_player_time_ms,
++        fen,
++        status,
++        turn,
++        moves,
++        winner,
++        reason,
++        time_control_minutes,
++        time_control_increment_seconds,
++        last_move_at,
++        draw_offer_by,
++        draw_offer_player_moves,
++        last_draw_offer_by,
++        last_draw_offer_player_moves,
++        takeback_by,
++        takeback_plies,
++        processed_message_ids,
++        started_at,
++        finished_at
++      FROM games
++      WHERE id = ${id.value}
++    `);
++
++    const record = rows[0];
++    if (!record) {
++      return null;
++    }
++
++    const rawMoves = Array.isArray(record.moves) ? (record.moves as MoveDto[]) : [];
++    const moves = rawMoves.map((move) => Move.create(move));
++
++    const whitePlayer = Player.create(
++      record.white_player_id,
++      'w',
++      record.white_player_time_ms ?? undefined,
++      moves.length >= 1,
++    );
++
++    const blackPlayer = record.black_player_id
++      ? Player.create(
++          record.black_player_id,
++          'b',
++          record.black_player_time_ms ?? undefined,
++          moves.length >= 2,
++        )
++      : undefined;
++
++    return Game.restore(GameId.create(record.id), {
++      whitePlayer,
++      blackPlayer,
++      fen: FenString.create(record.fen),
++      status: record.status as GameStatus,
++      turn: record.turn as Color,
++      moves,
++      winner: (record.winner as Winner) ?? null,
++      reason: (record.reason as Reason) ?? undefined,
++      timeControl: this.restoreTimeControl(record),
++      lastMoveAt: record.last_move_at ?? record.started_at ?? undefined,
++      drawOffer: this.restoreDrawOffer(record.draw_offer_by, record.draw_offer_player_moves),
++      lastDrawOffer: this.restoreDrawOffer(
++        record.last_draw_offer_by,
++        record.last_draw_offer_player_moves,
++      ),
++      takebackRequest: this.restoreTakebackRequest(record.takeback_by, record.takeback_plies),
++      processedMessageIds: record.processed_message_ids,
++      startedAt: record.started_at ?? undefined,
++      finishedAt: record.finished_at ?? undefined,
++    });
++  }
++
++  public async save(game: Game): Promise<void> {
++    const moves = game.moves.map((move) => ({
++      halfmove: move.halfmove,
++      from: move.from,
++      to: move.to,
++      promotion: move.promotion,
++      san: move.san,
++      uci: move.uci,
++      fenAfter: move.fenAfter,
++      whiteTimeMs: move.whiteTimeMs,
++      blackTimeMs: move.blackTimeMs,
++    }));
++
++    await this.prisma.$executeRaw(Prisma.sql`
++      INSERT INTO games (
++        id,
++        white_player_id,
++        white_player_time_ms,
++        black_player_id,
++        black_player_time_ms,
++        fen,
++        status,
++        turn,
++        moves,
++        winner,
++        reason,
++        time_control_minutes,
++        time_control_increment_seconds,
++        last_move_at,
++        draw_offer_by,
++        draw_offer_player_moves,
++        last_draw_offer_by,
++        last_draw_offer_player_moves,
++        takeback_by,
++        takeback_plies,
++        processed_message_ids,
++        started_at,
++        finished_at
++      ) VALUES (
++        ${game.id},
++        ${game.whitePlayer.userId},
++        ${game.whitePlayer.timeRemainingMs ?? null},
++        ${game.blackPlayer?.userId ?? null},
++        ${game.blackPlayer?.timeRemainingMs ?? null},
++        ${game.fen.value},
++        ${game.status},
++        ${game.turn},
++        ${JSON.stringify(moves)}::jsonb,
++        ${game.winner ?? null},
++        ${game.reason ?? null},
++        ${game.timeControl?.minutes ?? null},
++        ${game.timeControl?.incrementSeconds ?? null},
++        ${game.lastMoveAt ?? null},
++        ${game.drawOffer?.by ?? null},
++        ${game.drawOffer?.playerMoves ?? null},
++        ${game.lastDrawOffer?.by ?? null},
++        ${game.lastDrawOffer?.playerMoves ?? null},
++        ${game.takebackRequest?.by ?? null},
++        ${game.takebackRequest?.plies ?? null},
++        ${game.processedMessageIds},
++        ${game.startedAt ?? null},
++        ${game.finishedAt ?? null}
++      )
++      ON CONFLICT (id) DO UPDATE SET
++        white_player_id = EXCLUDED.white_player_id,
++        white_player_time_ms = EXCLUDED.white_player_time_ms,
++        black_player_id = EXCLUDED.black_player_id,
++        black_player_time_ms = EXCLUDED.black_player_time_ms,
++        fen = EXCLUDED.fen,
++        status = EXCLUDED.status,
++        turn = EXCLUDED.turn,
++        moves = EXCLUDED.moves,
++        winner = EXCLUDED.winner,
++        reason = EXCLUDED.reason,
++        time_control_minutes = EXCLUDED.time_control_minutes,
++        time_control_increment_seconds = EXCLUDED.time_control_increment_seconds,
++        last_move_at = EXCLUDED.last_move_at,
++        draw_offer_by = EXCLUDED.draw_offer_by,
++        draw_offer_player_moves = EXCLUDED.draw_offer_player_moves,
++        last_draw_offer_by = EXCLUDED.last_draw_offer_by,
++        last_draw_offer_player_moves = EXCLUDED.last_draw_offer_player_moves,
++        takeback_by = EXCLUDED.takeback_by,
++        takeback_plies = EXCLUDED.takeback_plies,
++        processed_message_ids = EXCLUDED.processed_message_ids,
++        started_at = EXCLUDED.started_at,
++        finished_at = EXCLUDED.finished_at
++    `);
++  }
++
++  private restoreTimeControl(record: {
++    time_control_minutes: number | null;
++    time_control_increment_seconds: number | null;
++  }): TimeControl | undefined {
++    if (
++      record.time_control_minutes === null ||
++      record.time_control_increment_seconds === null
++    ) {
++      return undefined;
++    }
++    return TimeControl.create({
++      minutes: record.time_control_minutes,
++      incrementSeconds: record.time_control_increment_seconds,
++    });
++  }
++
++  private restoreTakebackRequest(by: string | null, plies: number | null): TakebackRequest | undefined {
++    if (!by || plies === null) {
++      return undefined;
++    }
++    return { by: by as Color, plies };
++  }
++
++  private restoreDrawOffer(by: string | null, playerMoves: number | null): DrawOffer | undefined {
++    if (!by || playerMoves === null) {
++      return undefined;
++    }
++    return { by: by as Color, playerMoves };
++  }
++}
+```
+
+### `apps/server/src/history/infrastructure/raw-history.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,179 @@
++import type { Color, GameStatus, MoveDto, Reason, TimeControlDto, Winner } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import { HistoryRecord, IHistoryRepository } from '@/history/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type GameRow = {
++  id: string;
++  whitePlayerId: string;
++  blackPlayerId: string | null;
++  fen: string;
++  status: string;
++  turn: string;
++  moves: unknown;
++  winner: string | null;
++  reason: string | null;
++  timeControlMinutes: number | null;
++  timeControlIncrementSeconds: number | null;
++  whitePlayerTimeMs: number | null;
++  blackPlayerTimeMs: number | null;
++  startedAt: Date | null;
++  finishedAt: Date | null;
++  isImported: boolean;
++  importedById: string | null;
++  importBatchId: string | null;
++  importedAt: Date | null;
++  whiteName: string | null;
++  blackName: string | null;
++  initialFen: string | null;
++};
++
++const GAME_COLUMNS = Prisma.sql`
++  id,
++  white_player_id AS "whitePlayerId",
++  black_player_id AS "blackPlayerId",
++  fen,
++  status,
++  turn,
++  moves,
++  winner,
++  reason,
++  time_control_minutes AS "timeControlMinutes",
++  time_control_increment_seconds AS "timeControlIncrementSeconds",
++  white_player_time_ms AS "whitePlayerTimeMs",
++  black_player_time_ms AS "blackPlayerTimeMs",
++  started_at AS "startedAt",
++  finished_at AS "finishedAt",
++  is_imported AS "isImported",
++  imported_by_id AS "importedById",
++  import_batch_id AS "importBatchId",
++  imported_at AS "importedAt",
++  white_name AS "whiteName",
++  black_name AS "blackName",
++  initial_fen AS "initialFen"
++`;
++
++@Injectable()
++export class RawHistoryRepository implements IHistoryRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findByPlayer(userId: string): Promise<HistoryRecord[]> {
++    const rows = await this.prisma.$queryRaw<GameRow[]>(Prisma.sql`
++      SELECT ${GAME_COLUMNS}
++      FROM games
++      WHERE white_player_id = ${userId}
++        OR black_player_id = ${userId}
++        OR (imported_by_id = ${userId} AND is_imported = TRUE)
++      ORDER BY started_at DESC
++    `);
++    return rows.map((row) => this.toRecord(row));
++  }
++
++  public async findById(id: string): Promise<HistoryRecord | null> {
++    const rows = await this.prisma.$queryRaw<GameRow[]>(Prisma.sql`
++      SELECT ${GAME_COLUMNS}
++      FROM games
++      WHERE id = ${id}
++      LIMIT 1
++    `);
++    return rows[0] ? this.toRecord(rows[0]) : null;
++  }
++
++  public async countImported(userId: string): Promise<number> {
++    const rows = await this.prisma.$queryRaw<{ count: number }[]>(Prisma.sql`
++      SELECT COUNT(*)::int AS count
++      FROM games
++      WHERE imported_by_id = ${userId} AND is_imported = TRUE
++    `);
++    return rows[0]?.count ?? 0;
++  }
++
++  public async countImportedBatchesSince(userId: string, since: Date): Promise<number> {
++    const rows = await this.prisma.$queryRaw<{ count: number }[]>(Prisma.sql`
++      SELECT COUNT(DISTINCT import_batch_id)::int AS count
++      FROM games
++      WHERE imported_by_id = ${userId}
++        AND is_imported = TRUE
++        AND import_batch_id IS NOT NULL
++        AND imported_at >= ${since}
++    `);
++    return rows[0]?.count ?? 0;
++  }
++
++  public async saveImported(records: HistoryRecord[]): Promise<void> {
++    if (records.length === 0) return;
++
++    await this.prisma.$executeRaw(Prisma.sql`
++      INSERT INTO games (
++        id, white_player_id, black_player_id, fen, status, turn, moves,
++        winner, reason, time_control_minutes, time_control_increment_seconds,
++        white_player_time_ms, black_player_time_ms, started_at, finished_at,
++        is_imported, imported_by_id, import_batch_id, imported_at,
++        white_name, black_name, initial_fen
++      ) VALUES ${Prisma.join(
++        records.map(
++          (record) => Prisma.sql`(
++            ${record.id},
++            ${record.whitePlayerId},
++            ${record.blackPlayerId ?? null},
++            ${record.fen},
++            ${record.status},
++            ${record.turn},
++            ${JSON.stringify(record.moves) ?? '[]'}::jsonb,
++            ${record.winner ?? null},
++            ${record.reason ?? null},
++            ${record.timeControl?.minutes ?? null},
++            ${record.timeControl?.incrementSeconds ?? null},
++            ${record.whiteTimeMs ?? null},
++            ${record.blackTimeMs ?? null},
++            ${record.startedAt ?? null},
++            ${record.finishedAt ?? null},
++            ${record.isImported ?? false},
++            ${record.importedById ?? null},
++            ${record.importBatchId ?? null},
++            ${record.importedAt ?? new Date()},
++            ${record.whiteName ?? null},
++            ${record.blackName ?? null},
++            ${record.initialFen ?? null}
++          )`,
++        ),
++      )}
++    `);
++  }
++
++  private toRecord(row: GameRow): HistoryRecord {
++    const timeControl: TimeControlDto | undefined =
++      row.timeControlMinutes !== null && row.timeControlIncrementSeconds !== null
++        ? {
++            minutes: row.timeControlMinutes,
++            incrementSeconds: row.timeControlIncrementSeconds,
++          }
++        : undefined;
++
++    return {
++      id: row.id,
++      whitePlayerId: row.whitePlayerId,
++      blackPlayerId: row.blackPlayerId ?? undefined,
++      fen: row.fen,
++      status: row.status as GameStatus,
++      turn: row.turn as Color,
++      moves: (Array.isArray(row.moves) ? row.moves : []) as MoveDto[],
++      winner: (row.winner as Winner) ?? null,
++      reason: (row.reason as Reason) ?? undefined,
++      timeControl,
++      whiteTimeMs: row.whitePlayerTimeMs ?? undefined,
++      blackTimeMs: row.blackPlayerTimeMs ?? undefined,
++      startedAt: row.startedAt ?? undefined,
++      finishedAt: row.finishedAt ?? undefined,
++      isImported: row.isImported,
++      importedById: row.importedById ?? undefined,
++      importBatchId: row.importBatchId ?? undefined,
++      importedAt: row.importedAt ?? undefined,
++      whiteName: row.whiteName ?? undefined,
++      blackName: row.blackName ?? undefined,
++      initialFen: row.initialFen ?? undefined,
++    };
++  }
++}
+```
+
+### `apps/server/src/notifications/infrastructure/raw-notification.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,165 @@
++import type { NotificationDto, NotificationType } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import { NOTIFICATION_TYPES } from '@/notifications/application';
++import {
++  INotificationRepository,
++  NotificationRecord,
++  NotificationSettingsMap,
++} from '@/notifications/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type Row = {
++  id: string;
++  userId: string;
++  type: string;
++  title: string;
++  body: string;
++  key: string | null;
++  readAt: Date | null;
++  createdAt: Date;
++};
++
++const NOTIFICATION_COLUMNS = Prisma.sql`
++  id,
++  user_id AS "userId",
++  type,
++  title,
++  body,
++  key,
++  read_at AS "readAt",
++  created_at AS "createdAt"
++`;
++
++@Injectable()
++export class RawNotificationRepository implements INotificationRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async list(
++    userId: string,
++    page: number,
++    limit: number,
++  ): Promise<{ items: NotificationDto[]; total: number }> {
++    const [rows, totals] = await this.prisma.$transaction([
++      this.prisma.$queryRaw<Row[]>(Prisma.sql`
++        SELECT ${NOTIFICATION_COLUMNS}
++        FROM notifications
++        WHERE user_id = ${userId}
++        ORDER BY created_at DESC
++        LIMIT ${limit} OFFSET ${(page - 1) * limit}
++      `),
++      this.prisma.$queryRaw<{ count: number }[]>(Prisma.sql`
++        SELECT COUNT(*)::int AS count
++        FROM notifications
++        WHERE user_id = ${userId}
++      `),
++    ]);
++    return { items: rows.map((row) => this.toDto(row)), total: totals[0]?.count ?? 0 };
++  }
++
++  public async findById(id: string): Promise<NotificationRecord | null> {
++    const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
++      SELECT ${NOTIFICATION_COLUMNS}
++      FROM notifications
++      WHERE id = ${id}
++      LIMIT 1
++    `);
++    return rows[0] ? this.toRecord(rows[0]) : null;
++  }
++
++  public async unreadCount(userId: string): Promise<number> {
++    const rows = await this.prisma.$queryRaw<{ count: number }[]>(Prisma.sql`
++      SELECT COUNT(*)::int AS count
++      FROM notifications
++      WHERE user_id = ${userId} AND read_at IS NULL
++    `);
++    return rows[0]?.count ?? 0;
++  }
++
++  public async create(record: NotificationRecord): Promise<void> {
++    await this.prisma.$executeRaw(Prisma.sql`
++      INSERT INTO notifications (user_id, type, title, body, key, created_at)
++      VALUES (
++        ${record.userId},
++        ${record.type},
++        ${record.title},
++        ${record.body},
++        ${record.key ?? null},
++        ${record.createdAt}
++      )
++      ON CONFLICT (user_id, key) DO NOTHING
++    `);
++  }
++
++  public async markRead(id: string, at: Date): Promise<void> {
++    await this.prisma.$executeRaw(Prisma.sql`
++      UPDATE notifications SET read_at = ${at} WHERE id = ${id}
++    `);
++  }
++
++  public async markAllRead(userId: string, at: Date): Promise<void> {
++    await this.prisma.$executeRaw(Prisma.sql`
++      UPDATE notifications SET read_at = ${at}
++      WHERE user_id = ${userId} AND read_at IS NULL
++    `);
++  }
++
++  public async remove(id: string): Promise<void> {
++    await this.prisma.$executeRaw(Prisma.sql`
++      DELETE FROM notifications WHERE id = ${id}
++    `);
++  }
++
++  public async getSettings(userId: string): Promise<NotificationSettingsMap> {
++    const rows = await this.prisma.$queryRaw<{ type: string; enabled: boolean }[]>(Prisma.sql`
++      SELECT type, enabled FROM notification_settings WHERE user_id = ${userId}
++    `);
++    const values = Object.fromEntries(rows.map((row) => [row.type, row.enabled]));
++    return Object.fromEntries(
++      NOTIFICATION_TYPES.map((type) => [type, values[type] ?? true]),
++    ) as NotificationSettingsMap;
++  }
++
++  public async setSetting(
++    userId: string,
++    type: NotificationType,
++    enabled: boolean,
++  ): Promise<void> {
++    await this.prisma.$executeRaw(Prisma.sql`
++      INSERT INTO notification_settings (user_id, type, enabled)
++      VALUES (${userId}, ${type}, ${enabled})
++      ON CONFLICT (user_id, type) DO UPDATE SET enabled = EXCLUDED.enabled
++    `);
++  }
++
++  public async deleteOlderThan(before: Date): Promise<number> {
++    return this.prisma.$executeRaw(Prisma.sql`
++      DELETE FROM notifications WHERE created_at < ${before}
++    `);
++  }
++
++  private toDto(row: Row): NotificationDto {
++    return {
++      id: row.id,
++      type: row.type as NotificationType,
++      title: row.title,
++      body: row.body,
++      read: Boolean(row.readAt),
++      createdAt: row.createdAt.toISOString(),
++    };
++  }
++
++  private toRecord(row: Row): NotificationRecord {
++    return {
++      id: row.id,
++      userId: row.userId,
++      type: row.type as NotificationType,
++      title: row.title,
++      body: row.body,
++      key: row.key ?? undefined,
++      readAt: row.readAt ?? undefined,
++      createdAt: row.createdAt,
++    };
++  }
++}
+```
+
+### `apps/server/src/profile/infrastructure/raw-profile.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,152 @@
++import type { CountryDto, GameCategory, ProfileStatsDto } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import {
++  IProfileRepository,
++  ProfileUser,
++  ProfileUserChanges,
++} from '@/profile/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type UserRow = {
++  id: string;
++  username: string;
++  role: string;
++  blockedReason: string | null;
++  countryCode: string | null;
++};
++
++type CountryRow = {
++  code: string;
++  nameRu: string;
++  nameEn: string;
++};
++
++type GameRow = {
++  winner: string | null;
++  whitePlayerId: string;
++  timeControlMinutes: number | null;
++  timeControlIncrementSeconds: number | null;
++};
++
++function categoryOf(minutes: number | null, increment: number | null): GameCategory | undefined {
++  if (minutes === null || increment === null) return undefined;
++  const seconds = minutes * 60 + increment * 40;
++  return seconds < 180 ? 'bullet' : seconds < 600 ? 'blitz' : 'rapid';
++}
++
++@Injectable()
++export class RawProfileRepository implements IProfileRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findUser(id: string): Promise<ProfileUser | null> {
++    const rows = await this.prisma.$queryRaw<UserRow[]>`
++      SELECT id, username, role, blocked_reason AS "blockedReason",
++             country_code AS "countryCode"
++      FROM users
++      WHERE id = ${id}
++      LIMIT 1
++    `;
++    const row = rows[0];
++    if (!row) return null;
++    return {
++      id: row.id,
++      username: row.username,
++      role: row.role === 'admin' ? 'admin' : 'player',
++      blockedReason: row.blockedReason ?? undefined,
++      countryCode: row.countryCode ?? undefined,
++    };
++  }
++
++  public async findUsernameOwner(normalized: string): Promise<{ id: string } | null> {
++    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
++      SELECT id FROM users WHERE username_normalized = ${normalized} LIMIT 1
++    `;
++    return rows[0] ?? null;
++  }
++
++  public async updateUser(id: string, changes: ProfileUserChanges): Promise<ProfileUser> {
++    const assignments: Prisma.Sql[] = [];
++    if (changes.username !== undefined) {
++      assignments.push(Prisma.sql`username = ${changes.username}`);
++    }
++    if (changes.usernameNormalized !== undefined) {
++      assignments.push(Prisma.sql`username_normalized = ${changes.usernameNormalized}`);
++    }
++    if (changes.countryCode !== undefined) {
++      assignments.push(Prisma.sql`country_code = ${changes.countryCode}`);
++    }
++    assignments.push(Prisma.sql`updated_at = NOW()`);
++
++    await this.prisma.$executeRaw(
++      Prisma.sql`UPDATE users SET ${Prisma.join(assignments, ', ')} WHERE id = ${id}`,
++    );
++    return (await this.findUser(id))!;
++  }
++
++  public async findCountry(code: string): Promise<CountryDto | null> {
++    const rows = await this.prisma.$queryRaw<CountryRow[]>`
++      SELECT code, name_ru AS "nameRu", name_en AS "nameEn"
++      FROM countries
++      WHERE code = ${code.toUpperCase()}
++      LIMIT 1
++    `;
++    const row = rows[0];
++    return row ? { code: row.code, nameRu: row.nameRu, nameEn: row.nameEn } : null;
++  }
++
++  public async listCountries(): Promise<CountryDto[]> {
++    const rows = await this.prisma.$queryRaw<CountryRow[]>`
++      SELECT code, name_ru AS "nameRu", name_en AS "nameEn"
++      FROM countries
++      ORDER BY name_ru ASC
++    `;
++    return rows.map((row) => ({ code: row.code, nameRu: row.nameRu, nameEn: row.nameEn }));
++  }
++
++  public async statsFor(userId: string): Promise<ProfileStatsDto> {
++    const games = await this.prisma.$queryRaw<GameRow[]>`
++      SELECT winner, white_player_id AS "whitePlayerId",
++             time_control_minutes AS "timeControlMinutes",
++             time_control_increment_seconds AS "timeControlIncrementSeconds"
++      FROM games
++      WHERE (white_player_id = ${userId} OR black_player_id = ${userId})
++        AND status = 'finished'
++    `;
++
++    const stats: ProfileStatsDto = {
++      games: games.length,
++      wins: 0,
++      losses: 0,
++      draws: 0,
++      byCategory: {},
++      byColor: {
++        w: { games: 0, wins: 0, losses: 0, draws: 0 },
++        b: { games: 0, wins: 0, losses: 0, draws: 0 },
++      },
++    };
++
++    for (const game of games) {
++      const myColor = game.whitePlayerId === userId ? 'w' : 'b';
++      const byColor = stats.byColor[myColor];
++      byColor.games += 1;
++
++      if (game.winner === 'draw') {
++        stats.draws += 1;
++        byColor.draws += 1;
++      } else if (game.winner === myColor) {
++        stats.wins += 1;
++        byColor.wins += 1;
++      } else {
++        stats.losses += 1;
++        byColor.losses += 1;
++      }
++
++      const category = categoryOf(game.timeControlMinutes, game.timeControlIncrementSeconds);
++      if (category) stats.byCategory[category] = (stats.byCategory[category] ?? 0) + 1;
++    }
++
++    return stats;
++  }
++}
+```
+
+### `apps/server/src/room/infrastructure/raw-room.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,195 @@
++import { Color, RoomStatus } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++import { Prisma } from '@prisma/client';
++
++import { UserId } from '@/auth/domain';
++import { GameId } from '@/game/domain';
++import { IRoomRepository, Room, RoomCode, RoomId } from '@/room/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++interface RoomRow {
++  id: string;
++  code: string;
++  creator_id: string;
++  creator_color: string;
++  white_player_id: string | null;
++  black_player_id: string | null;
++  observers: string[];
++  time_control_minutes: number | null;
++  time_control_increment_seconds: number | null;
++  allow_observers: boolean;
++  game_id: string | null;
++  status: string;
++  created_at: Date;
++  expires_at: Date;
++  rematch_requested_by: string | null;
++}
++
++@Injectable()
++export class RawRoomRepository implements IRoomRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findById(id: RoomId): Promise<Room | null> {
++    const rows = await this.prisma.$queryRaw<RoomRow[]>(Prisma.sql`
++      SELECT
++        id,
++        code,
++        creator_id,
++        creator_color,
++        white_player_id,
++        black_player_id,
++        observers,
++        time_control_minutes,
++        time_control_increment_seconds,
++        allow_observers,
++        game_id,
++        status,
++        created_at,
++        expires_at,
++        rematch_requested_by
++      FROM rooms
++      WHERE id = ${id.value}
++    `);
++    return rows[0] ? this.toDomain(rows[0]) : null;
++  }
++
++  public async findByCode(code: RoomCode): Promise<Room | null> {
++    const rows = await this.prisma.$queryRaw<RoomRow[]>(Prisma.sql`
++      SELECT
++        id,
++        code,
++        creator_id,
++        creator_color,
++        white_player_id,
++        black_player_id,
++        observers,
++        time_control_minutes,
++        time_control_increment_seconds,
++        allow_observers,
++        game_id,
++        status,
++        created_at,
++        expires_at,
++        rematch_requested_by
++      FROM rooms
++      WHERE code = ${code.code}
++    `);
++    return rows[0] ? this.toDomain(rows[0]) : null;
++  }
++
++  public async hasWaitingRoom(userId: UserId): Promise<boolean> {
++    const rows = await this.prisma.$queryRaw<{ found: boolean }[]>(Prisma.sql`
++      SELECT EXISTS(
++        SELECT 1 FROM rooms
++        WHERE creator_id = ${userId.value} AND status = 'waiting' AND expires_at > ${new Date()}
++      ) AS found
++    `);
++    return rows[0]?.found ?? false;
++  }
++
++  public async hasActiveGame(userId: UserId): Promise<boolean> {
++    const rows = await this.prisma.$queryRaw<{ found: boolean }[]>(Prisma.sql`
++      SELECT EXISTS(
++        SELECT 1 FROM games
++        WHERE status = 'in_progress'
++          AND (white_player_id = ${userId.value} OR black_player_id = ${userId.value})
++      ) AS found
++    `);
++    return rows[0]?.found ?? false;
++  }
++
++  public async closeWaitingRooms(userId: UserId, now: Date): Promise<void> {
++    await this.prisma.$executeRaw(Prisma.sql`
++      UPDATE rooms
++      SET status = 'closed', expires_at = ${now}
++      WHERE creator_id = ${userId.value} AND status = 'waiting'
++    `);
++  }
++
++  public async save(room: Room): Promise<void> {
++    await this.prisma.$executeRaw(Prisma.sql`
++      INSERT INTO rooms (
++        id,
++        code,
++        creator_id,
++        creator_color,
++        white_player_id,
++        black_player_id,
++        observers,
++        time_control_minutes,
++        time_control_increment_seconds,
++        allow_observers,
++        game_id,
++        status,
++        created_at,
++        expires_at,
++        rematch_requested_by
++      ) VALUES (
++        ${room.id},
++        ${room.code},
++        ${room.creatorId.value},
++        ${room.creatorColor},
++        ${room.whitePlayerId?.value ?? null},
++        ${room.blackPlayerId?.value ?? null},
++        ${room.observers.map((observer) => observer.value)},
++        ${room.timeControl?.minutes ?? null},
++        ${room.timeControl?.incrementSeconds ?? null},
++        ${room.allowObservers},
++        ${room.gameId?.value ?? null},
++        ${room.status},
++        ${room.createdAt},
++        ${room.expiresAt},
++        ${room.rematchRequestedBy?.value ?? null}
++      )
++      ON CONFLICT (id) DO UPDATE SET
++        code = EXCLUDED.code,
++        creator_id = EXCLUDED.creator_id,
++        creator_color = EXCLUDED.creator_color,
++        white_player_id = EXCLUDED.white_player_id,
++        black_player_id = EXCLUDED.black_player_id,
++        observers = EXCLUDED.observers,
++        time_control_minutes = EXCLUDED.time_control_minutes,
++        time_control_increment_seconds = EXCLUDED.time_control_increment_seconds,
++        allow_observers = EXCLUDED.allow_observers,
++        game_id = EXCLUDED.game_id,
++        status = EXCLUDED.status,
++        created_at = EXCLUDED.created_at,
++        expires_at = EXCLUDED.expires_at,
++        rematch_requested_by = EXCLUDED.rematch_requested_by
++    `);
++  }
++
++  public async delete(id: RoomId): Promise<void> {
++    await this.prisma.$executeRaw(Prisma.sql`
++      DELETE FROM rooms WHERE id = ${id.value}
++    `);
++  }
++
++  private toDomain(record: RoomRow): Room {
++    const timeControl =
++      record.time_control_minutes !== null && record.time_control_increment_seconds !== null
++        ? {
++            minutes: record.time_control_minutes,
++            incrementSeconds: record.time_control_increment_seconds,
++          }
++        : undefined;
++
++    return Room.restore(RoomId.create(record.id), {
++      code: RoomCode.create(record.code),
++      creatorId: UserId.create(record.creator_id),
++      creatorColor: record.creator_color as Color,
++      whitePlayerId: record.white_player_id ? UserId.create(record.white_player_id) : undefined,
++      blackPlayerId: record.black_player_id ? UserId.create(record.black_player_id) : undefined,
++      observers: record.observers.map((observer) => UserId.create(observer)),
++      timeControl,
++      allowObservers: record.allow_observers,
++      gameId: record.game_id ? GameId.create(record.game_id) : undefined,
++      status: record.status as RoomStatus,
++      createdAt: record.created_at,
++      expiresAt: record.expires_at,
++      rematchRequestedBy: record.rematch_requested_by
++        ? UserId.create(record.rematch_requested_by)
++        : undefined,
++    });
++  }
++}
+```
+
+## 2026-11-29 — Функциональные дыры, присутствие и приёмка
+
+Backend: удаление учётки по паролю с завершением партий и обезличиванием истории; статистика профиля по цвету; лимиты одной ожидающей комнаты и одной активной партии; произвольный период статистики админки; присутствие «в игре» из активных партий; AsyncAPI, OWASP-чек-лист, руководства и локальные скрипты приёмки/контрактов.
+
+Frontend: удаление учётки в профиле, статистика по цвету, период в админке, статус «в игре» у друзей, Web Notifications с запросом разрешения.
+
+Проверки: сервер 177/177, клиент 14/14, typecheck, сборки, lint — без ошибок.
+
+### `apps/client/src/entities/admin/api/admin.ts` — изменён
+
+```diff
+@@ -62,6 +62,16 @@
+   });
+ }
+ 
+-export function getAdminStats(days: 7 | 30 | 90): Promise<AdminStatsDto> {
+-  return apiRequest<AdminStatsDto>(`/admin/stats?days=${days}`);
++export interface AdminStatsParams {
++  days?: 7 | 30 | 90;
++  from?: string;
++  to?: string;
+ }
++
++export function getAdminStats(params: AdminStatsParams): Promise<AdminStatsDto> {
++  const search = new URLSearchParams();
++  if (params.days) search.set('days', String(params.days));
++  if (params.from) search.set('from', params.from);
++  if (params.to) search.set('to', params.to);
++  return apiRequest<AdminStatsDto>(`/admin/stats?${search.toString()}`);
++}
+```
+
+### `apps/client/src/entities/user/api/auth.ts` — изменён
+
+```diff
+@@ -14,3 +14,10 @@
+ export async function logoutAll(): Promise<void> {
+   await apiRequest('/auth/logout-all', { method: 'POST' });
+ }
++
++export async function deleteAccount(password: string): Promise<void> {
++  await apiRequest('/auth/account', {
++    method: 'DELETE',
++    body: JSON.stringify({ password }),
++  });
++}
+```
+
+### `apps/client/src/features/admin/model/use-admin.ts` — изменён
+
+```diff
+@@ -3,6 +3,7 @@
+ 
+ import {
+   type AdminListParams,
++  type AdminStatsParams,
+   blockUser,
+   forceLogout,
+   getAdminStats,
+@@ -25,8 +26,8 @@
+   return useQuery({ queryKey: ['admin-settings'], queryFn: getSettings });
+ }
+ 
+-export function useAdminStats() {
+-  return useQuery({ queryKey: ['admin-stats'], queryFn: () => getAdminStats(7) });
++export function useAdminStats(params: AdminStatsParams = { days: 7 }) {
++  return useQuery({ queryKey: ['admin-stats', params], queryFn: () => getAdminStats(params) });
+ }
+ 
+ export function useAdminActions() {
+```
+
+### `apps/client/src/features/admin/ui/AdminPanel.tsx` — изменён
+
+```diff
+@@ -1,6 +1,7 @@
+ import { useEffect, useState } from 'react';
+ import { useForm } from 'react-hook-form';
+ 
++import type { AdminStatsParams } from '@/entities/admin';
+ import { useSession } from '@/entities/user';
+ import {
+   useAdminActions,
+@@ -21,10 +22,17 @@
+ export function AdminPanel() {
+   const { data: user } = useSession();
+   const [reason, setReason] = useState('');
++  const [period, setPeriod] = useState<'7' | '30' | '90' | 'custom'>('7');
++  const [from, setFrom] = useState('');
++  const [to, setTo] = useState('');
+   const users = useAdminUsers({ page: 1 });
+   const audit = useAudit();
+   const settings = useSettings();
+-  const stats = useAdminStats();
++  const statsParams: AdminStatsParams =
++    period === 'custom' && from && to
++      ? { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
++      : { days: (period === 'custom' ? 7 : Number(period)) as 7 | 30 | 90 };
++  const stats = useAdminStats(statsParams);
+   const actions = useAdminActions();
+   const { register, handleSubmit, reset } = useForm<SettingsForm>();
+ 
+@@ -114,6 +122,43 @@
+ 
+       <section className="panel">
+         <h2 className="panel__title">{ru.admin.stats}</h2>
++        <div className="filter-form">
++          <label className="field">
++            <span className="field__label">{ru.admin.period}</span>
++            <select
++              className="field__input"
++              value={period}
++              onChange={(event) => setPeriod(event.target.value as typeof period)}
++            >
++              <option value="7">{ru.admin.periodDays(7)}</option>
++              <option value="30">{ru.admin.periodDays(30)}</option>
++              <option value="90">{ru.admin.periodDays(90)}</option>
++              <option value="custom">{ru.admin.customPeriod}</option>
++            </select>
++          </label>
++          {period === 'custom' && (
++            <>
++              <label className="field">
++                <span className="field__label">{ru.admin.from}</span>
++                <input
++                  className="field__input"
++                  type="date"
++                  value={from}
++                  onChange={(event) => setFrom(event.target.value)}
++                />
++              </label>
++              <label className="field">
++                <span className="field__label">{ru.admin.to}</span>
++                <input
++                  className="field__input"
++                  type="date"
++                  value={to}
++                  onChange={(event) => setTo(event.target.value)}
++                />
++              </label>
++            </>
++          )}
++        </div>
+         <dl className="profile">
+           <dt>{ru.admin.registrations}</dt>
+           <dd>{stats.data?.registrations ?? '—'}</dd>
+```
+
+### `apps/client/src/features/friends/ui/FriendsPanel.tsx` — изменён
+
+```diff
+@@ -75,7 +75,7 @@
+             <div className="friend-row" key={friend.id}>
+               <span className="friend-row__name">{friend.username}</span>
+               <span className={`friend-row__status${friend.online ? ' friend-row__status--on' : ''}`}>
+-                {friend.online ? ru.friends.online : ru.friends.offline}
++                {friend.inGame ? ru.friends.inGame : friend.online ? ru.friends.online : ru.friends.offline}
+               </span>
+               <div className="actions">
+                 <button
+```
+
+### `apps/client/src/features/notifications/ui/NotificationBell.tsx` — изменён
+
+```diff
+@@ -1,11 +1,21 @@
++import { useEffect, useRef } from 'react';
+ import { Link } from 'react-router-dom';
+ 
+ import { useUnreadCount } from '@/features/notifications/model/use-notifications';
+ import { ru } from '@/shared/i18n';
++import { showBrowserNotification } from '@/shared/lib/browser-notifications';
+ 
+ export function NotificationBell() {
+   const { data } = useUnreadCount();
+   const count = data?.count ?? 0;
++  const previous = useRef(count);
++
++  useEffect(() => {
++    if (count > previous.current && document.hidden) {
++      showBrowserNotification(ru.appName, ru.notifications.newCount(count));
++    }
++    previous.current = count;
++  }, [count]);
+ 
+   return (
+     <Link className="notification-bell" to="/notifications">
+```
+
+### `apps/client/src/features/notifications/ui/NotificationsPanel.tsx` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ import type { NotificationSettingsDto, NotificationType } from '@chess/shared';
++import { useState } from 'react';
+ 
+ import {
+   useNotificationActions,
+@@ -6,6 +7,11 @@
+   useNotificationSettings,
+ } from '@/features/notifications/model/use-notifications';
+ import { ru } from '@/shared/i18n';
++import {
++  type BrowserNotificationPermission,
++  browserNotificationPermission,
++  requestBrowserNotifications,
++} from '@/shared/lib/browser-notifications';
+ 
+ const TYPES: NotificationType[] = [
+   'friend_request',
+@@ -21,6 +27,9 @@
+   const { data, isLoading, error } = useNotifications();
+   const settings = useNotificationSettings();
+   const actions = useNotificationActions();
++  const [permission, setPermission] = useState<BrowserNotificationPermission>(
++    browserNotificationPermission(),
++  );
+ 
+   return (
+     <div className="notifications">
+@@ -87,6 +96,25 @@
+           </label>
+         ))}
+       </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.notifications.browser}</h2>
++        {permission === 'granted' && (
++          <p className="alert alert--success">{ru.notifications.browserOn}</p>
++        )}
++        {permission === 'denied' && (
++          <p className="alert alert--error" role="alert">{ru.notifications.browserDenied}</p>
++        )}
++        {(permission === 'default' || permission === 'unsupported') && (
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={async () => setPermission(await requestBrowserNotifications())}
++          >
++            {ru.notifications.browserEnable}
++          </button>
++        )}
++      </section>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/features/profile/model/use-profile.ts` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++import { useNavigate } from 'react-router-dom';
+ 
+ import {
+   getCountries,
+@@ -6,6 +7,7 @@
+   getPublicProfile,
+   updateProfile,
+ } from '@/entities/profile';
++import { clearSessionCache, deleteAccount } from '@/entities/user';
+ 
+ export function useMyProfile() {
+   return useQuery({ queryKey: ['profile', 'me'], queryFn: getMyProfile });
+@@ -30,3 +32,15 @@
+     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['profile'] }),
+   });
+ }
++
++export function useDeleteAccount() {
++  const queryClient = useQueryClient();
++  const navigate = useNavigate();
++  return useMutation({
++    mutationFn: deleteAccount,
++    onSuccess: () => {
++      clearSessionCache(queryClient);
++      navigate('/login');
++    },
++  });
++}
+```
+
+### `apps/client/src/features/profile/ui/ProfilePanel.tsx` — изменён
+
+```diff
+@@ -1,8 +1,10 @@
+ import type { ProfileDto } from '@chess/shared';
++import { useState } from 'react';
+ import { useForm } from 'react-hook-form';
+ 
+ import {
+   useCountries,
++  useDeleteAccount,
+   useMyProfile,
+   usePublicProfile,
+   useUpdateProfile,
+@@ -10,6 +12,17 @@
+ import { ru } from '@/shared/i18n';
+ 
+ type FormValues = { username: string; countryCode: string };
++
++function ColorStats({ color, stats }: { color: 'w' | 'b'; stats: ProfileDto['stats']['byColor']['w'] }) {
++  return (
++    <div className="color-stats">
++      <strong>{color === 'w' ? ru.profile.asWhite : ru.profile.asBlack}</strong>
++      <span>
++        {stats.games} / {stats.wins} / {stats.losses} / {stats.draws}
++      </span>
++    </div>
++  );
++}
+ 
+ function ProfileView({ profile }: { profile: ProfileDto }) {
+   return (
+@@ -34,6 +47,10 @@
+           </span>
+         ))}
+       </div>
++      <div className="profile-colors">
++        <ColorStats color="w" stats={profile.stats.byColor.w} />
++        <ColorStats color="b" stats={profile.stats.byColor.b} />
++      </div>
+     </div>
+   );
+ }
+@@ -42,6 +59,9 @@
+   const { data, isLoading, error } = useMyProfile();
+   const countries = useCountries();
+   const updating = useUpdateProfile();
++  const deleting = useDeleteAccount();
++  const [password, setPassword] = useState('');
++  const [confirmDelete, setConfirmDelete] = useState(false);
+   const { register, handleSubmit, reset } = useForm<FormValues>();
+ 
+   if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
+@@ -86,6 +106,62 @@
+         {updating.isSuccess && <p className="alert alert--success">{ru.profile.saved}</p>}
+         {updating.error && <p className="alert alert--error">{ru.common.unknownError}</p>}
+       </form>
++
++      <section className="panel danger-zone">
++        <h2 className="panel__title">{ru.profile.deleteAccount}</h2>
++        <p className="room-hint">{ru.profile.deleteWarning}</p>
++        {!confirmDelete ? (
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() => setConfirmDelete(true)}
++          >
++            {ru.profile.deleteAccount}
++          </button>
++        ) : (
++          <form
++            onSubmit={(event) => {
++              event.preventDefault();
++              deleting.mutate(password);
++            }}
++          >
++            <label className="field">
++              <span className="field__label">{ru.profile.password}</span>
++              <input
++                className="field__input"
++                type="password"
++                autoComplete="current-password"
++                value={password}
++                onChange={(event) => setPassword(event.target.value)}
++              />
++            </label>
++            <div className="actions">
++              <button
++                className="button"
++                type="submit"
++                disabled={!password || deleting.isPending}
++              >
++                {ru.profile.deleteConfirm}
++              </button>
++              <button
++                className="button button--ghost"
++                type="button"
++                onClick={() => {
++                  setConfirmDelete(false);
++                  setPassword('');
++                }}
++              >
++                {ru.friends.cancel}
++              </button>
++            </div>
++            {deleting.error && (
++              <p className="alert alert--error" role="alert">
++                {ru.profile.deleteFailed}
++              </p>
++            )}
++          </form>
++        )}
++      </section>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -908,6 +908,26 @@
+   gap: 8px;
+ }
+ 
++.profile-colors {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
++  gap: 12px;
++  margin-top: 12px;
++}
++
++.color-stats {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  padding: 10px 12px;
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++.danger-zone {
++  border-color: var(--danger, #b23a3a);
++}
++
+ .moves button {
+   padding: 2px 6px;
+   font: inherit;
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -201,6 +201,7 @@
+     empty: 'Nobody here',
+     online: 'Online',
+     offline: 'Offline',
++    inGame: 'In game',
+     incoming: 'Incoming',
+     outgoing: 'Outgoing',
+     invitations: 'Invitations',
+@@ -224,6 +225,14 @@
+     save: 'Save',
+     saved: 'Saved',
+     notFound: 'Profile not found',
++    asWhite: 'As white',
++    asBlack: 'As black',
++    deleteAccount: 'Delete account',
++    deleteWarning:
++      'Account, sessions, friends and rooms will be deleted permanently. Games stay anonymized.',
++    password: 'Password',
++    deleteConfirm: 'Delete permanently',
++    deleteFailed: 'Wrong password or deletion failed',
+   },
+   admin: {
+     title: 'Administration',
+@@ -245,6 +254,11 @@
+     stats: 'Statistics',
+     registrations: 'Registrations',
+     audit: 'Audit log',
++    period: 'Period',
++    periodDays: (days: number) => `${days} days`,
++    customPeriod: 'Custom',
++    from: 'From',
++    to: 'To',
+   },
+   notifications: {
+     title: 'Notifications',
+@@ -253,6 +267,11 @@
+     readAll: 'Read all',
+     remove: 'Delete',
+     settings: 'Notification settings',
++    browser: 'Browser notifications',
++    browserEnable: 'Enable browser notifications',
++    browserOn: 'Browser notifications are enabled',
++    browserDenied: 'Browser notifications are blocked in browser settings',
++    newCount: (count: number) => `New notifications: ${count}`,
+     types: {
+       friend_request: 'Friend request',
+       friend_accept: 'Friend request accepted',
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -199,6 +199,7 @@
+     empty: 'Никого нет',
+     online: 'В сети',
+     offline: 'Не в сети',
++    inGame: 'В игре',
+     incoming: 'Входящие',
+     outgoing: 'Исходящие',
+     invitations: 'Приглашения',
+@@ -222,6 +223,14 @@
+     save: 'Сохранить',
+     saved: 'Сохранено',
+     notFound: 'Профиль не найден',
++    asWhite: 'Белыми',
++    asBlack: 'Чёрными',
++    deleteAccount: 'Удалить учётную запись',
++    deleteWarning:
++      'Учётная запись, сессии, друзья и комнаты будут удалены безвозвратно. Партии останутся обезличенными.',
++    password: 'Пароль',
++    deleteConfirm: 'Удалить навсегда',
++    deleteFailed: 'Неверный пароль или ошибка удаления',
+   },
+   admin: {
+     title: 'Администрирование',
+@@ -243,6 +252,11 @@
+     stats: 'Статистика',
+     registrations: 'Регистраций',
+     audit: 'Журнал аудита',
++    period: 'Период',
++    periodDays: (days: number) => `${days} дней`,
++    customPeriod: 'Произвольный',
++    from: 'С',
++    to: 'По',
+   },
+   notifications: {
+     title: 'Уведомления',
+@@ -251,6 +265,11 @@
+     readAll: 'Прочитать все',
+     remove: 'Удалить',
+     settings: 'Настройки уведомлений',
++    browser: 'Уведомления браузера',
++    browserEnable: 'Включить уведомления браузера',
++    browserOn: 'Уведомления браузера включены',
++    browserDenied: 'Уведомления браузера запрещены в настройках браузера',
++    newCount: (count: number) => `Новых уведомлений: ${count}`,
+     types: {
+       friend_request: 'Заявка в друзья',
+       friend_accept: 'Заявка принята',
+```
+
+### `apps/client/src/shared/lib/browser-notifications.ts` — новый файл
+
+```diff
+@@ -0,0 +1,20 @@
++export type BrowserNotificationPermission = NotificationPermission | 'unsupported';
++
++export function browserNotificationsSupported(): boolean {
++  return typeof window !== 'undefined' && 'Notification' in window;
++}
++
++export function browserNotificationPermission(): BrowserNotificationPermission {
++  return browserNotificationsSupported() ? Notification.permission : 'unsupported';
++}
++
++export async function requestBrowserNotifications(): Promise<BrowserNotificationPermission> {
++  if (!browserNotificationsSupported()) return 'unsupported';
++  return Notification.requestPermission();
++}
++
++export function showBrowserNotification(title: string, body: string): void {
++  if (browserNotificationsSupported() && Notification.permission === 'granted') {
++    new Notification(title, { body });
++  }
++}
+```
+
+### `apps/server/package.json` — изменён
+
+```diff
+@@ -12,6 +12,8 @@
+     "prisma:migrate": "prisma migrate dev",
+     "prisma:deploy": "prisma migrate deploy",
+     "check:auth": "node scripts/auth-acceptance.mjs",
++    "check:e2e": "node scripts/acceptance-full.mjs",
++    "check:contracts": "node scripts/contract-check.mjs",
+     "admin:create": "node scripts/admin-create.mjs",
+     "admin:disable": "node scripts/admin-disable.mjs",
+     "test": "jest",
+```
+
+### `apps/server/scripts/acceptance-full.mjs` — новый файл
+
+```diff
+@@ -0,0 +1,228 @@
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++
++import { PrismaClient } from '@prisma/client';
++
++const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3000';
++const API = `${BASE_URL}/api/v1`;
++const suffix = randomUUID().slice(0, 8);
++const users = [
++  {
++    email: `e2e-first-${suffix}@example.com`,
++    username: `e2e_first_${suffix}`,
++    password: 'Passw0rd123',
++  },
++  {
++    email: `e2e-second-${suffix}@example.com`,
++    username: `e2e_second_${suffix}`,
++    password: 'Passw0rd123',
++  },
++];
++const createdIds = [];
++
++let prisma;
++
++async function api(pathname, { method = 'GET', token, body } = {}) {
++  const response = await fetch(`${API}${pathname}`, {
++    method,
++    headers: {
++      ...(body ? { 'Content-Type': 'application/json' } : {}),
++      ...(token ? { Authorization: `Bearer ${token}` } : {}),
++    },
++    body: body ? JSON.stringify(body) : undefined,
++    signal: AbortSignal.timeout(10_000),
++  });
++  const text = await response.text();
++  let payload = null;
++  if (text) {
++    try {
++      payload = JSON.parse(text);
++    } catch {
++      payload = text;
++    }
++  }
++  return { status: response.status, body: payload };
++}
++
++function ok(result, label) {
++  assert.ok(
++    [200, 201].includes(result.status),
++    `${label}: ожидался 200/201, получен ${result.status} (${JSON.stringify(result.body)})`,
++  );
++  return result.body;
++}
++
++async function waitForVerificationToken(user) {
++  for (let attempt = 0; attempt < 60; attempt += 1) {
++    const mails = await prisma.emailOutbox.findMany({
++      where: { to: user.email, kind: 'verify' },
++      orderBy: { createdAt: 'desc' },
++    });
++    const match = mails[0]?.body.match(/confirm-email\?token=([^\s]+)/);
++    if (match) return match[1];
++    await new Promise((resolve) => setTimeout(resolve, 400));
++  }
++  throw new Error(`письмо подтверждения для ${user.email} не попало в EmailOutbox`);
++}
++
++async function registerAndLogin(user) {
++  ok(await api('/auth/register', {
++    method: 'POST',
++    body: {
++      email: user.email,
++      username: user.username,
++      password: user.password,
++      consent: true,
++    },
++  }), 'register');
++
++  const token = await waitForVerificationToken(user);
++  ok(await api('/auth/verify-email', { method: 'POST', body: { token } }), 'verify-email');
++
++  const login = ok(await api('/auth/login', {
++    method: 'POST',
++    body: { login: user.email, password: user.password },
++  }), 'login');
++  assert.equal(typeof login.accessToken, 'string', 'login: нет accessToken');
++  assert.equal(typeof login.user?.id, 'string', 'login: нет user.id');
++  createdIds.push(login.user.id);
++  user.id = login.user.id;
++  user.token = login.accessToken;
++  console.log(`OK: register → verify → login (${user.username})`);
++}
++
++async function main() {
++  try {
++    const health = await fetch(`${API}/health`, { signal: AbortSignal.timeout(3000) });
++    assert.ok(health.ok, `health вернул ${health.status}`);
++  } catch (error) {
++    throw new Error(`сервер недоступен на ${BASE_URL} (${error.message}). Запустите pnpm dev и повторите`);
++  }
++
++  prisma = new PrismaClient();
++  const [first, second] = users;
++  await registerAndLogin(first);
++  await registerAndLogin(second);
++
++  const search = ok(await api(`/friends/search?q=${encodeURIComponent(second.username)}`, {
++    token: first.token,
++  }), 'friends/search');
++  assert.ok(Array.isArray(search.items), 'friends/search: нет массива items');
++
++  const request = ok(await api('/friends/requests', {
++    method: 'POST',
++    token: first.token,
++    body: { userId: second.id },
++  }), 'friends/requests');
++  assert.equal(typeof request.id, 'string', 'friends/requests: нет id заявки');
++  ok(await api(`/friends/requests/${request.id}/accept`, {
++    method: 'POST',
++    token: second.token,
++  }), 'friends/requests/:id/accept');
++
++  const friends = ok(await api('/friends', { token: first.token }), 'friends');
++  assert.ok(
++    friends.items?.some((friend) => friend.id === second.id),
++    'friends: принятая заявка не стала другом',
++  );
++  console.log('OK: друзья — поиск, заявка, принятие, список');
++
++  const invitation = ok(await api('/friends/invitations', {
++    method: 'POST',
++    token: first.token,
++    body: {
++      userId: second.id,
++      color: 'w',
++      timeControl: { minutes: 5, incrementSeconds: 0 },
++    },
++  }), 'friends/invitations');
++  assert.equal(typeof invitation.id, 'string', 'friends/invitations: нет id');
++
++  const incoming = ok(await api('/friends/invitations?direction=incoming', {
++    token: second.token,
++  }), 'friends/invitations (incoming)');
++  assert.ok(
++    incoming.some((item) => item.id === invitation.id),
++    'friends/invitations: приглашение не видно приглашённому',
++  );
++
++  const accepted = ok(await api(`/friends/invitations/${invitation.id}/accept`, {
++    method: 'POST',
++    token: second.token,
++  }), 'friends/invitations/:id/accept');
++  assert.equal(typeof accepted.roomId, 'string', 'accept invitation: нет roomId');
++  assert.equal(typeof accepted.roomCode, 'string', 'accept invitation: нет roomCode');
++  console.log('OK: приглашение отправлено, принято, комната создана');
++
++  const room = ok(await api(`/rooms/${accepted.roomId}`, { token: first.token }), 'rooms/:id');
++  assert.equal(room.code, accepted.roomCode, 'rooms/:id: код комнаты не совпал');
++  assert.equal(typeof room.gameId, 'string', 'rooms/:id: игра не создана после входа обоих игроков');
++  ok(await api(`/rooms/code/${accepted.roomCode}`, { token: second.token }), 'rooms/code/:code');
++  console.log(`OK: комната ${room.code}, партия ${room.gameId}`);
++
++  const history = ok(await api('/games?page=1', { token: first.token }), 'games');
++  assert.ok(Array.isArray(history.items), 'games: нет массива items');
++  assert.equal(typeof history.total, 'number', 'games: нет total');
++  assert.equal(typeof history.pages, 'number', 'games: нет pages');
++  console.log(
++    'OK: история доступна (запись о партии появится после её завершения)',
++  );
++
++  const notifications = ok(await api('/notifications', { token: second.token }), 'notifications');
++  assert.ok(Array.isArray(notifications.items), 'notifications: нет массива items');
++  const unread = ok(await api('/notifications/unread-count', { token: second.token }),
++    'notifications/unread-count');
++  assert.equal(typeof unread.count, 'number', 'notifications/unread-count: нет count');
++  const settings = ok(await api('/notifications/settings', { token: second.token }),
++    'notifications/settings');
++  assert.equal(typeof settings, 'object', 'notifications/settings: нет объекта настроек');
++  console.log('OK: уведомления — список, счётчик, настройки');
++
++  console.log('OK: полный сценарий register → friends → invitation → room/game → history → notifications пройден');
++}
++
++async function cleanup() {
++  if (!prisma) return;
++  const usersFromDb = await prisma.user.findMany({
++    where: { email: { in: users.map((user) => user.email) } },
++  });
++  const ids = [...new Set([...createdIds, ...usersFromDb.map((user) => user.id)])];
++  if (ids.length === 0) return;
++  const inIds = { in: ids };
++  await prisma.session.deleteMany({ where: { userId: inIds } });
++  await prisma.emailToken.deleteMany({ where: { userId: inIds } });
++  await prisma.notification.deleteMany({ where: { userId: inIds } });
++  await prisma.notificationSetting.deleteMany({ where: { userId: inIds } });
++  await prisma.friendship.deleteMany({
++    where: { OR: [{ userId: inIds }, { friendId: inIds }] },
++  });
++  await prisma.friendRequest.deleteMany({
++    where: { OR: [{ requesterId: inIds }, { addresseeId: inIds }] },
++  });
++  await prisma.friendInvitation.deleteMany({
++    where: { OR: [{ inviterId: inIds }, { inviteeId: inIds }] },
++  });
++  await prisma.block.deleteMany({ where: { OR: [{ userId: inIds }, { blockedId: inIds }] } });
++  await prisma.room.deleteMany({ where: { creatorId: inIds } });
++  await prisma.game.deleteMany({
++    where: { OR: [{ whitePlayerId: inIds }, { blackPlayerId: inIds }] },
++  });
++  await prisma.user.deleteMany({ where: { id: inIds } });
++  await prisma.emailOutbox.deleteMany({
++    where: { to: { in: users.map((user) => user.email) } },
++  });
++}
++
++try {
++  await main();
++} catch (error) {
++  console.error(`FAIL: ${error.message}`);
++  process.exitCode = 1;
++} finally {
++  try {
++    await cleanup();
++  } catch (error) {
++    console.warn(`ВНИМАНИЕ: тестовые данные не удалены (${error.message}). Email: ${users.map((u) => u.email).join(', ')}`);
++  }
++  if (prisma) await prisma.$disconnect();
++}
+```
+
+### `apps/server/scripts/contract-check.mjs` — новый файл
+
+```diff
+@@ -0,0 +1,140 @@
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++
++// Статическая проверка контрактов @chess/shared: TS-типы нельзя импортировать из .mjs,
++// поэтому читаем исходники пакета и сверяем состав полей с ожидаемыми DTO.
++const TYPES_DIR = new URL('../../../packages/shared/src/types/', import.meta.url);
++const EVENTS_FILE = new URL('../../../packages/shared/src/events.ts', import.meta.url);
++
++const EXPECTED_DTOS = [
++  {
++    file: 'auth',
++    dto: 'AuthUserDto',
++    fields: ['id', 'email', 'username', 'role', 'emailVerified'],
++  },
++  {
++    file: 'auth',
++    dto: 'RegisterRequestDto',
++    fields: ['email', 'username', 'password', 'consent'],
++  },
++  { file: 'auth', dto: 'LoginRequestDto', fields: ['login', 'password'] },
++  { file: 'auth', dto: 'AuthResponseDto', fields: ['accessToken', 'user'] },
++  { file: 'auth', dto: 'ApiErrorDto', fields: ['code', 'message', 'requestId'] },
++  { file: 'chess', dto: 'ChessMoveDto', fields: ['from', 'to'] },
++  { file: 'chess', dto: 'MoveDto', fields: ['halfmove', 'from', 'to', 'san', 'uci', 'fenAfter'] },
++  {
++    file: 'chess',
++    dto: 'GameStateDto',
++    fields: ['id', 'fen', 'turn', 'status', 'isCheck', 'isCheckmate', 'isDraw', 'winner', 'moves', 'serverTime'],
++  },
++  { file: 'chess', dto: 'GameErrorDto', fields: ['code', 'message'] },
++  {
++    file: 'chess',
++    dto: 'RoomDto',
++    fields: ['id', 'code', 'creatorId', 'creatorColor', 'observers', 'allowObservers', 'status', 'createdAt', 'expiresAt'],
++  },
++  { file: 'friends', dto: 'FriendSummaryDto', fields: ['id', 'username', 'online'] },
++  {
++    file: 'friends',
++    dto: 'FriendRequestDto',
++    fields: ['id', 'requesterId', 'addresseeId', 'status', 'createdAt'],
++  },
++  {
++    file: 'friends',
++    dto: 'FriendInvitationDto',
++    fields: ['id', 'inviterId', 'inviteeId', 'color', 'status', 'createdAt', 'expiresAt'],
++  },
++  {
++    file: 'history',
++    dto: 'GameHistoryItemDto',
++    fields: ['id', 'whitePlayerId', 'winner', 'result', 'myColor', 'isImported', 'plies'],
++  },
++  { file: 'history', dto: 'GameHistoryPageDto', fields: ['items', 'total', 'page', 'pages', 'limit'] },
++  {
++    file: 'notifications',
++    dto: 'NotificationDto',
++    fields: ['id', 'type', 'title', 'body', 'read', 'createdAt'],
++  },
++  { file: 'notifications', dto: 'NotificationPageDto', fields: ['items', 'total'] },
++  { file: 'admin', dto: 'AdminUserDto', fields: ['id', 'username', 'role', 'active'] },
++  {
++    file: 'admin',
++    dto: 'AdminSettingsDto',
++    fields: ['maxObservers', 'roomTtlMinutes', 'notificationRetentionDays', 'mailDailyLimit'],
++  },
++];
++
++const EXPECTED_EVENTS = [
++  'game:join',
++  'game:move',
++  'game:resign',
++  'game:abort',
++  'game:draw-offer',
++  'game:draw-accept',
++  'game:draw-decline',
++  'game:takeback-request',
++  'game:takeback-accept',
++  'game:takeback-decline',
++  'game:ping',
++  'game:pong',
++  'game:state',
++  'game:error',
++];
++
++function readTypeSource(file) {
++  return readFileSync(new URL(`${file}.ts`, TYPES_DIR), 'utf8');
++}
++
++function interfaceBody(source, dto) {
++  const start = source.indexOf(`export interface ${dto} `);
++  assert.notEqual(start, -1, `${dto}: интерфейс не найден`);
++  const open = source.indexOf('{', start);
++  let depth = 0;
++  for (let index = open; index < source.length; index += 1) {
++    if (source[index] === '{') depth += 1;
++    if (source[index] === '}') {
++      depth -= 1;
++      if (depth === 0) return source.slice(open + 1, index);
++    }
++  }
++  throw new Error(`${dto}: незакрытый интерфейс`);
++}
++
++function fieldsOf(source, dto) {
++  const body = interfaceBody(source, dto);
++  return new Set(
++    [...body.matchAll(/^[ \t]{2,}([A-Za-z_]\w*)\??[ \t]*:/gm)].map((match) => match[1]),
++  );
++}
++
++let failed = 0;
++for (const { file, dto, fields } of EXPECTED_DTOS) {
++  const source = readTypeSource(file);
++  const actual = fieldsOf(source, dto);
++  const missing = fields.filter((field) => !actual.has(field));
++  if (missing.length > 0) {
++    failed += 1;
++    console.log(`FAIL ${dto} (${file}.ts): нет полей ${missing.join(', ')}`);
++  } else {
++    console.log(`OK   ${dto} (${file}.ts): ${fields.length} полей`);
++  }
++}
++
++const eventsSource = readFileSync(EVENTS_FILE, 'utf8');
++const actualEvents = new Set(
++  [...eventsSource.matchAll(/'(game:[a-z-]+)'/g)].map((match) => match[1]),
++);
++const missingEvents = EXPECTED_EVENTS.filter((event) => !actualEvents.has(event));
++if (missingEvents.length > 0) {
++  failed += 1;
++  console.log(`FAIL WS_EVENTS: нет событий ${missingEvents.join(', ')}`);
++} else {
++  console.log(`OK   WS_EVENTS: ${EXPECTED_EVENTS.length} событий`);
++}
++
++if (failed > 0) {
++  process.exitCode = 1;
++  console.error(`Контракты не совпадают: ${failed} ошибок`);
++} else {
++  console.log('OK: контракты @chess/shared совпадают с ожидаемыми');
++}
+```
+
+### `apps/server/src/admin/application/admin.service.spec.ts` — изменён
+
+```diff
+@@ -1,13 +1,14 @@
+ import type { AdminSettingsDto, AdminUserDto } from '@chess/shared';
+ import { BadRequestException, ForbiddenException } from '@nestjs/common';
+ 
+-import type { IAdminRepository } from '@/admin/domain';
++import type { AdminStatsPeriod, IAdminRepository } from '@/admin/domain';
+ import type { IEventBus } from '@/shared/application';
+ 
+ import { AdminService } from './admin.service';
+ 
+ class FakeRepository implements IAdminRepository {
+   public readonly calls: string[] = [];
++  public readonly periods: AdminStatsPeriod[] = [];
+   public target: AdminUserDto = {
+     id: 'target',
+     username: 'player',
+@@ -65,7 +66,8 @@
+     this.calls.push('setting');
+   }
+ 
+-  public async stats() {
++  public async stats(period: AdminStatsPeriod) {
++    this.periods.push(period);
+     return { registrations: 1, games: 2, blocked: 0 };
+   }
+ }
+@@ -104,8 +106,21 @@
+       ForbiddenException,
+     );
+     repository.target.role = 'player';
+-    expect(() => service.stats(14)).toThrow(BadRequestException);
++    expect(() => service.stats({ days: 14 })).toThrow(BadRequestException);
+     await expect(service.unblock('admin', 'missing', 'x')).resolves.toBeUndefined();
++  });
++
++  it('Принимает период статистики days или from/to', async () => {
++    const repository = new FakeRepository();
++    const service = new AdminService(repository, eventBus);
++    const from = new Date('2026-11-01T00:00:00.000Z');
++    const to = new Date('2026-11-29T00:00:00.000Z');
++
++    await service.stats({ days: 30 });
++    await service.stats({ from, to });
++
++    expect(repository.periods).toEqual([{ days: 30 }, { from, to }]);
++    expect(() => service.stats({ from: to, to: from })).toThrow(BadRequestException);
+   });
+ 
+   it('Проверяет пределы настроек', async () => {
+```
+
+### `apps/server/src/admin/application/admin.service.ts` — изменён
+
+```diff
+@@ -14,6 +14,7 @@
+ 
+ import {
+   AdminGameTerminatedEvent,
++  AdminStatsPeriod,
+   AdminUserFilter,
+   IAdminRepository,
+   UserBlockedEvent,
+@@ -101,11 +102,15 @@
+     await this.repository.setSetting(key, value);
+   }
+ 
+-  public stats(days: number): Promise<AdminStatsDto> {
+-    if (![7, 30, 90].includes(days)) {
+-      throw new BadRequestException('days must be 7, 30 or 90');
++  public stats(period: AdminStatsPeriod): Promise<AdminStatsDto> {
++    if ('days' in period) {
++      if (![7, 30, 90].includes(period.days)) {
++        throw new BadRequestException('days must be 7, 30 or 90');
++      }
++    } else if (period.from > period.to) {
++      throw new BadRequestException('from must be before to');
+     }
+-    return this.repository.stats(days);
++    return this.repository.stats(period);
+   }
+ 
+   private async findTarget(actorId: string, targetId: string): Promise<AdminUserDto> {
+```
+
+### `apps/server/src/admin/domain/admin.repository.interface.ts` — изменён
+
+```diff
+@@ -12,6 +12,8 @@
+   limit: number;
+ }
+ 
++export type AdminStatsPeriod = { days: number } | { from: Date; to: Date };
++
+ export interface IAdminRepository {
+   listUsers(filter: AdminUserFilter): Promise<{ items: AdminUserDto[]; total: number }>;
+   findUser(id: string): Promise<AdminUserDto | null>;
+@@ -24,5 +26,5 @@
+   listAudit(page: number, limit: number): Promise<AuditLogDto[]>;
+   getSettings(): Promise<AdminSettingsDto>;
+   setSetting(key: keyof AdminSettingsDto, value: number): Promise<void>;
+-  stats(days: number): Promise<AdminStatsDto>;
++  stats(period: AdminStatsPeriod): Promise<AdminStatsDto>;
+ }
+```
+
+### `apps/server/src/admin/infrastructure/prisma-admin.repository.ts` — изменён
+
+```diff
+@@ -1,7 +1,7 @@
+ import type { AdminSettingsDto, AdminStatsDto, AdminUserDto, AuditLogDto } from '@chess/shared';
+ import { Injectable } from '@nestjs/common';
+ 
+-import type { AdminUserFilter, IAdminRepository } from '@/admin/domain';
++import type { AdminStatsPeriod, AdminUserFilter, IAdminRepository } from '@/admin/domain';
+ import { PrismaService } from '@/shared/infrastructure';
+ 
+ @Injectable()
+@@ -146,11 +146,14 @@
+     });
+   }
+ 
+-  public async stats(days: number): Promise<AdminStatsDto> {
+-    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
++  public async stats(period: AdminStatsPeriod): Promise<AdminStatsDto> {
++    const { from, to } =
++      'days' in period
++        ? { from: new Date(Date.now() - period.days * 24 * 60 * 60 * 1000), to: new Date() }
++        : period;
+     const [registrations, games, blocked] = await this.prisma.$transaction([
+-      this.prisma.user.count({ where: { createdAt: { gte: since } } }),
+-      this.prisma.game.count({ where: { startedAt: { gte: since } } }),
++      this.prisma.user.count({ where: { createdAt: { gte: from, lte: to } } }),
++      this.prisma.game.count({ where: { startedAt: { gte: from, lte: to } } }),
+       this.prisma.user.count({ where: { blockedReason: { not: null } } }),
+     ]);
+     return { registrations, games, blocked };
+```
+
+### `apps/server/src/admin/presentation/admin.controller.ts` — изменён
+
+```diff
+@@ -94,6 +94,9 @@
+   @Get('stats')
+   @ApiOperation({ summary: 'Статистика регистраций и партий' })
+   public stats(@Query() query: AdminStatsQueryDto): Promise<AdminStatsDto> {
+-    return this.admin.stats(query.days ?? 7);
++    if (query.from && query.to) {
++      return this.admin.stats({ from: new Date(query.from), to: new Date(query.to) });
++    }
++    return this.admin.stats({ days: query.days ?? 7 });
+   }
+ }
+```
+
+### `apps/server/src/admin/presentation/dto/admin.dto.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,36 @@
++import 'reflect-metadata';
++
++jest.mock('@nestjs/swagger', () => ({
++  ApiProperty: () => () => undefined,
++  ApiPropertyOptional: () => () => undefined,
++}));
++
++import { plainToInstance } from 'class-transformer';
++import { validate } from 'class-validator';
++
++import { AdminStatsQueryDto } from './admin.dto';
++
++async function errorsOf(input: Record<string, unknown>): Promise<number> {
++  const dto = plainToInstance(AdminStatsQueryDto, input);
++  return (await validate(dto)).length;
++}
++
++describe('AdminStatsQueryDto', () => {
++  it('пропускает days из списка и пару ISO-дат', async () => {
++    expect(await errorsOf({ days: '7' })).toBe(0);
++    expect(
++      await errorsOf({ from: '2026-11-01T00:00:00.000Z', to: '2026-11-29T00:00:00.000Z' }),
++    ).toBe(0);
++  });
++
++  it('отклоняет неверный days, одну дату и неверный порядок', async () => {
++    expect(await errorsOf({ days: '14' })).toBeGreaterThan(0);
++    expect(await errorsOf({ from: '2026-11-01T00:00:00.000Z' })).toBeGreaterThan(0);
++    expect(
++      await errorsOf({ from: '2026-11-29T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' }),
++    ).toBeGreaterThan(0);
++    expect(
++      await errorsOf({ days: '7', from: '2026-11-01T00:00:00.000Z', to: '2026-11-29T00:00:00.000Z' }),
++    ).toBeGreaterThan(0);
++  });
++});
+```
+
+### `apps/server/src/admin/presentation/dto/admin.dto.ts` — изменён
+
+```diff
+@@ -3,11 +3,16 @@
+ import {
+   IsIn,
+   IsInt,
++  IsISO8601,
+   IsOptional,
+   IsString,
+   Max,
+   MaxLength,
+   Min,
++  Validate,
++  ValidationArguments,
++  ValidatorConstraint,
++  ValidatorConstraintInterface,
+ } from 'class-validator';
+ 
+ export class AdminReasonDto {
+@@ -45,12 +50,41 @@
+   page?: number;
+ }
+ 
++@ValidatorConstraint({ name: 'adminStatsPeriod', async: false })
++class AdminStatsPeriodConstraint implements ValidatorConstraintInterface {
++  validate(_value: unknown, args: ValidationArguments): boolean {
++    const query = args.object as AdminStatsQueryDto;
++    if (query.from === undefined && query.to === undefined) {
++      return query.days === undefined || [7, 30, 90].includes(query.days);
++    }
++    if (query.days !== undefined || !query.from || !query.to) {
++      return false;
++    }
++    return Date.parse(query.from) <= Date.parse(query.to);
++  }
++
++  defaultMessage(): string {
++    return 'Укажите days (7, 30 или 90) либо обе даты from и to в формате ISO';
++  }
++}
++
+ export class AdminStatsQueryDto {
+   @ApiPropertyOptional({ enum: [7, 30, 90], default: 7 })
+   @IsOptional()
+   @Type(() => Number)
+   @IsIn([7, 30, 90])
+   days?: number;
++
++  @ApiPropertyOptional({ format: 'date-time' })
++  @IsOptional()
++  @IsISO8601()
++  @Validate(AdminStatsPeriodConstraint)
++  from?: string;
++
++  @ApiPropertyOptional({ format: 'date-time' })
++  @IsOptional()
++  @IsISO8601()
++  to?: string;
+ }
+ 
+ export class AdminSettingsDto {
+```
+
+### `apps/server/src/auth/application/services/auth-cleanup.service.spec.ts` — изменён
+
+```diff
+@@ -24,6 +24,10 @@
+   }
+ 
+   public async save(): Promise<void> {
++    throw new Error('not used');
++  }
++
++  public async deleteAccount(): Promise<void> {
+     throw new Error('not used');
+   }
+ 
+```
+
+### `apps/server/src/auth/application/services/auth.service.spec.ts` — изменён
+
+```diff
+@@ -50,6 +50,7 @@
+ 
+ class InMemoryUserRepository implements IUserRepository {
+   public readonly users = new Map<string, User>();
++  public readonly deletions: Array<{ id: string; email: string }> = [];
+ 
+   public async findById(id: UserId): Promise<User | null> {
+     return this.users.get(id.value) ?? null;
+@@ -71,6 +72,11 @@
+ 
+   public async save(user: User): Promise<void> {
+     this.users.set(user.id, user);
++  }
++
++  public async deleteAccount(id: UserId, email: string): Promise<void> {
++    this.deletions.push({ id: id.value, email });
++    this.users.delete(id.value);
+   }
+ 
+   public async deleteExpiredUnverified(): Promise<number> {
+@@ -300,6 +306,30 @@
+     expect([...sessions.sessions.values()].every((session) => session.revokedAt)).toBe(true);
+   });
+ 
++  it('удаление учётки отклоняет неверный пароль и не трогает данные', async () => {
++    const user = makeUser();
++    await users.save(user);
++
++    const error = await service.deleteAccount(user.id, 'wrong-password').catch((reason) => reason);
++
++    expect(error).toBeInstanceOf(UnauthorizedException);
++    expect(users.users.has(user.id)).toBe(true);
++    expect(users.deletions).toHaveLength(0);
++  });
++
++  it('удаление учётки отзывает сессии и передаёт id с почтой в репозиторий', async () => {
++    const user = makeUser();
++    await users.save(user);
++    const login = await service.login('player', PASSWORD, {});
++
++    await service.deleteAccount(user.id, PASSWORD);
++
++    expect(users.users.has(user.id)).toBe(false);
++    expect(users.deletions).toEqual([{ id: user.id, email: user.email }]);
++    expect([...sessions.sessions.values()].every((session) => session.revokedAt)).toBe(true);
++    expect(login.accessToken).toBeDefined();
++  });
++
+   it('кэш проверки сессий не растёт бесконечно', () => {
+     const internals = sessionService as unknown as {
+       sessionCache: Map<string, unknown>;
+```
+
+### `apps/server/src/auth/application/services/auth.service.ts` — изменён
+
+```diff
+@@ -190,6 +190,21 @@
+     await this.enqueueEmail(user.email, 'password-changed', passwordChangedEmail());
+   }
+ 
++  public async deleteAccount(userIdStr: string, password: string): Promise<void> {
++    const userId = UserId.create(userIdStr);
++    const user = await this.userRepository.findById(userId);
++
++    if (!user || !(await this.verifyPassword(password, user.password))) {
++      throw new UnauthorizedException({
++        code: 'INVALID_CREDENTIALS',
++        message: 'Неверный пароль',
++      });
++    }
++
++    await this.sessionService.logoutAll(user.id);
++    await this.userRepository.deleteAccount(userId, user.email);
++  }
++
+   private async issueEmailToken(user: User, kind: EmailTokenKind, ttlMs: number): Promise<string> {
+     const token = randomBytes(32).toString('base64url');
+     const now = new Date();
+```
+
+### `apps/server/src/auth/domain/user.repository.interface.ts` — изменён
+
+```diff
+@@ -6,5 +6,6 @@
+   findByEmail(email: string): Promise<User | null>;
+   findByUsernameNormalized(username: string): Promise<User | null>;
+   save(user: User): Promise<void>;
++  deleteAccount(userId: UserId, email: string): Promise<void>;
+   deleteExpiredUnverified(before: Date): Promise<number>;
+ }
+```
+
+### `apps/server/src/auth/infrastructure/repositories/prisma-user.repository.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,72 @@
++import { UserId } from '@/auth/domain';
++import type { PrismaService } from '@/shared/infrastructure';
++
++import { PrismaUserRepository } from './prisma-user.repository';
++
++const userId = UserId.generate().value;
++const opponentId = UserId.generate().value;
++const email = 'player@example.com';
++
++function setup() {
++  const prisma = {
++    game: {
++      findMany: jest.fn().mockResolvedValue([
++        { id: 'g1', whitePlayerId: userId, blackPlayerId: opponentId, status: 'in_progress' },
++        { id: 'g2', whitePlayerId: opponentId, blackPlayerId: userId, status: 'finished' },
++      ]),
++      update: jest.fn().mockResolvedValue({}),
++    },
++    session: { deleteMany: jest.fn() },
++    room: { deleteMany: jest.fn() },
++    friendInvitation: { deleteMany: jest.fn() },
++    friendRequest: { deleteMany: jest.fn() },
++    friendship: { deleteMany: jest.fn() },
++    block: { deleteMany: jest.fn() },
++    emailToken: { deleteMany: jest.fn() },
++    emailOutbox: { deleteMany: jest.fn() },
++    user: { delete: jest.fn() },
++    $transaction: jest.fn(async (operations: Promise<unknown>[]) => Promise.all(operations)),
++  };
++  const repository = new PrismaUserRepository(prisma as unknown as PrismaService);
++  return { prisma, repository };
++}
++
++describe('PrismaUserRepository.deleteAccount', () => {
++  it('завершает активные партии поражением и помечает историю удалённым игроком', async () => {
++    const { prisma, repository } = setup();
++
++    await repository.deleteAccount(UserId.create(userId), email);
++
++    expect(prisma.game.update).toHaveBeenCalledTimes(2);
++    expect(prisma.game.update).toHaveBeenCalledWith({
++      where: { id: 'g1' },
++      data: {
++        whiteName: 'Удалённый игрок',
++        status: 'finished',
++        winner: 'b',
++        reason: 'resignation',
++        finishedAt: expect.any(Date),
++      },
++    });
++    expect(prisma.game.update).toHaveBeenCalledWith({
++      where: { id: 'g2' },
++      data: { blackName: 'Удалённый игрок' },
++    });
++  });
++
++  it('удаляет связанные данные и саму учётную запись', async () => {
++    const { prisma, repository } = setup();
++
++    await repository.deleteAccount(UserId.create(userId), email);
++
++    expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId } });
++    expect(prisma.room.deleteMany).toHaveBeenCalled();
++    expect(prisma.friendInvitation.deleteMany).toHaveBeenCalled();
++    expect(prisma.friendRequest.deleteMany).toHaveBeenCalled();
++    expect(prisma.friendship.deleteMany).toHaveBeenCalled();
++    expect(prisma.block.deleteMany).toHaveBeenCalled();
++    expect(prisma.emailToken.deleteMany).toHaveBeenCalledWith({ where: { userId } });
++    expect(prisma.emailOutbox.deleteMany).toHaveBeenCalledWith({ where: { to: email } });
++    expect(prisma.user.delete).toHaveBeenCalledWith({ where: { id: userId } });
++  });
++});
+```
+
+### `apps/server/src/auth/infrastructure/repositories/prisma-user.repository.ts` — изменён
+
+```diff
+@@ -2,6 +2,8 @@
+ 
+ import { IUserRepository, User, UserId } from '@/auth/domain';
+ import { PrismaService } from '@/shared/infrastructure';
++
++const DELETED_PLAYER_NAME = 'Удалённый игрок';
+ 
+ @Injectable()
+ export class PrismaUserRepository implements IUserRepository {
+@@ -57,6 +59,60 @@
+     });
+   }
+ 
++  public async deleteAccount(userId: UserId, email: string): Promise<void> {
++    const id = userId.value;
++    const now = new Date();
++    const games = await this.prisma.game.findMany({
++      where: { OR: [{ whitePlayerId: id }, { blackPlayerId: id }] },
++      select: { id: true, whitePlayerId: true, blackPlayerId: true, status: true },
++    });
++
++    const gameUpdates = games.map((game) => {
++      const asWhite = game.whitePlayerId === id;
++      const finish =
++        game.status === 'in_progress'
++          ? { status: 'finished', winner: asWhite ? 'b' : 'w', reason: 'resignation', finishedAt: now }
++          : {};
++      return this.prisma.game.update({
++        where: { id: game.id },
++        data: {
++          ...(asWhite ? { whiteName: DELETED_PLAYER_NAME } : { blackName: DELETED_PLAYER_NAME }),
++          ...finish,
++        },
++      });
++    });
++
++    await this.prisma.$transaction([
++      this.prisma.session.deleteMany({ where: { userId: id } }),
++      ...gameUpdates,
++      this.prisma.room.deleteMany({
++        where: {
++          OR: [
++            { creatorId: id },
++            { whitePlayerId: id },
++            { blackPlayerId: id },
++            { observers: { has: id } },
++          ],
++        },
++      }),
++      this.prisma.friendInvitation.deleteMany({
++        where: { OR: [{ inviterId: id }, { inviteeId: id }] },
++      }),
++      this.prisma.friendRequest.deleteMany({
++        where: { OR: [{ requesterId: id }, { addresseeId: id }] },
++      }),
++      this.prisma.friendship.deleteMany({
++        where: { OR: [{ userId: id }, { friendId: id }] },
++      }),
++      this.prisma.block.deleteMany({
++        where: { OR: [{ userId: id }, { blockedId: id }] },
++      }),
++      this.prisma.emailToken.deleteMany({ where: { userId: id } }),
++      this.prisma.emailOutbox.deleteMany({ where: { to: email } }),
++      this.prisma.user.delete({ where: { id } }),
++    ]);
++  }
++
+   public async deleteExpiredUnverified(before: Date): Promise<number> {
+     const expired = await this.prisma.user.findMany({
+       where: { emailVerifiedAt: null, createdAt: { lt: before } },
+```
+
+### `apps/server/src/auth/presentation/auth.controller.ts` — изменён
+
+```diff
+@@ -11,6 +11,7 @@
+   Res,
+   UnauthorizedException,
+ } from '@nestjs/common';
++import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+ import { Request, Response } from 'express';
+ 
+ import { AuthService, RequestMeta, SessionService } from '@/auth/application';
+@@ -18,6 +19,7 @@
+ import { AuthPresenter } from '@/auth/presentation/auth.presenter';
+ import { CurrentUser, UseAuth } from '@/auth/presentation/decorators';
+ import {
++  DeleteAccountDto,
+   ForgotPasswordDto,
+   LoginDto,
+   RegisterDto,
+@@ -25,6 +27,7 @@
+   VerifyEmailDto,
+ } from '@/auth/presentation/dto';
+ 
++@ApiTags('auth')
+ @Controller('auth')
+ export class AuthController {
+   constructor(
+@@ -33,6 +36,8 @@
+   ) {}
+ 
+   @Post('register')
++  @ApiOperation({ summary: 'Регистрация учётной записи' })
++  @ApiOkResponse({ description: 'Письмо подтверждения отправлено' })
+   @HttpCode(201)
+   public async register(@Body() body: RegisterDto): Promise<{ success: boolean }> {
+     await this.authService.register({
+@@ -45,6 +50,8 @@
+   }
+ 
+   @Post('login')
++  @ApiOperation({ summary: 'Вход по почте или имени' })
++  @ApiOkResponse({ description: 'Access-токен и профиль пользователя' })
+   @HttpCode(200)
+   public async login(
+     @Body() body: LoginDto,
+@@ -63,6 +70,8 @@
+   }
+ 
+   @Post('refresh')
++  @ApiOperation({ summary: 'Обновление access-токена' })
++  @ApiOkResponse({ description: 'Новый access-токен' })
+   @HttpCode(200)
+   public async refresh(
+     @Req() req: Request,
+@@ -85,6 +94,8 @@
+   }
+ 
+   @Post('verify-email')
++  @ApiOperation({ summary: 'Подтверждение почты' })
++  @ApiOkResponse({ description: 'Почта подтверждена' })
+   @HttpCode(200)
+   public async verifyEmail(@Body() body: VerifyEmailDto): Promise<{ success: boolean }> {
+     await this.authService.verifyEmail(body.token);
+@@ -92,6 +103,8 @@
+   }
+ 
+   @Post('password/forgot')
++  @ApiOperation({ summary: 'Запрос сброса пароля' })
++  @ApiOkResponse({ description: 'Письмо со ссылкой отправлено' })
+   @HttpCode(200)
+   public async forgotPassword(@Body() body: ForgotPasswordDto): Promise<{ success: boolean }> {
+     await this.authService.requestPasswordReset(body.email);
+@@ -99,6 +112,8 @@
+   }
+ 
+   @Post('password/reset')
++  @ApiOperation({ summary: 'Сброс пароля по токену' })
++  @ApiOkResponse({ description: 'Пароль изменён' })
+   @HttpCode(200)
+   public async resetPassword(@Body() body: ResetPasswordDto): Promise<{ success: boolean }> {
+     await this.authService.resetPassword(body.token, body.password);
+@@ -106,6 +121,9 @@
+   }
+ 
+   @Get('sessions')
++  @ApiBearerAuth()
++  @ApiOperation({ summary: 'Активные сессии пользователя' })
++  @ApiOkResponse({ description: 'Список сессий' })
+   @UseAuth()
+   public async sessions(
+     @CurrentUser('sub') userId: string,
+@@ -119,6 +137,9 @@
+   }
+ 
+   @Delete('sessions/:id')
++  @ApiBearerAuth()
++  @ApiOperation({ summary: 'Отзыв одной сессии' })
++  @ApiOkResponse({ description: 'Сессия отозвана' })
+   @UseAuth()
+   @HttpCode(200)
+   public async revokeSession(
+@@ -130,6 +151,9 @@
+   }
+ 
+   @Post('logout')
++  @ApiBearerAuth()
++  @ApiOperation({ summary: 'Выход из текущей сессии' })
++  @ApiOkResponse({ description: 'Сессия завершена' })
+   @UseAuth()
+   @HttpCode(200)
+   public async logout(
+@@ -142,6 +166,9 @@
+   }
+ 
+   @Post('logout-all')
++  @ApiBearerAuth()
++  @ApiOperation({ summary: 'Выход из всех сессий' })
++  @ApiOkResponse({ description: 'Все сессии завершены' })
+   @UseAuth()
+   @HttpCode(200)
+   public async logoutAll(
+@@ -151,6 +178,21 @@
+     await this.sessionService.logoutAll(userId);
+     AuthCookies.clearRefreshToken(res);
+     return { success: true };
++  }
++
++  @Delete('account')
++  @ApiBearerAuth()
++  @ApiOperation({ summary: 'Удаление учётной записи с подтверждением пароля' })
++  @ApiOkResponse({ description: 'Учётная запись удалена' })
++  @UseAuth()
++  @HttpCode(200)
++  public async deleteAccount(
++    @CurrentUser('sub') userId: string,
++    @Body() body: DeleteAccountDto,
++    @Res({ passthrough: true }) res: Response,
++  ): Promise<void> {
++    await this.authService.deleteAccount(userId, body.password);
++    AuthCookies.clearRefreshToken(res);
+   }
+ 
+   private requestMeta(req: Request): RequestMeta {
+```
+
+### `apps/server/src/auth/presentation/dto/auth.dto.ts` — изменён
+
+```diff
+@@ -1,3 +1,4 @@
++import { ApiProperty } from '@nestjs/swagger';
+ import { Equals, IsBoolean, IsEmail, IsNotEmpty, IsString, Matches } from 'class-validator';
+ 
+ import { PASSWORD_REGEX, USERNAME_REGEX } from '@/auth/application/auth.constants';
+@@ -55,3 +56,10 @@
+   })
+   password: string;
+ }
++
++export class DeleteAccountDto {
++  @ApiProperty({ description: 'Текущий пароль для подтверждения удаления' })
++  @IsString()
++  @IsNotEmpty({ message: 'Укажите пароль' })
++  password: string;
++}
+```
+
+### `apps/server/src/friends/application/friend.service.spec.ts` — изменён
+
+```diff
+@@ -171,12 +171,13 @@
+ const users: IUserDirectory = {
+   search: async (prefix, limit, excludeIds) =>
+     [
+-      { id: 'u2', username: 'alice', online: true },
+-      { id: 'u3', username: 'alicia', online: false },
++      { id: 'u2', username: 'alice', online: true, inGame: true },
++      { id: 'u3', username: 'alicia', online: false, inGame: false },
+     ].filter((entry) => !excludeIds.includes(entry.id) && entry.username.startsWith(prefix))
+       .slice(0, limit),
+   displayNames: async (ids) => Object.fromEntries(ids.map((id) => [id, `name-${id}`])),
+   onlineByIds: async (ids) => Object.fromEntries(ids.map((id) => [id, true])),
++  inGameByIds: async (ids) => Object.fromEntries(ids.map((id) => [id, true])),
+   isVisible: async () => true,
+ };
+ 
+```
+
+### `apps/server/src/friends/application/friend.service.ts` — изменён
+
+```diff
+@@ -70,12 +70,16 @@
+   public async listFriends(userId: string): Promise<FriendListDto> {
+     const ids = await this.repository.listFriendIds(userId);
+     const names = await this.users.displayNames(ids);
+-    const online = await this.users.onlineByIds(ids);
++    const [online, inGame] = await Promise.all([
++      this.users.onlineByIds(ids),
++      this.users.inGameByIds(ids),
++    ]);
+     return {
+       items: ids.map((id) => ({
+         id,
+         username: names[id] ?? id,
+         online: online[id] ?? false,
++        inGame: inGame[id] ?? false,
+       })),
+     };
+   }
+```
+
+### `apps/server/src/friends/application/user-directory.interface.ts` — изменён
+
+```diff
+@@ -2,11 +2,13 @@
+   id: string;
+   username: string;
+   online: boolean;
++  inGame: boolean;
+ }
+ 
+ export interface IUserDirectory {
+   search(prefix: string, limit: number, excludeIds: string[]): Promise<UserDirectoryEntry[]>;
+   displayNames(ids: string[]): Promise<Record<string, string>>;
+   onlineByIds(ids: string[]): Promise<Record<string, boolean>>;
++  inGameByIds(ids: string[]): Promise<Record<string, boolean>>;
+   isVisible(id: string): Promise<boolean>;
+ }
+```
+
+### `apps/server/src/friends/infrastructure/monolith-user-directory.ts` — изменён
+
+```diff
+@@ -25,11 +25,16 @@
+       take: limit,
+       orderBy: { usernameNormalized: 'asc' },
+     });
+-    const online = await this.onlineByIds(users.map((user) => user.id));
++    const ids = users.map((user) => user.id);
++    const [online, inGame] = await Promise.all([
++      this.onlineByIds(ids),
++      this.inGameByIds(ids),
++    ]);
+     return users.map((user) => ({
+       id: user.id,
+       username: user.username,
+       online: online[user.id] ?? false,
++      inGame: inGame[user.id] ?? false,
+     }));
+   }
+ 
+@@ -53,6 +58,22 @@
+     return Object.fromEntries(sessions.map((session) => [session.userId, true]));
+   }
+ 
++  public async inGameByIds(ids: string[]): Promise<Record<string, boolean>> {
++    const games = await this.prisma.game.findMany({
++      where: {
++        status: 'in_progress',
++        OR: [{ whitePlayerId: { in: ids } }, { blackPlayerId: { in: ids } }],
++      },
++      select: { whitePlayerId: true, blackPlayerId: true },
++    });
++    const result: Record<string, boolean> = {};
++    for (const game of games) {
++      if (game.whitePlayerId) result[game.whitePlayerId] = true;
++      if (game.blackPlayerId) result[game.blackPlayerId] = true;
++    }
++    return result;
++  }
++
+   public async isVisible(id: string): Promise<boolean> {
+     const user = await this.prisma.user.findUnique({
+       where: { id },
+```
+
+### `apps/server/src/main.ts` — изменён
+
+```diff
+@@ -30,7 +30,9 @@
+ 
+   const swaggerConfig = new DocumentBuilder()
+     .setTitle('Chess Application API')
+-    .setDescription('REST API documentation for the Chess Application')
++    .setDescription(
++      'REST API documentation for the Chess Application. WebSocket-события namespace `/game` описаны в [AsyncAPI](docs/asyncapi.yaml).',
++    )
+     .setVersion('1.0')
+     .addBearerAuth()
+     .build();
+```
+
+### `apps/server/src/profile/application/profile.service.spec.ts` — изменён
+
+```diff
+@@ -19,7 +19,17 @@
+   findCountry: async (code) =>
+     code === 'RU' ? { code: 'RU', nameRu: 'Россия', nameEn: 'Russia' } : null,
+   listCountries: async () => [],
+-  statsFor: async () => ({ games: 2, wins: 1, losses: 0, draws: 1, byCategory: { blitz: 2 } }),
++  statsFor: async () => ({
++    games: 2,
++    wins: 1,
++    losses: 0,
++    draws: 1,
++    byCategory: { blitz: 2 },
++    byColor: {
++      w: { games: 1, wins: 0, losses: 0, draws: 1 },
++      b: { games: 1, wins: 1, losses: 0, draws: 0 },
++    },
++  }),
+ };
+ 
+ describe('ProfileService', () => {
+@@ -34,6 +44,10 @@
+       losses: 0,
+       draws: 1,
+       byCategory: { blitz: 2 },
++      byColor: {
++        w: { games: 1, wins: 0, losses: 0, draws: 1 },
++        b: { games: 1, wins: 1, losses: 0, draws: 0 },
++      },
+     });
+   });
+ 
+```
+
+### `apps/server/src/profile/infrastructure/prisma-profile.repository.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,55 @@
++import type { PrismaService } from '@/shared/infrastructure';
++
++import { PrismaProfileRepository } from './prisma-profile.repository';
++
++describe('PrismaProfileRepository.statsFor', () => {
++  it('считает статистику по цветам относительно запрошенного игрока', async () => {
++    const findMany = jest.fn().mockResolvedValue([
++      {
++        winner: 'w',
++        whitePlayerId: 'u1',
++        blackPlayerId: 'u2',
++        timeControlMinutes: 3,
++        timeControlIncrementSeconds: 2,
++      },
++      {
++        winner: 'w',
++        whitePlayerId: 'u3',
++        blackPlayerId: 'u1',
++        timeControlMinutes: 3,
++        timeControlIncrementSeconds: 2,
++      },
++      {
++        winner: 'draw',
++        whitePlayerId: 'u2',
++        blackPlayerId: 'u1',
++        timeControlMinutes: null,
++        timeControlIncrementSeconds: null,
++      },
++    ]);
++    const repository = new PrismaProfileRepository({
++      game: { findMany },
++    } as unknown as PrismaService);
++
++    const stats = await repository.statsFor('u1');
++
++    expect(findMany).toHaveBeenCalledWith(
++      expect.objectContaining({
++        where: {
++          OR: [{ whitePlayerId: 'u1' }, { blackPlayerId: 'u1' }],
++          status: 'finished',
++        },
++      }),
++    );
++    expect(stats).toMatchObject({
++      games: 3,
++      wins: 1,
++      losses: 1,
++      draws: 1,
++      byColor: {
++        w: { games: 1, wins: 1, losses: 0, draws: 0 },
++        b: { games: 2, wins: 0, losses: 1, draws: 1 },
++      },
++    });
++  });
++});
+```
+
+### `apps/server/src/profile/infrastructure/prisma-profile.repository.ts` — изменён
+
+```diff
+@@ -83,13 +83,27 @@
+       losses: 0,
+       draws: 0,
+       byCategory: {},
++      byColor: {
++        w: { games: 0, wins: 0, losses: 0, draws: 0 },
++        b: { games: 0, wins: 0, losses: 0, draws: 0 },
++      },
+     };
+ 
+     for (const game of games) {
+       const myColor = game.whitePlayerId === userId ? 'w' : 'b';
+-      if (game.winner === 'draw') stats.draws += 1;
+-      else if (game.winner === myColor) stats.wins += 1;
+-      else stats.losses += 1;
++      const byColor = stats.byColor[myColor];
++      byColor.games += 1;
++
++      if (game.winner === 'draw') {
++        stats.draws += 1;
++        byColor.draws += 1;
++      } else if (game.winner === myColor) {
++        stats.wins += 1;
++        byColor.wins += 1;
++      } else {
++        stats.losses += 1;
++        byColor.losses += 1;
++      }
+ 
+       const category = categoryOf(game.timeControlMinutes, game.timeControlIncrementSeconds);
+       if (category) stats.byCategory[category] = (stats.byCategory[category] ?? 0) + 1;
+```
+
+### `apps/server/src/room/application/room.service.spec.ts` — изменён
+
+```diff
+@@ -8,6 +8,8 @@
+ 
+ class FakeRoomRepository implements IRoomRepository {
+   public readonly rooms = new Map<string, Room>();
++  public readonly activeGameUsers = new Set<string>();
++  public readonly closedFor: string[] = [];
+ 
+   public async findById(id: RoomId): Promise<Room | null> {
+     return this.rooms.get(id.value) ?? null;
+@@ -15,6 +17,25 @@
+ 
+   public async findByCode(code: RoomCode): Promise<Room | null> {
+     return [...this.rooms.values()].find((room) => room.code === code.code) ?? null;
++  }
++
++  public async hasWaitingRoom(userId: UserId): Promise<boolean> {
++    return [...this.rooms.values()].some(
++      (room) => room.creatorId.equals(userId) && room.status === 'waiting',
++    );
++  }
++
++  public async hasActiveGame(userId: UserId): Promise<boolean> {
++    return this.activeGameUsers.has(userId.value);
++  }
++
++  public async closeWaitingRooms(userId: UserId): Promise<void> {
++    this.closedFor.push(userId.value);
++    for (const room of this.rooms.values()) {
++      if (room.creatorId.equals(userId) && room.status === 'waiting') {
++        room.cancel();
++      }
++    }
+   }
+ 
+   public async save(room: Room): Promise<void> {
+@@ -104,6 +125,47 @@
+     );
+   });
+ 
++  it('запрещает вторую ожидающую комнату одного создателя', async () => {
++    const { service } = setup();
++    await service.createRoom(creator, creationOptions);
++
++    await expect(service.createRoom(creator, creationOptions)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++  });
++
++  it('запрещает вход в комнату при активной игре пользователя', async () => {
++    const { service, repository } = setup();
++    const room = await service.createRoom(creator, creationOptions);
++    repository.activeGameUsers.add(guest);
++
++    await expect(service.joinRoom(room.code, guest, 'black')).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++  });
++
++  it('запрещает создавать комнату при активной игре', async () => {
++    const { service, repository } = setup();
++    repository.activeGameUsers.add(creator);
++
++    await expect(service.createRoom(creator, creationOptions)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++  });
++
++  it('при старте игры закрывает ожидающую комнату присоединившегося игрока', async () => {
++    const { service, repository } = setup();
++    const ownRoom = await service.createRoom(guest, creationOptions);
++    const room = await service.createRoom(creator, creationOptions);
++
++    const result = await service.joinRoom(room.code, guest, 'black');
++
++    expect(result.gameId).toBeDefined();
++    expect(result.room.status).toBe('in_game');
++    expect(ownRoom.status).toBe('closed');
++    expect(repository.closedFor).toContain(guest);
++  });
++
+   it('creates the rematch with swapped colors', async () => {
+     const { service, gameClient } = setup();
+     const room = await service.createRoom(creator, creationOptions);
+```
+
+### `apps/server/src/room/application/room.service.ts` — изменён
+
+```diff
+@@ -52,10 +52,18 @@
+   ) {}
+ 
+   public async createRoom(userIdStr: string, options: RoomCreationOptions): Promise<Room> {
++    const userId = UserId.create(userIdStr);
++    if (await this.roomRepository.hasWaitingRoom(userId)) {
++      throw new BadRequestException('Only one waiting room is allowed');
++    }
++    if (await this.roomRepository.hasActiveGame(userId)) {
++      throw new BadRequestException('User already has an active game');
++    }
++
+     const ttlMinutes = this.settings ? await this.settings.get('roomTtlMinutes') : undefined;
+     const maxObservers = this.settings ? await this.settings.get('maxObservers') : undefined;
+     const room = this.runDomain(() =>
+-      Room.create(RoomId.generate(), UserId.create(userIdStr), {
++      Room.create(RoomId.generate(), userId, {
+         ...options,
+         ...(ttlMinutes ? { ttlMs: ttlMinutes * 60_000 } : {}),
+         ...(maxObservers !== undefined ? { maxObservers } : {}),
+@@ -91,6 +99,10 @@
+     const room = await this.findRoom(identifier);
+     const userId = UserId.create(userIdStr);
+ 
++    if (await this.roomRepository.hasActiveGame(userId)) {
++      throw new BadRequestException('User already has an active game');
++    }
++
+     if (role === 'observer' && this.settings) {
+       const limit = await this.settings.get('maxObservers');
+       if (room.observers.length >= limit) {
+@@ -106,6 +118,9 @@
+     }
+ 
+     await this.persist(room);
++    if (gameId) {
++      await this.roomRepository.closeWaitingRooms(userId, new Date());
++    }
+     return { room, gameId };
+   }
+ 
+```
+
+### `apps/server/src/room/domain/room.repository.interface.ts` — изменён
+
+```diff
+@@ -1,9 +1,14 @@
++import { UserId } from '@/auth/domain';
++
+ import { Room } from './aggregate-roots/room.aggregate';
+ import { RoomCode, RoomId } from './value-objects';
+ 
+ export interface IRoomRepository {
+   findById(id: RoomId): Promise<Room | null>;
+   findByCode(code: RoomCode): Promise<Room | null>;
++  hasWaitingRoom(userId: UserId): Promise<boolean>;
++  hasActiveGame(userId: UserId): Promise<boolean>;
++  closeWaitingRooms(userId: UserId, now: Date): Promise<void>;
+   save(room: Room): Promise<void>;
+   delete(id: RoomId): Promise<void>;
+ }
+```
+
+### `apps/server/src/room/infrastructure/prisma-room.repository.ts` — изменён
+
+```diff
+@@ -18,6 +18,34 @@
+   public async findByCode(code: RoomCode): Promise<Room | null> {
+     const record = await this.prisma.room.findUnique({ where: { code: code.code } });
+     return record ? this.toDomain(record) : null;
++  }
++
++  public async hasWaitingRoom(userId: UserId): Promise<boolean> {
++    const count = await this.prisma.room.count({
++      where: {
++        creatorId: userId.value,
++        status: 'waiting',
++        expiresAt: { gt: new Date() },
++      },
++    });
++    return count > 0;
++  }
++
++  public async hasActiveGame(userId: UserId): Promise<boolean> {
++    const count = await this.prisma.game.count({
++      where: {
++        status: 'in_progress',
++        OR: [{ whitePlayerId: userId.value }, { blackPlayerId: userId.value }],
++      },
++    });
++    return count > 0;
++  }
++
++  public async closeWaitingRooms(userId: UserId, now: Date): Promise<void> {
++    await this.prisma.room.updateMany({
++      where: { creatorId: userId.value, status: 'waiting' },
++      data: { status: 'closed', expiresAt: now },
++    });
+   }
+ 
+   public async save(room: Room): Promise<void> {
+```
+
+### `apps/server/src/room/presentation/room.controller.ts` — изменён
+
+```diff
+@@ -1,16 +1,20 @@
+ import { Body, Controller, Get, Param, Post } from '@nestjs/common';
++import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+ 
+ import { CurrentUser, UseAuth } from '@/auth';
+ import { RoomService } from '@/room/application';
+ import { CreateRoomDto, JoinRoomDto } from '@/room/presentation/dto';
+ import { RoomPresenter } from '@/room/presentation/room.presenter';
+ 
++@ApiTags('rooms')
++@ApiBearerAuth()
+ @UseAuth()
+ @Controller('rooms')
+ export class RoomController {
+   constructor(private readonly roomService: RoomService) {}
+ 
+   @Post()
++  @ApiOperation({ summary: 'Создать комнату' })
+   public async createRoom(
+     @CurrentUser('sub') userId: string,
+     @Body() dto: CreateRoomDto,
+@@ -20,18 +24,21 @@
+   }
+ 
+   @Get('code/:code')
++  @ApiOperation({ summary: 'Найти комнату по коду' })
+   public async getRoomByCode(@Param('code') code: string) {
+     const room = await this.roomService.getRoomByCode(code);
+     return RoomPresenter.toDto(room);
+   }
+ 
+   @Get(':id')
++  @ApiOperation({ summary: 'Состояние комнаты' })
+   public async getRoom(@Param('id') id: string) {
+     const room = await this.roomService.getRoom(id);
+     return RoomPresenter.toDto(room);
+   }
+ 
+   @Post(':id/join')
++  @ApiOperation({ summary: 'Сесть за стол (white/black/observer)' })
+   public async joinRoom(
+     @Param('id') id: string,
+     @CurrentUser('sub') userId: string,
+@@ -42,6 +49,7 @@
+   }
+ 
+   @Post(':id/leave')
++  @ApiOperation({ summary: 'Покинуть комнату' })
+   public async leaveRoom(
+     @Param('id') id: string,
+     @CurrentUser('sub') userId: string,
+@@ -51,6 +59,7 @@
+   }
+ 
+   @Post(':id/cancel')
++  @ApiOperation({ summary: 'Отменить комнату (создатель)' })
+   public async cancelRoom(
+     @Param('id') id: string,
+     @CurrentUser('sub') userId: string,
+@@ -60,6 +69,7 @@
+   }
+ 
+   @Post(':id/rematch')
++  @ApiOperation({ summary: 'Запросить рематч после завершённой партии' })
+   public async requestRematch(
+     @Param('id') id: string,
+     @CurrentUser('sub') userId: string,
+@@ -69,6 +79,7 @@
+   }
+ 
+   @Post(':id/rematch/accept')
++  @ApiOperation({ summary: 'Принять рематч и создать новую партию' })
+   public async acceptRematch(
+     @Param('id') id: string,
+     @CurrentUser('sub') userId: string,
+```
+
+### `docs/admin-guide.md` — новый файл
+
+```diff
+@@ -0,0 +1,47 @@
++# Руководство администратора
++
++Админ — обычная учётная запись с `role = 'admin'`. Все эндпоинты требуют Bearer access-токен
++и проходят `AdminGuard`; действия блокировки/разблокировки/логаута пишутся в `AuditLog`.
++
++## Создание и отзыв прав
++
++```bash
++# Создать админа; однократный пароль печатается в консоль
++pnpm --filter @chess/server admin:create -- admin@example.com adminname
++
++# Отозвать права по userId (роль -> player, сессии отозваны, запись в аудит)
++pnpm --filter @chess/server admin:disable -- <user-id>
++```
++
++Оба скрипта работают напрямую с БД через `DATABASE_URL`; сервер запускать не обязательно.
++Пароль генерируется случайно и не сохраняется в открытом виде. В проде после входа
++рекомендуется сменить его через `POST /auth/password/forgot`.
++
++## Экран `/admin`
++
++Доступен только админам. Разделы: пользователи (поиск, фильтр заблокированных, 20 на
++страницу), аудит, системные настройки, статистика.
++
++| REST | Назначение |
++| --- | --- |
++| `GET /admin/users?page=&query=&blocked=true|false` | Список учётных записей |
++| `POST /admin/users/:id/block` | Блокировка, тело `{ "reason": "..." }` (до 500 символов) |
++| `POST /admin/users/:id/unblock` | Разблокировка, тело `{ "reason": "..." }` |
++| `POST /admin/users/:id/logout` | Принудительный выход из всех сессий, тело `{ "reason": "..." }` |
++| `GET /admin/audit?page=` | Журнал аудита (20 записей на страницу) |
++| `GET /admin/settings` | Текущие настройки |
++| `PATCH /admin/settings` | Частичное обновление настроек |
++| `GET /admin/stats?days=7|30|90` | Регистрации, партии, заблокированные |
++
++Настройки и допустимые диапазоны: `maxObservers` (0–50), `roomTtlMinutes` (5–240),
++`notificationRetentionDays` (30–365), `mailDailyLimit` (10–1000). Изменения сразу влияют
++на создание комнат, хранение уведомлений и лимит писем.
++
++## Типовые случаи
++
++- **Пользователь жалуется на вход.** `GET /admin/users?query=<email>` → `blockedReason`;
++  разблокировка через `POST /admin/users/:id/unblock` с причиной.
++- **Подозрительная сессия.** `POST /admin/users/:id/logout` отзывает все refresh-сессии;
++  пользователь видит недействительный access-токен в течение 15 минут.
++- **Переполнение комнат/писем.** Проверить `GET /admin/settings`, снизить `roomTtlMinutes`
++  или `mailDailyLimit`; история удаления старых уведомлений задаётся retention-настройкой.
+```
+
+### `docs/asyncapi.yaml` — новый файл
+
+```diff
+@@ -0,0 +1,365 @@
++asyncapi: 2.6.0
++info:
++  title: Chess Application — игровой WebSocket
++  version: 1.0.0
++  description: |
++    События игрового namespace `/game` (socket.io). Клиент подключается к namespace
++    `/game` с access-токеном в `auth.token`, после `game:join` попадает в комнату
++    `game:<gameId>` и получает `game:state` после каждого действия. Ошибки приходят
++    как `game:error` только инициатору запроса, `game:state` рассылается всем
++    участникам комнаты. Регистрация/логин/комнаты/история — REST API,
++    описанное в Swagger (`/api/docs`); рематч — только HTTP (см. `x-http-rematch`).
++    Источник имён событий: `packages/shared/src/events.ts`.
++servers:
++  default:
++    url: localhost:3000
++    protocol: ws
++    description: Локальный сервер; в проде заменить на hostname бэкенда.
++channels:
++  /game:
++    description: |
++      Socket.io namespace `/game`. Payload-объекты валидируются class-validator
++      (`whitelist: true`), поля синхронизации часов в `game:move` необязательны.
++    publish:
++      operationId: sendGameCommand
++      summary: Команды клиента — серверу
++      message:
++        oneOf:
++          - $ref: '#/components/messages/gameJoin'
++          - $ref: '#/components/messages/gamePing'
++          - $ref: '#/components/messages/gameMove'
++          - $ref: '#/components/messages/gameResign'
++          - $ref: '#/components/messages/gameAbort'
++          - $ref: '#/components/messages/gameDrawOffer'
++          - $ref: '#/components/messages/gameDrawAccept'
++          - $ref: '#/components/messages/gameDrawDecline'
++          - $ref: '#/components/messages/gameTakebackRequest'
++          - $ref: '#/components/messages/gameTakebackAccept'
++          - $ref: '#/components/messages/gameTakebackDecline'
++    subscribe:
++      operationId: receiveGameEvent
++      summary: События сервера — клиенту
++      message:
++        oneOf:
++          - $ref: '#/components/messages/gameState'
++          - $ref: '#/components/messages/gamePong'
++          - $ref: '#/components/messages/gameError'
++components:
++  messages:
++    gameJoin:
++      name: game:join
++      title: Подписка на партию
++      summary: Клиент запрашивает состояние и вступление в комнату `game:<gameId>`.
++      payload:
++        $ref: '#/components/schemas/GameId'
++      examples:
++        - name: join
++          payload:
++            gameId: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
++    gamePing:
++      name: game:ping
++      title: Проверка соединения
++      payload:
++        $ref: '#/components/schemas/Ping'
++      examples:
++        - name: ping
++          payload:
++            at: 1732905600000
++    gameMove:
++      name: game:move
++      title: Ход
++      summary: '`messageId` защищает от повторной отправки, `halfmove`/`fenBefore`/`rttMs` — для синхронизации часов.'
++      payload:
++        $ref: '#/components/schemas/MakeMove'
++      examples:
++        - name: e2-e4
++          payload:
++            gameId: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
++            move:
++              from: e2
++              to: e4
++            messageId: 8c1a0d3e-7a2b-4e5c-9f10-4b2c6a1d9e77
++            halfmove: 1
++            rttMs: 42
++    gameResign:
++      name: game:resign
++      title: Сдаться
++      payload:
++        $ref: '#/components/schemas/GameId'
++    gameAbort:
++      name: game:abort
++      title: Отменить партию
++      payload:
++        $ref: '#/components/schemas/GameId'
++    gameDrawOffer:
++      name: game:draw-offer
++      title: Предложить ничью
++      payload:
++        $ref: '#/components/schemas/GameId'
++    gameDrawAccept:
++      name: game:draw-accept
++      title: Принять ничью
++      payload:
++        $ref: '#/components/schemas/GameId'
++    gameDrawDecline:
++      name: game:draw-decline
++      title: Отклонить ничью
++      payload:
++        $ref: '#/components/schemas/GameId'
++    gameTakebackRequest:
++      name: game:takeback-request
++      title: Запросить отзыв хода
++      payload:
++        $ref: '#/components/schemas/GameId'
++    gameTakebackAccept:
++      name: game:takeback-accept
++      title: Принять отзыв хода
++      payload:
++        $ref: '#/components/schemas/GameId'
++    gameTakebackDecline:
++      name: game:takeback-decline
++      title: Отклонить отзыв хода
++      payload:
++        $ref: '#/components/schemas/GameId'
++    gameState:
++      name: game:state
++      title: Полное состояние партии
++      summary: Отправляется подключившемуся клиенту в ответ на `game:join` и всем в комнате после действия.
++      payload:
++        $ref: '#/components/schemas/GameState'
++      examples:
++        - name: initial-position
++          payload:
++            id: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
++            fen: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
++            turn: w
++            status: in_progress
++            isCheck: false
++            isCheckmate: false
++            isDraw: false
++            winner: null
++            moves: []
++            whiteTimeMs: 300000
++            blackTimeMs: 300000
++            serverTime: '2026-11-29T12:00:00.000Z'
++    gamePong:
++      name: game:pong
++      title: Ответ на ping
++      payload:
++        $ref: '#/components/schemas/Pong'
++      examples:
++        - name: pong
++          payload:
++            at: 1732905600000
++    gameError:
++      name: game:error
++      title: Ошибка команды
++      summary: HTTP-статус в `code` (например `FORBIDDEN`) или `GAME_ERROR` для прочих сбоев.
++      payload:
++        $ref: '#/components/schemas/GameError'
++      examples:
++        - name: not-your-turn
++          payload:
++            code: FORBIDDEN
++            message: Not your turn
++        - name: unexpected
++          payload:
++            code: GAME_ERROR
++            message: Game action failed
++  schemas:
++    Square:
++      type: string
++      pattern: '^[a-h][1-8]$'
++      description: Координата поля в UCI-формате.
++      example: e4
++    Color:
++      type: string
++      enum: [w, b]
++    PieceType:
++      type: string
++      enum: [p, n, b, r, q, k]
++    Winner:
++      type: string
++      nullable: true
++      enum: [w, b, draw]
++    Reason:
++      type: string
++      enum:
++        - checkmate
++        - resignation
++        - timeout
++        - draw_agreement
++        - aborted
++        - administrative
++        - stalemate
++        - repetition
++        - fifty_moves
++        - insufficient_material
++    GameStatus:
++      type: string
++      enum: [waiting, in_progress, finished]
++    GameId:
++      type: object
++      required: [gameId]
++      additionalProperties: false
++      properties:
++        gameId:
++          type: string
++          format: uuid
++    Ping:
++      type: object
++      required: [at]
++      additionalProperties: false
++      properties:
++        at:
++          type: integer
++          format: int64
++          description: Метка времени клиента в миллисекундах.
++    Pong:
++      type: object
++      required: [at]
++      additionalProperties: false
++      properties:
++        at:
++          type: integer
++          format: int64
++          description: Метка времени, полученная от клиента.
++    ChessMove:
++      type: object
++      required: [from, to]
++      properties:
++        from:
++          $ref: '#/components/schemas/Square'
++        to:
++          $ref: '#/components/schemas/Square'
++        promotion:
++          $ref: '#/components/schemas/PieceType'
++          description: Только n/b/r/q.
++    MakeMove:
++      type: object
++      required: [gameId, move]
++      additionalProperties: false
++      properties:
++        gameId:
++          type: string
++          format: uuid
++        move:
++          $ref: '#/components/schemas/ChessMove'
++        messageId:
++          type: string
++          description: Идемпотентность повторной отправки хода.
++        halfmove:
++          type: integer
++          minimum: 1
++        fenBefore:
++          type: string
++          description: FEN до хода, используется для проверки рассинхрона.
++        rttMs:
++          type: integer
++          minimum: 0
++          maximum: 10000
++    Move:
++      type: object
++      required: [halfmove, from, to, san, uci, fenAfter]
++      properties:
++        halfmove:
++          type: integer
++        from:
++          $ref: '#/components/schemas/Square'
++        to:
++          $ref: '#/components/schemas/Square'
++        promotion:
++          $ref: '#/components/schemas/PieceType'
++        san:
++          type: string
++          example: Nf3
++        uci:
++          type: string
++          example: g1f3
++        fenAfter:
++          type: string
++        whiteTimeMs:
++          type: integer
++        blackTimeMs:
++          type: integer
++    GameState:
++      type: object
++      required:
++        - id
++        - fen
++        - turn
++        - status
++        - isCheck
++        - isCheckmate
++        - isDraw
++        - winner
++        - moves
++        - serverTime
++      properties:
++        id:
++          type: string
++          format: uuid
++        fen:
++          type: string
++        turn:
++          $ref: '#/components/schemas/Color'
++        status:
++          $ref: '#/components/schemas/GameStatus'
++        isCheck:
++          type: boolean
++        isCheckmate:
++          type: boolean
++        isDraw:
++          type: boolean
++        winner:
++          $ref: '#/components/schemas/Winner'
++        reason:
++          $ref: '#/components/schemas/Reason'
++        moves:
++          type: array
++          items:
++            $ref: '#/components/schemas/Move'
++        whiteTimeMs:
++          type: integer
++        blackTimeMs:
++          type: integer
++        serverTime:
++          type: string
++          format: date-time
++        drawOffer:
++          type: object
++          description: Активное предложение ничьей.
++          properties:
++            by:
++              $ref: '#/components/schemas/Color'
++        takebackRequest:
++          type: object
++          description: Активный запрос отзыва хода.
++          properties:
++            by:
++              $ref: '#/components/schemas/Color'
++            plies:
++              type: integer
++              minimum: 1
++    GameError:
++      type: object
++      required: [code, message]
++      additionalProperties: false
++      properties:
++        code:
++          type: string
++          description: Имя HTTP-статуса или `GAME_ERROR`.
++        message:
++          type: string
++x-http-rematch:
++  description: |
++    Рематч делается через REST, а не через WebSocket: обе кнопки требуют завершённой
++    партии и аутентификации (Bearer access token). Ответы — DTO комнаты; после
++    принятия в ответе есть `gameId` новой партии.
++  endpoints:
++    - method: POST
++      path: /api/v1/rooms/{id}/rematch
++      summary: Запросить рематч
++    - method: POST
++      path: /api/v1/rooms/{id}/rematch/accept
++      summary: Принять рематч, создать новую партию
+```
+
+### `docs/owasp-checklist.md` — новый файл
+
+```diff
+@@ -0,0 +1,25 @@
++# OWASP Top 10 — фактический статус Chess Application
++
++Оценка по коду ветки `kursach` на 29 ноября 2026 года. «Есть» — реализовано в коде,
++«Нет» — не реализовано или реализовано частично. CI и внешние сканеры в проекте
++намеренно не используются.
++
++| Категория | Статус | Что в коде / что осталось |
++| --- | --- | --- |
++| A01 broken access control / нарушение контроля доступа | Есть (частично) | `UseAuth()` + `HttpAuthGuard`, `WsAuthGuard` и `AdminGuard`; проверка доступа к партии через `IGameAccessClient`; операции с друзьями/приглашениями проверяют владельца. Нет: ограничения «не более одной ожидающей комнаты и одной активной партии», удаления учётки по паролю. |
++| A02 cryptographic failures / криптографические ошибки | Есть | bcryptjs (cost 12) с SHA-256-прехэшем пароля; JWT `accessSecret`/`refreshSecret` читаются из env и обязательны (`assertRequiredEnv`); refresh-токен хранится хэшем, ротируется и отзывается всей семьёй при повторном использовании. Нет: ротации секретов и аппаратного хранилища. |
++| A03 injection / инъекции | Есть | Все запросы к БД через Prisma (параметризованные запросы), DTO проходят `ValidationPipe({ whitelist: true, transform: true })` на HTTP и в WebSocket-шлюзе. Ввод PGN — текст, парсер ограничен по размеру/числу партий. |
++| A04 insecure design / небезопасный дизайн | Есть (частично) | Подтверждение e-mail, consent при регистрации, блокировка аккаунта, TTL комнат и приглашений. Нет: лимитов на число комнат/партий и самоудаления аккаунта. |
++| A05 security misconfiguration / неверная конфигурация | Нет (есть дыры) | `app.enableCors({ origin: true, credentials: true })` — любой origin; нет `helmet`/security-заголовков; Swagger открыт на `/api/docs`; refresh-cookie `httpOnly` + `sameSite: strict`, но `secure` только при `NODE_ENV=production`. Нужно: whitelist origin'ов, security headers, выключить/docs в проде. |
++| A06 vulnerable and outdated components | Частично | Зависимости зафиксированы в `pnpm-lock.yaml`; обновление вручную. Нет: автоматической проверки уязвимостей (CI по решению проекта не добавляем). |
++| A07 identification and authentication failures | Есть (частично) | Access JWT 15m, refresh 30d с ротацией и обнаружением переиспользования; `httpOnly`, `sameSite: strict`, `secure` в проде. Есть внутренний троттлинг очереди писем (EMAIL_RATE_PER_MINUTE/HOUR). Нет: HTTP rate limit на `/auth/login`, `/auth/register`, `/auth/password/*`; CSRF-токена для cookie-refresh (сейчас защита только за счёт `sameSite: strict` — при смене на `Lax`/`None` нужен double-submit токен). |
++| A08 software and data integrity failures | Есть (частично) | Lockfile, валидация DTO, аудит административных действий. Нет: подписей/проверки целостности для внешних вызовов (интеграций, кроме SMTP, нет). |
++| A09 security logging and monitoring failures | Есть (частично) | `X-Request-Id` и `requestId` в ошибках, `AuditLog` для действий админа, логирование ошибок шлюза. Нет: централизованного сбора логов, алертов и мониторинга подозрительных входов. |
++| A10 server-side request forgery (SSRF) | Есть (риск минимален) | пользовательские данные не используются как URL для запросов; SMTP-настройки берутся из env. Стоит не выставлять админские настройки SMTP публично. |
++
++## Приоритетные шаги (вне текущей задачи)
++
++1. Заменить `origin: true` на список разрешённых origin'ов, добавить security headers (`helmet` или вручную).
++2. Добавить rate limit на auth-эндпоинты; для cookie-refresh — CSRF-токен при ослаблении `sameSite`.
++3. Закрыть или защитить Swagger в проде.
++4. Добавить `DELETE /auth/account` и ограничение одной активной партии/комнаты (описано в `docs/remaining-scope-design.md`).
+```
+
+### `docs/remaining-scope-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,29 @@
++# Остаток плана kursach — без Rabbit/CI/бэкапов
++
++Согласовано 29 ноября 2026 года. Argon2id не внедряем, bcrypt остаётся.
++
++## Функциональные дыры
++
++- Удаление учётки по паролю: `DELETE /auth/account` с телом `{password}`. Проверка пароля, отзыв сессий, завершение активных партий поражением с причиной `resignation`, удаление комнат/приглашений/дружбы/писем, пометка «Удалённый игрок» в history, удаление пользователя. Экран удаления в профиле.
++- Профиль: `byColor` в `ProfileStatsDto` (games/wins/losses/draws по белым и чёрным) и отображение в UI.
++- Лимиты игрока (4.6): не более одной ожидающей комнаты и одной активной партии с человеком; при старте игры ожидающая комната отменяется. Проверка в `RoomService.createRoom` и `joinRoom`.
++- Админка (9.7): параметры `from`/`to` для статистики произвольного периода вместе с существующими `days=7|30|90`.
++
++## Присутствие и Web Notifications
++
++- `FriendSummaryDto` получает `inGame: boolean`; источник — активная партия в `games` (status `in_progress`), без Redis и presence-сервиса. Приоритет статусов: «в игре» → «в сети» → «не в сети».
++- Web Notifications: кнопка запроса разрешения на экране уведомлений, затем браузерный push при увеличении счётчика непрочитанных; только после разрешения пользователя.
++
++## Документация и приёмка
++
++- AsyncAPI-описание сокета (`docs/asyncapi.yaml`) со ссылкой из Swagger; Swagger-аннотации на `auth`/`room`/`game` контроллерах, которых их ещё нет.
++- Контрактные и e2e-тесты без CI: локальные сценарии `register → friends → invitation → game → history`, проверка DTO/схем.
++- OWASP-чек-лист, руководства пользователя и администратора, краткая инструкция запуска.
++
++## Исключено по решению пользователя
++
++RabbitMQ, CI, бэкапы, Argon2id. Гонки хода/комнат пока не трогаем.
++
++## Проверки
++
++Тесты, typecheck, сборка, lint, prisma validate; e2e-скрипт запускается против локального сервера по отдельной команде.
+```
+
+### `docs/runbook.md` — новый файл
+
+```diff
+@@ -0,0 +1,82 @@
++# Runbook — локальный запуск и приёмка
++
++Краткая инструкция для ветки `kursach`. RabbitMQ, CI и бэкапы в проекте не используются.
++
++## 1. Подготовка
++
++```bash
++pnpm install
++docker compose up -d                 # только postgres:16-alpine, порт 5432
++```
++
++`apps/server/.env` (или окружение процесса):
++
++```dotenv
++DATABASE_URL=postgresql://chess:chess_password@localhost:5432/chess_db?schema=public
++JWT_ACCESS_SECRET=<случайная строка>
++JWT_REFRESH_SECRET=<другая случайная строка>
++PORT=3000
++CLIENT_URL=http://localhost:5173
++```
++
++Обязательны `DATABASE_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` — иначе сервер
++упадёт на старте с сообщением «Не заданы переменные окружения». SMTP-настройки нужны
++только для реальной отправки писем; локально письма попадают в таблицу `EmailOutbox`.
++
++```bash
++pnpm prisma:generate                         # сгенерировать Prisma Client
++pnpm --filter @chess/server prisma:deploy    # prisma migrate deploy
++```
++
++## 2. Запуск
++
++```bash
++pnpm dev                 # turbo: client :5173 + server :3000
++# или по отдельности:
++pnpm dev:backend
++pnpm dev:frontend
++```
++
++- API: http://localhost:3000/api/v1 (health: `/api/v1/health`)
++- Swagger: http://localhost:3000/api/docs (ссылка на AsyncAPI — в описании)
++- WebSocket: `ws://localhost:3000/game`, схема событий — `docs/asyncapi.yaml`
++- Клиент: http://localhost:5173 (Vite проксирует `/api` на `:3000`)
++
++Сервисы `backend`/`frontend` в `docker-compose.yml` закомментированы: приложение
++запускается локально через pnpm, в Docker поднимается только БД.
++
++## 3. Проверки
++
++```bash
++pnpm lint
++pnpm typecheck
++pnpm test
++pnpm --filter @chess/server build          # если менялся main.ts
++node --check apps/server/scripts/acceptance-full.mjs
++node --check apps/server/scripts/contract-check.mjs
++
++pnpm --filter @chess/server check:contracts # контракты @chess/shared, без сервера
++pnpm --filter @chess/server check:auth      # e2e авторизации, нужен сервер и БД
++pnpm --filter @chess/server check:e2e       # полный сценарий, нужен сервер и БД
++```
++
++E2E-скрипты обращаются к `http://localhost:3000` (переопределяется `BASE_URL`). Если
++сервер недоступен, скрипт печатает понятное сообщение и завершается с кодом 1. Сценарии
++создают тестовых пользователей с уникальным суффиксом; при неудачной уборке данные
++остаются в БД (в консоли будет напечатан email для ручной очистки).
++
++## 4. Типовые проблемы
++
++| Симптом | Проверка / действие |
++| --- | --- |
++| `Не заданы переменные окружения: ...` | Добавить три обязательных env-переменных и перезапустить сервер. |
++| `P2015 / P2021` при запросе | Не применены миграции: `pnpm --filter @chess/server prisma:deploy`. |
++| Вход даёт `EMAIL_NOT_VERIFIED` | Взять токен из `EmailOutbox` (поле `body`, шаблон `confirm-email?token=...`) и вызвать `POST /api/v1/auth/verify-email`. |
++| Письма не приходят | SMTP не настроен — это нормально для разработки; проверьте outbox. |
++| `ECONNREFUSED 3000` в e2e | Сервер не запущен или слушает другой порт; задать `BASE_URL`. |
++| `game:error` с кодом `FORBIDDEN` | Ход вне очереди или нет доступа к партии; проверьте `game:state` и `game:join`. |
++
++## 5. Администрирование
++
++Создание/отзыв прав — `admin:create` / `admin:disable`, экраны и REST — в
++[admin-guide.md](admin-guide.md). Вопросы безопасности — [owasp-checklist.md](owasp-checklist.md).
+```
+
+### `docs/user-guide.md` — новый файл
+
+```diff
+@@ -0,0 +1,67 @@
++# Руководство пользователя
++
++Клиент: http://localhost:5173, API: http://localhost:3000/api/v1, Swagger: http://localhost:3000/api/docs.
++События партии описаны в [asyncapi.yaml](asyncapi.yaml).
++
++## Вход и регистрация
++
++| Экран | Путь | Что делать |
++| --- | --- | --- |
++| Регистрация | `/register` | email, имя пользователя, пароль и согласие на обработку данных. Пароль 8–64 символа, хотя бы одна буква и одна цифра; имя — 3–20 символов (`a-z`, `A-Z`, `0-9`, `_`, `-`). |
++| Подтверждение e-mail | `/confirm-email?token=...` | Перейти по ссылке из письма. Без подтверждения вход невозможен (`EMAIL_NOT_VERIFIED`). Письмо приходит в outbox (для локальной разработки — таблица `EmailOutbox`). |
++| Вход | `/login` | email или имя пользователя + пароль. Access-токен живёт 15 минут, refresh — cookie на 30 дней с ротацией. |
++| Забыл пароль | `/forgot-password`, `/reset-password?token=...` | Запрос сбрасывает пароль по ссылке из письма и завершает все сессии. |
++| Приватность | `/privacy` | Текст согласия. |
++
++REST: `POST /auth/register`, `POST /auth/verify-email`, `POST /auth/login`, `POST /auth/refresh`,
++`POST /auth/logout`, `POST /auth/logout-all`, `POST /auth/password/forgot`,
++`POST /auth/password/reset`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`.
++
++## Главная и партия
++
++| Экран | Путь | Что делать |
++| --- | --- | --- |
++| Главная | `/` | Создать комнату, ввести код друга, посмотреть список приглашений. |
++| Комната | `/room`, `/room/:id` | Создать комнату с цветом и контролем времени, сесть за доску; приглашённый заходит по коду. |
++
++REST: `POST /rooms` (`creatorColor`, `timeControl`, `allowObservers`), `GET /rooms/code/:code`,
++`GET /rooms/:id`, `POST /rooms/:id/join` (`role: white|black|observer`),
++`POST /rooms/:id/leave`, `POST /rooms/:id/cancel`. Как только оба игрока заняли места,
++создаётся партия и в ответе комнаты появляется `gameId`.
++
++Игра идёт по WebSocket в namespace `/game`: `game:join` → `game:state`; ходы
++`game:move`, сдача `game:resign`, отмена `game:abort`, ничья `game:draw-*`,
++отзыв хода `game:takeback-*`, пинг `game:ping/pong`; ошибки приходят в `game:error`.
++Все поля и примеры — в AsyncAPI. Рематч после окончания партии — HTTP:
++`POST /rooms/:id/rematch` и `POST /rooms/:id/rematch/accept`.
++
++## Друзья и приглашения
++
++| Экран | Путь | Что делать |
++| --- | --- | --- |
++| Друзья | `/friends` | Поиск игрока, заявка в друзья, принятие/отклонение, блокировка, приглашение в игру. |
++
++REST: `GET /friends/search?q=`, `GET /friends`, `GET /friends/requests?direction=incoming|outgoing`,
++`POST /friends/requests` (`{userId}`), `POST /friends/requests/:id/{accept,decline,cancel}`,
++`POST /friends/invitations` (`{userId, color, timeControl}`),
++`GET /friends/invitations?direction=...`, `POST /friends/invitations/:id/{accept,decline,cancel}`,
++`GET /friends/:id/games`, `POST /friends/:id/block`, `DELETE /friends/:id/block`, `DELETE /friends/:id`.
++
++Приглашение может принять только друг: сначала примите заявку в друзья, затем приглашение.
++Принятие приглашения создаёт комнату и возвращает `roomId`/`roomCode`.
++
++## История, профиль, уведомления
++
++| Экран | Путь | Что делать |
++| --- | --- | --- |
++| История | `/history`, `/history/:id` | Фильтры по результату, категории, цвету, датам; просмотр партии с ходами и часами. |
++| Профиль | `/profile`, `/profiles/:id` | Своё имя и страна; публичный профиль без рейтинга. |
++| Уведомления | `/notifications` | Список (20 на страницу), непрочитанные, настройки по типам, «прочитать все». |
++
++REST: `GET /games` (page/result/category/color/from/to/opponent), `GET /games/:id`,
++`GET /games/:id/pgn`, `GET /games/export`, `POST /games/import` (`{pgn}`),
++`GET /profile/me`, `PATCH /profile/me`, `GET /profiles/:id`, `GET /countries`,
++`GET /notifications`, `GET /notifications/unread-count`, `GET/PATCH /notifications/settings`,
++`POST /notifications/:id/read`, `POST /notifications/read-all`, `DELETE /notifications/:id`.
++
++Административные экраны доступны только пользователям с ролью `admin` — см. [admin-guide.md](admin-guide.md).
+```
+
+### `packages/shared/src/types/auth.ts` — изменён
+
+```diff
+@@ -33,6 +33,10 @@
+   password: string;
+ }
+ 
++export interface DeleteAccountRequestDto {
++  password: string;
++}
++
+ export interface AuthResponseDto {
+   accessToken: string;
+   user: AuthUserDto;
+```
+
+### `packages/shared/src/types/friends.ts` — изменён
+
+```diff
+@@ -7,6 +7,7 @@
+   id: string;
+   username: string;
+   online: boolean;
++  inGame: boolean;
+ }
+ 
+ export interface FriendRequestDto {
+```
+
+### `packages/shared/src/types/profile.ts` — изменён
+
+```diff
+@@ -2,6 +2,13 @@
+   code: string;
+   nameRu: string;
+   nameEn: string;
++}
++
++export interface ProfileColorStatsDto {
++  games: number;
++  wins: number;
++  losses: number;
++  draws: number;
+ }
+ 
+ export interface ProfileStatsDto {
+@@ -10,6 +17,7 @@
+   losses: number;
+   draws: number;
+   byCategory: Record<string, number>;
++  byColor: Record<'w' | 'b', ProfileColorStatsDto>;
+ }
+ 
+ export interface ProfileDto {
+```
+
+## 2026-11-29 — Приглашения друзьям и игровой UX
+
+Backend: приглашения на 5 минут с цветом и контролем времени, только для друзей, с запретом дублей и блокировок; принятие создаёт комнату и сажает обоих игроков через `IRoomClient`; события идут в уведомления. Миграция `20261130140000_invitations` применена (14/14).
+
+Frontend: вкладка «Приглашения» с отправкой/принятием/отменой и переходом в созданную комнату; premove с локальной очередью, звук Web Audio, стрелки в просмотрщике, переключатель SAN/UCI.
+
+Проверки: сервер 165/165, клиент 14/14, typecheck, сборки, lint — без ошибок.
+
+### `apps/client/package.json` — изменён
+
+```diff
+@@ -7,7 +7,7 @@
+     "dev": "vite",
+     "build": "tsc -b && vite build",
+     "typecheck": "tsc --noEmit -p tsconfig.json",
+-    "test": "node --test src/features/game/model/board.test.ts",
++    "test": "node --test src/entities/game/model/board-view.test.ts src/entities/game/model/rtt.test.ts src/entities/game/model/premove.test.ts src/entities/game/model/notation.test.ts",
+     "preview": "vite preview",
+     "clean": "rimraf dist"
+   },
+```
+### `apps/client/src/entities/friend/api/friends.ts` — новый файл
+
+```diff
+@@ -0,0 +1,79 @@
++import type {
++  FriendInvitationDto,
++  FriendListDto,
++  FriendRequestDto,
++  GameHistoryItemDto,
++} from '@chess/shared';
++
++import { apiRequest } from '@/shared/api';
++
++export function searchFriends(query: string): Promise<FriendListDto> {
++  return apiRequest<FriendListDto>(`/friends/search?q=${encodeURIComponent(query)}`);
++}
++
++export function listFriends(): Promise<FriendListDto> {
++  return apiRequest<FriendListDto>('/friends');
++}
++
++export function listRequests(direction: 'incoming' | 'outgoing'): Promise<FriendRequestDto[]> {
++  return apiRequest<FriendRequestDto[]>(`/friends/requests?direction=${direction}`);
++}
++
++export function sendFriendRequest(userId: string): Promise<FriendRequestDto> {
++  return apiRequest<FriendRequestDto>('/friends/requests', {
++    method: 'POST',
++    body: JSON.stringify({ userId }),
++  });
++}
++
++export function answerRequest(id: string, action: 'accept' | 'decline' | 'cancel'): Promise<FriendRequestDto> {
++  return apiRequest<FriendRequestDto>(`/friends/requests/${id}/${action}`, { method: 'POST' });
++}
++
++export function removeFriend(id: string): Promise<void> {
++  return apiRequest<void>(`/friends/${id}`, { method: 'DELETE' });
++}
++
++export function blockFriend(id: string): Promise<void> {
++  return apiRequest<void>(`/friends/${id}/block`, { method: 'POST' });
++}
++
++export function unblockFriend(id: string): Promise<void> {
++  return apiRequest<void>(`/friends/${id}/block`, { method: 'DELETE' });
++}
++
++export function friendGames(id: string): Promise<GameHistoryItemDto[]> {
++  return apiRequest<GameHistoryItemDto[]>(`/friends/${id}/games`);
++}
++
++export interface CreateInvitationInput {
++  userId: string;
++  color: 'w' | 'b';
++  timeControl?: { minutes: number; incrementSeconds: number };
++}
++
++export function createInvitation(
++  input: CreateInvitationInput,
++): Promise<FriendInvitationDto> {
++  return apiRequest<FriendInvitationDto>('/friends/invitations', {
++    method: 'POST',
++    body: JSON.stringify(input),
++  });
++}
++
++export function listInvitations(
++  direction: 'incoming' | 'outgoing',
++): Promise<FriendInvitationDto[]> {
++  return apiRequest<FriendInvitationDto[]>(
++    `/friends/invitations?direction=${direction}`,
++  );
++}
++
++export function answerInvitation(
++  id: string,
++  action: 'accept' | 'decline' | 'cancel',
++): Promise<FriendInvitationDto> {
++  return apiRequest<FriendInvitationDto>(`/friends/invitations/${id}/${action}`, {
++    method: 'POST',
++  });
++}
+```
+### `apps/client/src/entities/friend/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './api/friends';
+```
+### `apps/client/src/entities/game/model/notation.test.ts` — новый файл
+
+```diff
+@@ -0,0 +1,17 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import { formatMove } from './notation.ts';
++
++const MOVE = { san: 'Nf3', uci: 'g1f3' };
++
++test('нотация SAN и UCI берётся из хода', () => {
++  assert.equal(formatMove(MOVE, 'san'), 'Nf3');
++  assert.equal(formatMove(MOVE, 'uci'), 'g1f3');
++});
++
++test('превращение и шах сохраняются в обеих нотациях', () => {
++  const promotion = { san: 'e8=Q+', uci: 'e7e8q' };
++  assert.equal(formatMove(promotion, 'san'), 'e8=Q+');
++  assert.equal(formatMove(promotion, 'uci'), 'e7e8q');
++});
+```
+### `apps/client/src/entities/game/model/notation.ts` — новый файл
+
+```diff
+@@ -0,0 +1,7 @@
++import type { MoveDto } from '@chess/shared';
++
++export type Notation = 'san' | 'uci';
++
++export function formatMove(move: Pick<MoveDto, 'san' | 'uci'>, notation: Notation): string {
++  return notation === 'uci' ? move.uci : move.san;
++}
+```
+### `apps/client/src/entities/game/model/premove.test.ts` — новый файл
+
+```diff
+@@ -0,0 +1,54 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import { decidePremove, isPremovePlayable, type Premove, premoveTargets } from './premove.ts';
++
++const INITIAL = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++const BLACK_TO_MOVE = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1';
++
++test('premove строится по фигуре и геометрии своей стороны', () => {
++  assert.deepEqual(premoveTargets(INITIAL, 'b', 'e7').sort(), ['e5', 'e6']);
++  assert.deepEqual(premoveTargets(INITIAL, 'b', 'e2'), []);
++  assert.equal(isPremovePlayable(INITIAL, 'b', { from: 'e7', to: 'e5' }), true);
++  assert.equal(isPremovePlayable(BLACK_TO_MOVE, 'b', { from: 'e7', to: 'e5' }), true);
++  assert.equal(isPremovePlayable(INITIAL, 'b', { from: 'e7', to: 'e4' }), false);
++});
++
++test('premove не переживает пропажу фигуры или перекрытие пути', () => {
++  const move: Premove = { from: 'g1', to: 'f3' };
++  const withoutKnight = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R w KQkq - 1 1';
++  const blocked = 'rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R w KQkq - 1 1';
++
++  assert.equal(isPremovePlayable(INITIAL, 'w', move), true);
++  assert.equal(isPremovePlayable(withoutKnight, 'w', move), false);
++  assert.equal(isPremovePlayable(blocked, 'w', move), false);
++});
++
++test('очередь ждёт свой ход и отправляет premove один раз', () => {
++  const move: Premove = { from: 'e2', to: 'e4' };
++  const opponentTurn = { id: 'g1', fen: INITIAL, turn: 'b' as const, status: 'in_progress' as const };
++  const myTurn = { ...opponentTurn, turn: 'w' as const };
++
++  assert.deepEqual(decidePremove(move, opponentTurn, 'w', true, 'g1'), {
++    pending: move,
++    send: null,
++  });
++  assert.deepEqual(decidePremove(move, myTurn, 'w', false, 'g1'), {
++    pending: move,
++    send: null,
++  });
++  assert.deepEqual(decidePremove(move, myTurn, 'w', true, 'g1'), {
++    pending: null,
++    send: move,
++  });
++});
++
++test('premove сбрасывается при смене партии и при завершении', () => {
++  const move: Premove = { from: 'e2', to: 'e4' };
++  const state = { id: 'g2', fen: INITIAL, turn: 'b' as const, status: 'in_progress' as const };
++  const finished = { ...state, status: 'finished' as const };
++
++  assert.deepEqual(decidePremove(move, state, 'w', true, 'g1'), { pending: null, send: null });
++  assert.deepEqual(decidePremove(move, finished, 'w', true, 'g2'), { pending: null, send: null });
++  assert.deepEqual(decidePremove(null, state, 'w', true, 'g2'), { pending: null, send: null });
++});
+```
+### `apps/client/src/entities/game/model/premove.ts` — новый файл
+
+```diff
+@@ -0,0 +1,48 @@
++import type { Color, GameStateDto, Square } from '@chess/shared';
++
++import { legalTargets, pieceAt } from './board-view.ts';
++
++export type PromotionPiece = 'q' | 'r' | 'b' | 'n';
++
++export interface Premove {
++  from: Square;
++  to: Square;
++  promotion?: PromotionPiece;
++}
++
++export interface PremoveDecision {
++  pending: Premove | null;
++  send: Premove | null;
++}
++
++// chess.js отдаёт ходы только для стороны в ходу, поэтому на время проверки подменяем её.
++function asTurn(fen: string, color: Color): string {
++  const [placement, , castling = '-'] = fen.split(' ');
++  return `${placement} ${color} ${castling} - 0 1`;
++}
++
++export function premoveTargets(fen: string, color: Color, from: Square): Square[] {
++  const piece = pieceAt(fen, from);
++  if (piece?.color !== color) return [];
++  return legalTargets(asTurn(fen, color), from);
++}
++
++export function isPremovePlayable(fen: string, color: Color, move: Premove): boolean {
++  return premoveTargets(fen, color, move.from).includes(move.to);
++}
++
++export function decidePremove(
++  pending: Premove | null,
++  state: Pick<GameStateDto, 'id' | 'fen' | 'turn' | 'status'>,
++  myColor: Color | null,
++  connected: boolean,
++  gameId: string,
++): PremoveDecision {
++  const drop: PremoveDecision = { pending: null, send: null };
++  if (!pending || !myColor || state.id !== gameId || state.status !== 'in_progress') {
++    return drop;
++  }
++  if (!isPremovePlayable(state.fen, myColor, pending)) return drop;
++  if (state.turn !== myColor || !connected) return { pending, send: null };
++  return { pending: null, send: pending };
++}
+```
+### `apps/client/src/features/friends/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './ui/FriendsPanel';
+```
+### `apps/client/src/features/friends/model/use-friends.ts` — новый файл
+
+```diff
+@@ -0,0 +1,92 @@
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++
++import {
++  answerInvitation,
++  answerRequest,
++  blockFriend,
++  createInvitation,
++  type CreateInvitationInput,
++  friendGames,
++  listFriends,
++  listInvitations,
++  listRequests,
++  removeFriend,
++  searchFriends,
++  sendFriendRequest,
++  unblockFriend,
++} from '@/entities/friend';
++
++export function useFriends() {
++  return useQuery({ queryKey: ['friends'], queryFn: listFriends });
++}
++
++export function useRequests(direction: 'incoming' | 'outgoing') {
++  return useQuery({
++    queryKey: ['friend-requests', direction],
++    queryFn: () => listRequests(direction),
++  });
++}
++
++export function useFriendSearch(query: string) {
++  return useQuery({
++    queryKey: ['friend-search', query],
++    queryFn: () => searchFriends(query),
++    enabled: query.length >= 2,
++  });
++}
++
++export function useFriendGames(id: string | null) {
++  return useQuery({
++    queryKey: ['friend-games', id],
++    queryFn: () => friendGames(id!),
++    enabled: Boolean(id),
++  });
++}
++
++export function useInvitations(direction: 'incoming' | 'outgoing') {
++  return useQuery({
++    queryKey: ['friend-invitations', direction],
++    queryFn: () => listInvitations(direction),
++  });
++}
++
++export function useInvitationActions() {
++  const queryClient = useQueryClient();
++  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['friend'] });
++  return {
++    send: useMutation({ mutationFn: createInvitation, onSuccess: invalidate }),
++    answer: useMutation({
++      mutationFn: ({
++        id,
++        action,
++      }: {
++        id: string;
++        action: 'accept' | 'decline' | 'cancel';
++      }) => answerInvitation(id, action),
++      onSuccess: invalidate,
++    }),
++  };
++}
++
++export type { CreateInvitationInput };
++
++export function useFriendActions() {
++  const queryClient = useQueryClient();
++  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['friend'] });
++  const invalidateRequests = invalidate;
++
++  return {
++    send: useMutation({ mutationFn: sendFriendRequest, onSuccess: invalidateRequests }),
++    answer: useMutation({
++      mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'cancel' }) =>
++        answerRequest(id, action),
++      onSuccess: () => {
++        invalidate();
++        invalidateRequests();
++      },
++    }),
++    remove: useMutation({ mutationFn: removeFriend, onSuccess: invalidate }),
++    block: useMutation({ mutationFn: blockFriend, onSuccess: invalidate }),
++    unblock: useMutation({ mutationFn: unblockFriend, onSuccess: invalidate }),
++  };
++}
+```
+### `apps/client/src/features/friends/ui/FriendsPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,342 @@
++import { useState } from 'react';
++import { useNavigate } from 'react-router-dom';
++
++import { useSession } from '@/entities/user';
++import {
++  useFriendActions,
++  useFriendGames,
++  useFriends,
++  useFriendSearch,
++  useInvitationActions,
++  useInvitations,
++  useRequests,
++} from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++type Tab = 'friends' | 'search' | 'requests' | 'invitations';
++
++export function FriendsPanel() {
++  const [tab, setTab] = useState<Tab>('friends');
++  const [query, setQuery] = useState('');
++  const [selected, setSelected] = useState<string | null>(null);
++  const [invitee, setInvitee] = useState('');
++  const [inviteColor, setInviteColor] = useState<'w' | 'b'>('w');
++  const [minutes, setMinutes] = useState(5);
++  const [increment, setIncrement] = useState(3);
++  const navigate = useNavigate();
++  const { data: user } = useSession();
++  const friends = useFriends();
++  const incoming = useRequests('incoming');
++  const outgoing = useRequests('outgoing');
++  const search = useFriendSearch(query);
++  const games = useFriendGames(selected);
++  const actions = useFriendActions();
++  const incomingInvites = useInvitations('incoming');
++  const outgoingInvites = useInvitations('outgoing');
++  const inviteActions = useInvitationActions();
++
++  return (
++    <div className="friends">
++      <div className="actions">
++        <button
++          className={tab === 'friends' ? 'button' : 'button button--ghost'}
++          type="button"
++          onClick={() => setTab('friends')}
++        >
++          {ru.friends.list}
++        </button>
++        <button
++          className={tab === 'search' ? 'button' : 'button button--ghost'}
++          type="button"
++          onClick={() => setTab('search')}
++        >
++          {ru.friends.search}
++        </button>
++        <button
++          className={tab === 'requests' ? 'button' : 'button button--ghost'}
++          type="button"
++          onClick={() => setTab('requests')}
++        >
++          {ru.friends.requests}
++        </button>
++        <button
++          className={tab === 'invitations' ? 'button' : 'button button--ghost'}
++          type="button"
++          onClick={() => setTab('invitations')}
++        >
++          {ru.friends.invitations}
++        </button>
++      </div>
++
++      {tab === 'friends' && (
++        <div className="friend-list">
++          {friends.data?.items.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
++          {friends.data?.items.map((friend) => (
++            <div className="friend-row" key={friend.id}>
++              <span className="friend-row__name">{friend.username}</span>
++              <span className={`friend-row__status${friend.online ? ' friend-row__status--on' : ''}`}>
++                {friend.online ? ru.friends.online : ru.friends.offline}
++              </span>
++              <div className="actions">
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => setSelected(friend.id)}
++                >
++                  {ru.friends.games}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.block.mutate(friend.id)}
++                >
++                  {ru.friends.block}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.remove.mutate(friend.id)}
++                >
++                  {ru.friends.remove}
++                </button>
++              </div>
++            </div>
++          ))}
++          {selected && (
++            <div className="panel">
++              <h3 className="panel__title">{ru.friends.friendGames}</h3>
++              {games.data?.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
++              {games.data?.map((game) => (
++                <div key={game.id} className="history-item">
++                  <span className="history-item__date">{game.startedAt?.slice(0, 10)}</span>
++                  <span className="history-item__result">{ru.history[game.result]}</span>
++                  <span className="history-item__meta">{game.category ?? '—'}</span>
++                </div>
++              ))}
++            </div>
++          )}
++        </div>
++      )}
++
++      {tab === 'search' && (
++        <div className="panel">
++          <label className="field">
++            <span className="field__label">{ru.friends.search}</span>
++            <input
++              className="field__input"
++              value={query}
++              onChange={(event) => setQuery(event.target.value)}
++            />
++          </label>
++          {search.data?.items.map((item) => (
++            <div className="friend-row" key={item.id}>
++              <span className="friend-row__name">{item.username}</span>
++              <span className="friend-row__status">
++                {item.online ? ru.friends.online : ru.friends.offline}
++              </span>
++              <button
++                className="button button--small"
++                type="button"
++                disabled={item.id === user?.id}
++                onClick={() => actions.send.mutate(item.id)}
++              >
++                {ru.friends.add}
++              </button>
++            </div>
++          ))}
++          {query.length >= 2 && search.data?.items.length === 0 && (
++            <p className="room-hint">{ru.friends.empty}</p>
++          )}
++        </div>
++      )}
++
++      {tab === 'requests' && (
++        <div className="panel">
++          <h3 className="panel__title">{ru.friends.incoming}</h3>
++          {incoming.data?.map((request) => (
++            <div className="friend-row" key={request.id}>
++              <span className="friend-row__name">
++                {request.requesterName ?? request.requesterId}
++              </span>
++              <div className="actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  onClick={() => actions.answer.mutate({ id: request.id, action: 'accept' })}
++                >
++                  {ru.friends.accept}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.answer.mutate({ id: request.id, action: 'decline' })}
++                >
++                  {ru.friends.decline}
++                </button>
++              </div>
++            </div>
++          ))}
++          <h3 className="panel__title">{ru.friends.outgoing}</h3>
++          {outgoing.data?.map((request) => (
++            <div className="friend-row" key={request.id}>
++              <span className="friend-row__name">
++                {request.addresseeName ?? request.addresseeId}
++              </span>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => actions.answer.mutate({ id: request.id, action: 'cancel' })}
++              >
++                {ru.friends.cancel}
++              </button>
++            </div>
++          ))}
++        </div>
++      )}
++
++      {tab === 'invitations' && (
++        <div className="panel">
++          <h3 className="panel__title">{ru.friends.inviteTitle}</h3>
++          <div className="invite-form">
++            <label className="field">
++              <span className="field__label">{ru.friends.list}</span>
++              <select
++                className="field__input"
++                value={invitee}
++                onChange={(event) => setInvitee(event.target.value)}
++              >
++                <option value="">—</option>
++                {friends.data?.items.map((friend) => (
++                  <option key={friend.id} value={friend.id}>
++                    {friend.username}
++                  </option>
++                ))}
++              </select>
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.room.color}</span>
++              <select
++                className="field__input"
++                value={inviteColor}
++                onChange={(event) => setInviteColor(event.target.value as 'w' | 'b')}
++              >
++                <option value="w">{ru.room.white}</option>
++                <option value="b">{ru.room.black}</option>
++              </select>
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.room.minutes}</span>
++              <input
++                className="field__input"
++                type="number"
++                min={1}
++                max={180}
++                value={minutes}
++                onChange={(event) => setMinutes(Number(event.target.value))}
++              />
++            </label>
++            <label className="field">
++              <span className="field__label">{ru.room.increment}</span>
++              <input
++                className="field__input"
++                type="number"
++                min={0}
++                max={60}
++                value={increment}
++                onChange={(event) => setIncrement(Number(event.target.value))}
++              />
++            </label>
++            <button
++              className="button"
++              type="button"
++              disabled={!invitee || inviteActions.send.isPending}
++              onClick={() =>
++                inviteActions.send.mutate({
++                  userId: invitee,
++                  color: inviteColor,
++                  timeControl: { minutes, incrementSeconds: increment },
++                })
++              }
++            >
++              {ru.friends.invite}
++            </button>
++          </div>
++          {inviteActions.send.isSuccess && (
++            <p className="alert alert--success">{ru.friends.inviteSent}</p>
++          )}
++          {inviteActions.send.error && (
++            <p className="alert alert--error" role="alert">
++              {ru.common.unknownError}
++            </p>
++          )}
++
++          <h3 className="panel__title">{ru.friends.incoming}</h3>
++          {incomingInvites.data?.length === 0 && (
++            <p className="room-hint">{ru.friends.noInvitations}</p>
++          )}
++          {incomingInvites.data?.map((invite) => (
++            <div className="friend-row" key={invite.id}>
++              <span className="friend-row__name">
++                {invite.inviterName ?? invite.inviterId}
++              </span>
++              <span className="friend-row__status">
++                {invite.timeControlMinutes} + {invite.timeControlIncrementSeconds}
++              </span>
++              <div className="actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  onClick={() =>
++                    inviteActions.answer.mutate(
++                      { id: invite.id, action: 'accept' },
++                      {
++                        onSuccess: (accepted) => {
++                          if (accepted.roomId) navigate(`/room/${accepted.roomId}`);
++                        },
++                      },
++                    )
++                  }
++                >
++                  {ru.friends.acceptInvite}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() =>
++                    inviteActions.answer.mutate({ id: invite.id, action: 'decline' })
++                  }
++                >
++                  {ru.friends.declineInvite}
++                </button>
++              </div>
++            </div>
++          ))}
++
++          <h3 className="panel__title">{ru.friends.outgoing}</h3>
++          {outgoingInvites.data?.length === 0 && (
++            <p className="room-hint">{ru.friends.noInvitations}</p>
++          )}
++          {outgoingInvites.data?.map((invite) => (
++            <div className="friend-row" key={invite.id}>
++              <span className="friend-row__name">
++                {invite.inviteeName ?? invite.inviteeId}
++              </span>
++              <span className="friend-row__status">
++                {invite.expiresAt.slice(0, 16).replace('T', ' ')}
++              </span>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() =>
++                  inviteActions.answer.mutate({ id: invite.id, action: 'cancel' })
++                }
++              >
++                {ru.friends.cancelInvite}
++              </button>
++            </div>
++          ))}
++        </div>
++      )}
++    </div>
++  );
++}
+```
+### `apps/client/src/features/game/model/use-premove.ts` — новый файл
+
+```diff
+@@ -0,0 +1,55 @@
++import type { Color, GameStateDto, Square } from '@chess/shared';
++import { useEffect, useRef, useState } from 'react';
++
++import {
++  decidePremove,
++  isPremovePlayable,
++  type Premove,
++} from '@/entities/game/model/premove';
++
++interface UsePremoveOptions {
++  state: GameStateDto;
++  myColor: Color | null;
++  connected: boolean;
++  onReady: (move: Premove) => void;
++}
++
++export function usePremove({ state, myColor, connected, onReady }: UsePremoveOptions) {
++  const pendingRef = useRef<Premove | null>(null);
++  const [planned, setPlanned] = useState<Premove | null>(null);
++  const gameIdRef = useRef(state.id);
++
++  const setPending = (next: Premove | null) => {
++    pendingRef.current = next;
++    setPlanned(next);
++  };
++
++  useEffect(() => {
++    if (gameIdRef.current !== state.id) {
++      gameIdRef.current = state.id;
++      setPending(null);
++    }
++  }, [state.id]);
++
++  useEffect(() => {
++    const decision = decidePremove(
++      pendingRef.current,
++      state,
++      myColor,
++      connected,
++      gameIdRef.current,
++    );
++    if (decision.pending !== pendingRef.current || decision.send) {
++      setPending(decision.pending);
++    }
++    if (decision.send) onReady(decision.send);
++  }, [state, myColor, connected, onReady]);
++
++  return {
++    planned,
++    plan: (move: Premove) => setPending(move),
++    clear: () => setPending(null),
++    canPlan: (from: Square, to: Square) =>
++      myColor !== null && isPremovePlayable(state.fen, myColor, { from, to }),
++  };
++}
+```
+### `apps/client/src/features/game/ui/Board.tsx` — изменён
+
+```diff
+@@ -12,6 +12,8 @@ interface BoardProps {
+   illegalSquare: Square | null;
+   lastMove?: { from: Square; to: Square };
+   checkSquare: Square | null;
++  premoveFrom: Square | null;
++  premoveTo: Square | null;
+   onSquareClick: (square: Square) => void;
+   onDrop: (from: Square, to: Square) => void;
+ }
+@@ -25,15 +27,21 @@ export function Board({
+   illegalSquare,
+   lastMove,
+   checkSquare,
++  premoveFrom,
++  premoveTo,
+   onSquareClick,
+   onDrop,
+ }: BoardProps) {
+   const pieces = parseBoard(fen);
++  const order = pieces.map((_, index) => index);
++  if (flipped) order.reverse();
+ 
+   return (
+     <div className="match-board" aria-label={ru.game.boardLabel}>
+-      {pieces.map((piece, index) => {
+-        const square = squareName(index, flipped);
++      {order.map((index) => {
++        const piece = pieces[index];
++        // Ордера меняется при перевороте, координаты клетки — нет.
++        const square = squareName(index);
+         const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
+         const className = [
+           'square',
+@@ -43,6 +51,7 @@ export function Board({
+           illegalSquare === square ? 'square--illegal' : '',
+           lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
+           checkSquare === square ? 'square--check' : '',
++          premoveFrom === square || premoveTo === square ? 'square--premove' : '',
+         ]
+           .filter(Boolean)
+           .join(' ');
+```
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -1,7 +1,13 @@
+ import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
+ import { WS_EVENTS } from '@chess/shared';
+-import { useEffect, useMemo, useState } from 'react';
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ 
++import { formatMove, type Notation } from '@/entities/game/model/notation';
++import {
++  type Premove,
++  premoveTargets,
++  type PromotionPiece,
++} from '@/entities/game/model/premove';
+ import {
+   formatClock,
+   isLegalMove,
+@@ -11,12 +17,13 @@ import {
+   pieceAt,
+   remainingMs,
+ } from '@/features/game/model/board';
++import { usePremove } from '@/features/game/model/use-premove';
+ import { ru } from '@/shared/i18n';
++import { playSound, unlockSound } from '@/shared/lib/sound';
+ 
+ import { Board } from './Board';
+ 
+-type PromotionPiece = 'q' | 'r' | 'b' | 'n';
+-type Promotion = { from: Square; to: Square };
++type Promotion = { from: Square; to: Square; planned: boolean };
+ 
+ interface GameViewProps {
+   state: GameStateDto;
+@@ -26,6 +33,7 @@ interface GameViewProps {
+   error: string | null;
+   clearError: () => void;
+   send: (event: string, payload: unknown) => void;
++  getRttMs: () => number;
+ }
+ 
+ const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
+@@ -38,6 +46,7 @@ export function GameView({
+   error,
+   clearError,
+   send,
++  getRttMs,
+ }: GameViewProps) {
+   const myColor: Color | null =
+     userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
+@@ -45,7 +54,13 @@ export function GameView({
+   const [flipped, setFlipped] = useState(myColor === 'b');
+   const [promotion, setPromotion] = useState<Promotion | null>(null);
+   const [illegal, setIllegal] = useState<Square | null>(null);
++  const [notation, setNotation] = useState<Notation>('san');
+   const [now, setNow] = useState(() => Date.now());
++  const soundRef = useRef({
++    gameId: state.id,
++    moveCount: state.moves.length,
++    check: state.isCheck,
++  });
+ 
+   useEffect(() => {
+     const timer = window.setInterval(() => setNow(Date.now()), 200);
+@@ -64,35 +79,74 @@ export function GameView({
+     setIllegal(null);
+   }, [state.fen]);
+ 
+-  const targets = useMemo(
+-    () => (selected ? legalTargets(state.fen, selected) : []),
+-    [state.fen, selected],
++  useEffect(() => {
++    const previous = soundRef.current;
++    if (previous.gameId !== state.id) {
++      soundRef.current = { gameId: state.id, moveCount: state.moves.length, check: state.isCheck };
++      return;
++    }
++    if (
++      myColor &&
++      state.moves.length > previous.moveCount &&
++      state.moves.length % 2 === (myColor === 'w' ? 1 : 0)
++    ) {
++      playSound('move');
++    }
++    if (state.isCheck && !previous.check) playSound('check');
++    soundRef.current = { gameId: state.id, moveCount: state.moves.length, check: state.isCheck };
++  }, [state, myColor]);
++
++  const sendMove = useCallback(
++    (from: Square, to: Square, piece?: PromotionPiece) => {
++      send(WS_EVENTS.GAME.MOVE, {
++        gameId: state.id,
++        move: { from, to, ...(piece ? { promotion: piece } : {}) },
++        messageId: crypto.randomUUID(),
++        halfmove: state.moves.length + 1,
++        fenBefore: state.fen,
++        rttMs: getRttMs(),
++      });
++    },
++    [state, send, getRttMs],
+   );
+-  const canMove = state.status === 'in_progress' && myColor === state.turn && connected;
+ 
+-  const sendMove = (from: Square, to: Square, piece?: PromotionPiece) => {
+-    send(WS_EVENTS.GAME.MOVE, {
+-      gameId: state.id,
+-      move: { from, to, ...(piece ? { promotion: piece } : {}) },
+-      messageId: crypto.randomUUID(),
+-      halfmove: state.moves.length + 1,
+-      fenBefore: state.fen,
+-    });
+-  };
++  const sendPlanned = useCallback(
++    (move: Premove) => sendMove(move.from, move.to, move.promotion),
++    [sendMove],
++  );
++  const { planned, plan, clear, canPlan } = usePremove({
++    state,
++    myColor,
++    connected,
++    onReady: sendPlanned,
++  });
++
++  const canMove =
++    state.status === 'in_progress' && myColor === state.turn && connected;
++  const planning =
++    state.status === 'in_progress' && myColor !== null && state.turn !== myColor;
++
++  const targets = useMemo(() => {
++    if (!selected) return [];
++    if (canMove) return legalTargets(state.fen, selected);
++    return myColor ? premoveTargets(state.fen, myColor, selected) : [];
++  }, [state.fen, selected, canMove, myColor]);
+ 
+   const handleSquare = (square: Square) => {
+-    if (!canMove) {
++    if (myColor) unlockSound();
++    if (!canMove && !planning) {
+       setSelected(null);
+       return;
+     }
+     if (selected && targets.includes(square)) {
+       const piece = pieceAt(state.fen, selected);
+       if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
+-        setPromotion({ from: selected, to: square });
+-      } else {
+-        sendMove(selected, square);
+-        setSelected(null);
++        setPromotion({ from: selected, to: square, planned: !canMove });
++        return;
+       }
++      if (canMove) sendMove(selected, square);
++      else plan({ from: selected, to: square });
++      setSelected(null);
+       return;
+     }
+     if (selected) {
+@@ -107,19 +161,22 @@ export function GameView({
+   };
+ 
+   const handleDrop = (from: Square, to: Square) => {
+-    if (!canMove) return;
++    if (myColor) unlockSound();
++    if (!canMove && !planning) return;
+     const piece = pieceAt(state.fen, from);
+     if (piece?.color !== myColor) return;
+     setSelected(null);
+-    if (!isLegalMove(state.fen, from, to)) {
++    const legal = canMove ? isLegalMove(state.fen, from, to) : canPlan(from, to);
++    if (!legal) {
+       setIllegal(to);
+       return;
+     }
+     if (piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
+-      setPromotion({ from, to });
++      setPromotion({ from, to, planned: !canMove });
+       return;
+     }
+-    sendMove(from, to);
++    if (canMove) sendMove(from, to);
++    else plan({ from, to });
+   };
+ 
+   const act = (event: string) => send(event, { gameId: state.id });
+@@ -128,13 +185,18 @@ export function GameView({
+       ? kingSquare(state.fen, state.turn)
+       : null;
+   const lastMove = state.moves.at(-1);
+-  const canAct = connected && state.status === 'in_progress';
++  const isPlayer = myColor !== null;
++  const canAct = connected && isPlayer && state.status === 'in_progress';
+   const drawByMe = Boolean(state.drawOffer && state.drawOffer.by === myColor);
+-  const drawByThem = Boolean(state.drawOffer && !drawByMe);
++  const drawByThem = Boolean(
++    state.drawOffer && isPlayer && state.drawOffer.by !== myColor,
++  );
+   const takebackByMe = Boolean(
+     state.takebackRequest && state.takebackRequest.by === myColor,
+   );
+-  const takebackByThem = Boolean(state.takebackRequest && !takebackByMe);
++  const takebackByThem = Boolean(
++    state.takebackRequest && isPlayer && state.takebackRequest.by !== myColor,
++  );
+ 
+   const result =
+     state.status === 'finished'
+@@ -184,6 +246,8 @@ export function GameView({
+           illegalSquare={illegal}
+           lastMove={lastMove}
+           checkSquare={checkSquare}
++          premoveFrom={planned?.from ?? null}
++          premoveTo={planned?.to ?? null}
+           onSquareClick={handleSquare}
+           onDrop={handleDrop}
+         />
+@@ -196,6 +260,20 @@ export function GameView({
+           <span className="match-code">{room.code}</span>
+         </div>
+ 
++        {planned && (
++          <div className="notice notice--held">
++            <span>
++              {ru.game.premovePlanned}: {planned.from} → {planned.to}
++            </span>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              onClick={clear}
++            >
++              {ru.game.premoveCancel}
++            </button>
++          </div>
++        )}
+         {illegal && (
+           <p className="notice notice--illegal" role="status">
+             {ru.game.illegalMove}
+@@ -263,7 +341,12 @@ export function GameView({
+                   className="promotion__piece"
+                   type="button"
+                   onClick={() => {
+-                    sendMove(promotion.from, promotion.to, piece);
++                    unlockSound();
++                    if (promotion.planned) {
++                      plan({ from: promotion.from, to: promotion.to, promotion: piece });
++                    } else {
++                      sendMove(promotion.from, promotion.to, piece);
++                    }
+                     setPromotion(null);
+                   }}
+                 >
+@@ -276,7 +359,25 @@ export function GameView({
+         )}
+ 
+         <div className="moves-block">
+-          <h3 className="field__label">{ru.game.moves}</h3>
++          <div className="moves-head">
++            <h3 className="field__label">{ru.game.moves}</h3>
++            <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
++              <button
++                type="button"
++                aria-pressed={notation === 'san'}
++                onClick={() => setNotation('san')}
++              >
++                {ru.game.notationSan}
++              </button>
++              <button
++                type="button"
++                aria-pressed={notation === 'uci'}
++                onClick={() => setNotation('uci')}
++              >
++                {ru.game.notationUci}
++              </button>
++            </div>
++          </div>
+           {state.moves.length === 0 ? (
+             <p className="room-hint">{ru.game.noMoves}</p>
+           ) : (
+@@ -284,7 +385,12 @@ export function GameView({
+               {Array.from({ length: Math.ceil(state.moves.length / 2) }, (_, index) => (
+                 <li key={index}>
+                   <span className="moves__num">{index + 1}.</span>{' '}
+-                  {state.moves[index * 2]?.san ?? ''} {state.moves[index * 2 + 1]?.san ?? ''}
++                  {state.moves[index * 2]
++                    ? formatMove(state.moves[index * 2], notation)
++                    : ''}{' '}
++                  {state.moves[index * 2 + 1]
++                    ? formatMove(state.moves[index * 2 + 1], notation)
++                    : ''}
+                 </li>
+               ))}
+             </ol>
+```
+### `apps/client/src/features/history/ui/HistoryViewer.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,278 @@
++import type { Color, GameHistoryDetailDto } from '@chess/shared';
++import { useEffect, useState } from 'react';
++
++import {
++  formatClock,
++  parseBoard,
++  PIECE_GLYPH,
++  squareName,
++} from '@/entities/game';
++import { formatMove, type Notation } from '@/entities/game/model/notation';
++import { exportPgn } from '@/entities/history';
++import { ru } from '@/shared/i18n';
++
++const STANDARD_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++
++function download(text: string, name: string): void {
++  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
++  const anchor = document.createElement('a');
++  anchor.href = url;
++  anchor.download = name;
++  anchor.click();
++  URL.revokeObjectURL(url);
++}
++
++// Индексы клеток абсолютные (a8 = 0), переворот доски меняет только порядок отрисовки.
++function arrowPoint(index: number): { x: number; y: number } {
++  return {
++    x: ((index % 8) + 0.5) * 12.5,
++    y: (Math.floor(index / 8) + 0.5) * 12.5,
++  };
++}
++
++interface HistoryViewerProps {
++  detail: GameHistoryDetailDto;
++}
++
++export function HistoryViewer({ detail }: HistoryViewerProps) {
++  const [ply, setPly] = useState(detail.state.moves.length);
++  const [flipped, setFlipped] = useState(false);
++  const [playing, setPlaying] = useState(false);
++  const [exportError, setExportError] = useState('');
++  const [notation, setNotation] = useState<Notation>('san');
++  const [arrowFrom, setArrowFrom] = useState<number | null>(null);
++  const [arrow, setArrow] = useState<{ from: number; to: number } | null>(null);
++  const moves = detail.state.moves;
++
++  useEffect(() => setPly(moves.length), [detail.id, moves.length]);
++  useEffect(() => {
++    if (!playing) return;
++    const timer = window.setInterval(() => {
++      setPly((current) => {
++        if (current >= moves.length) {
++          setPlaying(false);
++          return current;
++        }
++        return current + 1;
++      });
++    }, 1000);
++    return () => window.clearInterval(timer);
++  }, [playing, moves.length]);
++
++  const fen = ply === 0 ? detail.initialFen ?? STANDARD_FEN : moves[ply - 1].fenAfter;
++  const board = parseBoard(fen);
++  const lastMove = ply > 0 ? moves[ply - 1] : undefined;
++  const mover = (fen.split(' ')[1] ?? 'w') as Color;
++  const clockFor = (color: Color): number | undefined => {
++    for (let index = ply - 1; index >= 0; index -= 1) {
++      const move = moves[index];
++      const movedColor = index % 2 === 0 ? 'w' : 'b';
++      if (movedColor === color) {
++        return color === 'w' ? move.whiteTimeMs : move.blackTimeMs;
++      }
++    }
++    return detail.timeControl ? detail.timeControl.minutes * 60_000 : undefined;
++  };
++  const checkSquare =
++    ply > 0 && moves[ply - 1].san.includes('+')
++      ? (() => {
++          const king = board.findIndex((piece) => piece?.type === 'k' && piece.color !== mover);
++          return king < 0 ? null : squareName(king);
++        })()
++      : null;
++  const order = board.map((_, index) => index);
++  if (flipped) order.reverse();
++
++  const handleSquareClick = (index: number) => {
++    if (arrow) {
++      setArrow(null);
++      setArrowFrom(null);
++      return;
++    }
++    if (arrowFrom === null) {
++      setArrowFrom(index);
++      return;
++    }
++    if (arrowFrom === index) {
++      setArrowFrom(null);
++      return;
++    }
++    setArrow({ from: arrowFrom, to: index });
++    setArrowFrom(null);
++  };
++
++  const start = arrow ? arrowPoint(arrow.from) : null;
++  const end = arrow ? arrowPoint(arrow.to) : null;
++
++  return (
++    <div className="match-card match-card--live">
++      <div className="match-board-column">
++        <div className="clocks">
++          <div className="clock clock--w">
++            <span className="clock__swatch" />
++            <span className="clock__name">{detail.whiteName ?? detail.whitePlayerId}</span>
++            <span className="clock__time">{formatClock(clockFor('w'))}</span>
++          </div>
++          <div className="clock clock--b">
++            <span className="clock__swatch" />
++            <span className="clock__name">{detail.blackName ?? detail.blackPlayerId}</span>
++            <span className="clock__time">{formatClock(clockFor('b'))}</span>
++          </div>
++        </div>
++        <div className="match-board-wrap">
++          <div className="match-board" aria-label={ru.game.boardLabel}>
++            {order.map((index) => {
++              const piece = board[index];
++              const square = squareName(index);
++              const className = [
++                'square',
++                (Math.floor(index / 8) + (index % 8)) % 2 === 0 ? 'square--light' : 'square--dark',
++                lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
++                checkSquare === square ? 'square--check' : '',
++                arrowFrom === index ? 'square--arrow-from' : '',
++              ]
++                .filter(Boolean)
++                .join(' ');
++              return (
++                <button
++                  key={square}
++                  type="button"
++                  className={className}
++                  aria-label={square}
++                  onClick={() => handleSquareClick(index)}
++                >
++                  {piece && (
++                    <span className={`piece piece--${piece.color}`}>
++                      {PIECE_GLYPH[piece.color][piece.type]}
++                    </span>
++                  )}
++                </button>
++              );
++            })}
++          </div>
++          <svg
++            className="board-arrows"
++            viewBox="0 0 100 100"
++            preserveAspectRatio="none"
++            aria-hidden="true"
++          >
++            {start && end && (
++              <>
++                <defs>
++                  <marker
++                    id="history-arrow-head"
++                    viewBox="0 0 10 10"
++                    refX="9"
++                    refY="5"
++                    markerWidth="5"
++                    markerHeight="5"
++                    orient="auto"
++                  >
++                    <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)" />
++                  </marker>
++                </defs>
++                <line
++                  x1={start.x}
++                  y1={start.y}
++                  x2={end.x}
++                  y2={end.y}
++                  stroke="var(--accent)"
++                  strokeWidth="2.5"
++                  strokeLinecap="round"
++                  markerEnd="url(#history-arrow-head)"
++                />
++              </>
++            )}
++          </svg>
++        </div>
++        <div className="actions">
++          <button className="button button--ghost button--small" type="button" onClick={() => setPly(0)}>
++            {ru.history.start}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply === 0}
++            onClick={() => setPly((current) => current - 1)}
++          >
++            {ru.history.backMove}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply >= moves.length}
++            onClick={() => setPly((current) => current + 1)}
++          >
++            {ru.history.nextMove}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            onClick={() => setPlaying((value) => !value)}
++          >
++            {playing ? ru.history.pause : ru.history.play}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            onClick={() => setFlipped((value) => !value)}
++          >
++            {ru.game.flip}
++          </button>
++        </div>
++      </div>
++
++      <div className="match-panel">
++        <h2 className="panel__title">{ru.history.viewer}</h2>
++        <p className="room-hint">
++          {detail.category ?? '—'} · {detail.startedAt?.slice(0, 10) ?? '—'}
++        </p>
++        <div className="moves-head">
++          <h3 className="field__label">{ru.game.moves}</h3>
++          <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
++            <button
++              type="button"
++              aria-pressed={notation === 'san'}
++              onClick={() => setNotation('san')}
++            >
++              {ru.game.notationSan}
++            </button>
++            <button
++              type="button"
++              aria-pressed={notation === 'uci'}
++              onClick={() => setNotation('uci')}
++            >
++              {ru.game.notationUci}
++            </button>
++          </div>
++        </div>
++        <ol className="moves">
++          {moves.map((move, index) => (
++            <li key={move.halfmove}>
++              <button
++                className={index + 1 === ply ? 'moves__active' : undefined}
++                type="button"
++                onClick={() => setPly(index + 1)}
++              >
++                {index % 2 === 0 ? `${Math.floor(index / 2) + 1}. ` : ''}
++                {formatMove(move, notation)}
++              </button>
++            </li>
++          ))}
++        </ol>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={() =>
++            exportPgn(detail.id)
++              .then((text) => download(text, `${detail.id}.pgn`))
++              .catch(() => setExportError(ru.common.unknownError))
++          }
++        >
++          {ru.history.exportOne}
++        </button>
++        {exportError && <p className="alert alert--error" role="alert">{exportError}</p>}
++      </div>
++    </div>
++  );
++}
+```
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -528,6 +528,20 @@ select {
+   overflow: hidden;
+ }
+ 
++.match-board-wrap {
++  position: relative;
++  width: min(100%, 560px);
++}
++
++.board-arrows {
++  position: absolute;
++  inset: 10px;
++  width: calc(100% - 20px);
++  height: calc(100% - 20px);
++  overflow: visible;
++  pointer-events: none;
++}
++
+ .square {
+   position: relative;
+   display: grid;
+@@ -599,6 +613,12 @@ select {
+   pointer-events: none;
+ }
+ 
++.square--premove,
++.square--arrow-from {
++  outline: 3px dashed var(--accent);
++  outline-offset: -3px;
++}
++
+ .piece {
+   font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', Georgia, serif;
+   font-size: clamp(22px, 5.2vw, 46px);
+@@ -708,6 +728,38 @@ select {
+   color: var(--muted);
+ }
+ 
++.moves-head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++}
++
++.notation-toggle {
++  display: inline-flex;
++  gap: 2px;
++  padding: 2px;
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 8px;
++}
++
++.notation-toggle button {
++  padding: 3px 10px;
++  font-size: 0.78rem;
++  color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.notation-toggle button[aria-pressed='true'] {
++  color: var(--text);
++  font-weight: 700;
++  background: var(--accent-soft);
++}
++
+ .promotion {
+   display: grid;
+   gap: 8px;
+@@ -749,6 +801,170 @@ select {
+   }
+ }
+ 
++.filter-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
++  gap: 12px;
++}
++
++.filter-form .actions {
++  grid-column: 1 / -1;
++  flex-direction: row;
++}
++
++.invite-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
++  gap: 12px;
++  align-items: end;
++}
++
++.history-list,
++.friend-list {
++  display: grid;
++  gap: 8px;
++}
++
++.history-item,
++.friend-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 12px;
++  padding: 12px 16px;
++  color: var(--text);
++  text-decoration: none;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.history-item:hover {
++  border-color: var(--accent);
++  text-decoration: none;
++}
++
++.history-item__date {
++  min-width: 96px;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.history-item__result {
++  font-weight: 600;
++}
++
++.history-item__meta {
++  margin-left: auto;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.history-page {
++  align-self: center;
++  font-variant-numeric: tabular-nums;
++}
++
++.history-import {
++  min-height: 120px;
++  resize: vertical;
++  font-family: ui-monospace, 'SFMono-Regular', monospace;
++  font-size: 0.85rem;
++}
++
++.friend-row__name {
++  font-weight: 600;
++}
++
++.friend-row__status {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-row__status--on {
++  color: var(--success);
++}
++
++.profile-layout {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  gap: 24px;
++}
++
++.profile-card {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.profile-categories {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.moves button {
++  padding: 2px 6px;
++  font: inherit;
++  color: inherit;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.moves button:hover,
++.moves button.moves__active {
++  color: var(--primary-text);
++  background: var(--primary);
++}
++
++.admin,
++.notifications {
++  display: grid;
++  gap: 16px;
++}
++
++.notification {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 12px 16px;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.notification--unread {
++  border-color: var(--accent);
++  background: var(--accent-soft);
++}
++
++.notification p {
++  margin: 4px 0;
++}
++
++.notification-bell {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-weight: 600;
++  color: var(--text);
++  text-decoration: none;
++}
++
++@media (max-width: 900px) {
++  .profile-layout {
++    grid-template-columns: 1fr;
++  }
++}
++
+ @media (max-width: 520px) {
+   .header {
+     padding: 12px 16px;
+```
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -69,6 +69,11 @@ export const en = {
+     logout: 'Sign out',
+     logoutAll: 'Sign out everywhere',
+     play: 'Play',
++    history: 'History',
++    friends: 'Friends',
++    profile: 'Profile',
++    admin: 'Administration',
++    notifications: 'Notifications',
+   },
+   sessions: {
+     title: 'Active sessions',
+@@ -110,7 +115,12 @@ export const en = {
+     connecting: 'Connecting to the game…',
+     check: 'Check',
+     illegalMove: 'That move is not available',
++    premovePlanned: 'Move planned',
++    premoveCancel: 'Cancel move',
+     moves: 'Moves',
++    notation: 'Notation',
++    notationSan: 'SAN',
++    notationUci: 'UCI',
+     noMoves: 'No moves yet',
+     flip: 'Flip board',
+     promotion: 'Promotion',
+@@ -135,7 +145,6 @@ export const en = {
+       timeout: 'Time out',
+       draw_agreement: 'Draw by agreement',
+       aborted: 'Game aborted',
+-      abandonment: 'Player left',
+       administrative: 'Administrative decision',
+       stalemate: 'Stalemate',
+       repetition: 'Threefold repetition',
+@@ -143,6 +152,117 @@ export const en = {
+       insufficient_material: 'Insufficient material',
+     },
+   },
++  history: {
++    title: 'Game history',
++    all: 'All',
++    result: 'Result',
++    win: 'Win',
++    loss: 'Loss',
++    draw: 'Draw',
++    category: 'Category',
++    color: 'Color',
++    opponent: 'Opponent',
++    from: 'From',
++    to: 'To',
++    apply: 'Apply',
++    reset: 'Reset',
++    exportAll: 'Export all to PGN',
++    exportOne: 'Export game to PGN',
++    importTitle: 'Import PGN',
++    importHint: 'Paste PGN or choose a file',
++    import: 'Import',
++    importedCount: 'Games imported',
++    imported: 'Import',
++    empty: 'No games',
++    prev: 'Previous',
++    next: 'Next',
++    back: 'Back to history',
++    start: 'Start',
++    backMove: 'Previous move',
++    nextMove: 'Next move',
++    play: 'Play',
++    pause: 'Pause',
++    viewer: 'Game viewer',
++    plies: 'plies',
++  },
++  friends: {
++    title: 'Friends',
++    list: 'My friends',
++    search: 'Find players',
++    requests: 'Requests',
++    add: 'Add friend',
++    accept: 'Accept',
++    decline: 'Decline',
++    cancel: 'Cancel',
++    remove: 'Remove friend',
++    block: 'Block',
++    games: 'Games',
++    friendGames: 'Friend games',
++    empty: 'Nobody here',
++    online: 'Online',
++    offline: 'Offline',
++    incoming: 'Incoming',
++    outgoing: 'Outgoing',
++    invitations: 'Invitations',
++    inviteTitle: 'Invite a friend to play',
++    invite: 'Invite',
++    inviteSent: 'Invitation sent',
++    noInvitations: 'No invitations',
++    acceptInvite: 'Accept game',
++    declineInvite: 'Decline',
++    cancelInvite: 'Cancel',
++  },
++  profile: {
++    title: 'My profile',
++    public: 'Player profile',
++    country: 'Country',
++    games: 'Games',
++    wins: 'Wins',
++    losses: 'Losses',
++    draws: 'Draws',
++    edit: 'Edit profile',
++    save: 'Save',
++    saved: 'Saved',
++    notFound: 'Profile not found',
++  },
++  admin: {
++    title: 'Administration',
++    forbidden: 'Administrator role required',
++    users: 'Users',
++    reason: 'Reason',
++    active: 'Active',
++    blocked: 'Blocked',
++    block: 'Block',
++    unblock: 'Unblock',
++    logout: 'Revoke sessions',
++    settings: 'System settings',
++    settingKeys: {
++      maxObservers: 'Max observers',
++      roomTtlMinutes: 'Room TTL, min',
++      notificationRetentionDays: 'Notification retention, days',
++      mailDailyLimit: 'Mails per day',
++    },
++    stats: 'Statistics',
++    registrations: 'Registrations',
++    audit: 'Audit log',
++  },
++  notifications: {
++    title: 'Notifications',
++    empty: 'No notifications yet',
++    read: 'Mark read',
++    readAll: 'Read all',
++    remove: 'Delete',
++    settings: 'Notification settings',
++    types: {
++      friend_request: 'Friend request',
++      friend_accept: 'Friend request accepted',
++      game_start: 'Game started',
++      draw: 'Draw offer',
++      takeback: 'Takeback request',
++      rematch: 'Rematch',
++      admin: 'Administrator',
++    },
++  },
+   privacy: {
+     title: 'Privacy policy',
+     updated: 'Version of November 13, 2026',
+```
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -67,6 +67,11 @@ export const ru = {
+     logout: 'Выйти',
+     logoutAll: 'Выйти везде',
+     play: 'Играть',
++    history: 'История',
++    friends: 'Друзья',
++    profile: 'Профиль',
++    admin: 'Админка',
++    notifications: 'Уведомления',
+   },
+   sessions: {
+     title: 'Активные сессии',
+@@ -108,7 +113,12 @@ export const ru = {
+     connecting: 'Подключение к партии…',
+     check: 'Шах',
+     illegalMove: 'Этот ход недоступен',
++    premovePlanned: 'Ход запланирован',
++    premoveCancel: 'Отменить ход',
+     moves: 'Ходы',
++    notation: 'Нотация',
++    notationSan: 'SAN',
++    notationUci: 'UCI',
+     noMoves: 'Ходов пока нет',
+     flip: 'Перевернуть доску',
+     promotion: 'Превращение',
+@@ -133,7 +143,6 @@ export const ru = {
+       timeout: 'Просрочка времени',
+       draw_agreement: 'Ничья по соглашению',
+       aborted: 'Партия отменена',
+-      abandonment: 'Уход игрока',
+       administrative: 'Решение администрации',
+       stalemate: 'Пат',
+       repetition: 'Троекратное повторение',
+@@ -141,6 +150,117 @@ export const ru = {
+       insufficient_material: 'Недостаточно материала',
+     },
+   },
++  history: {
++    title: 'История партий',
++    all: 'Все',
++    result: 'Результат',
++    win: 'Победа',
++    loss: 'Поражение',
++    draw: 'Ничья',
++    category: 'Категория',
++    color: 'Цвет',
++    opponent: 'Соперник',
++    from: 'С',
++    to: 'По',
++    apply: 'Применить',
++    reset: 'Сбросить',
++    exportAll: 'Экспорт всех в PGN',
++    exportOne: 'Экспорт партии в PGN',
++    importTitle: 'Импорт PGN',
++    importHint: 'Вставьте PGN или выберите файл',
++    import: 'Импортировать',
++    importedCount: 'Импортировано партий',
++    imported: 'Импорт',
++    empty: 'Партий нет',
++    prev: 'Назад',
++    next: 'Вперёд',
++    back: 'К истории',
++    start: 'В начало',
++    backMove: 'Предыдущий ход',
++    nextMove: 'Следующий ход',
++    play: 'Проиграть',
++    pause: 'Пауза',
++    viewer: 'Просмотр партии',
++    plies: 'полуходов',
++  },
++  friends: {
++    title: 'Друзья',
++    list: 'Мои друзья',
++    search: 'Поиск игроков',
++    requests: 'Заявки',
++    add: 'Добавить в друзья',
++    accept: 'Принять',
++    decline: 'Отклонить',
++    cancel: 'Отменить',
++    remove: 'Удалить из друзей',
++    block: 'Заблокировать',
++    games: 'Партии',
++    friendGames: 'Партии друга',
++    empty: 'Никого нет',
++    online: 'В сети',
++    offline: 'Не в сети',
++    incoming: 'Входящие',
++    outgoing: 'Исходящие',
++    invitations: 'Приглашения',
++    inviteTitle: 'Пригласить друга в игру',
++    invite: 'Пригласить',
++    inviteSent: 'Приглашение отправлено',
++    noInvitations: 'Приглашений нет',
++    acceptInvite: 'Принять игру',
++    declineInvite: 'Отклонить',
++    cancelInvite: 'Отменить',
++  },
++  profile: {
++    title: 'Мой профиль',
++    public: 'Профиль игрока',
++    country: 'Страна',
++    games: 'Партий',
++    wins: 'Побед',
++    losses: 'Поражений',
++    draws: 'Ничьих',
++    edit: 'Изменить профиль',
++    save: 'Сохранить',
++    saved: 'Сохранено',
++    notFound: 'Профиль не найден',
++  },
++  admin: {
++    title: 'Администрирование',
++    forbidden: 'Раздел доступен только администратору',
++    users: 'Учётные записи',
++    reason: 'Причина',
++    active: 'Активна',
++    blocked: 'Заблокирована',
++    block: 'Заблокировать',
++    unblock: 'Разблокировать',
++    logout: 'Завершить сессии',
++    settings: 'Системные настройки',
++    settingKeys: {
++      maxObservers: 'Максимум наблюдателей',
++      roomTtlMinutes: 'Срок комнаты, мин',
++      notificationRetentionDays: 'Хранение уведомлений, сут',
++      mailDailyLimit: 'Писем в сутки',
++    },
++    stats: 'Статистика',
++    registrations: 'Регистраций',
++    audit: 'Журнал аудита',
++  },
++  notifications: {
++    title: 'Уведомления',
++    empty: 'Уведомлений пока нет',
++    read: 'Прочитать',
++    readAll: 'Прочитать все',
++    remove: 'Удалить',
++    settings: 'Настройки уведомлений',
++    types: {
++      friend_request: 'Заявка в друзья',
++      friend_accept: 'Заявка принята',
++      game_start: 'Начало партии',
++      draw: 'Предложение ничьи',
++      takeback: 'Запрос отмены хода',
++      rematch: 'Реванш',
++      admin: 'Администратор',
++    },
++  },
+   privacy: {
+     title: 'Политика конфиденциальности',
+     updated: 'Редакция от 13 ноября 2026 года',
+```
+### `apps/client/src/shared/lib/sound.ts` — новый файл
+
+```diff
+@@ -0,0 +1,35 @@
++type SoundCue = 'move' | 'check';
++
++type AudioWindow = Window & { webkitAudioContext?: typeof AudioContext };
++
++let context: AudioContext | null = null;
++
++// Контекст создаём только из обработчика действия пользователя.
++export function unlockSound(): void {
++  if (typeof window === 'undefined') return;
++  if (!context) {
++    const AudioContextClass =
++      window.AudioContext ?? (window as AudioWindow).webkitAudioContext;
++    if (!AudioContextClass) return;
++    context = new AudioContextClass();
++  }
++  if (context.state === 'suspended') void context.resume();
++}
++
++export function playSound(cue: SoundCue): void {
++  const audio = context;
++  if (!audio || audio.state !== 'running') return;
++
++  const at = audio.currentTime;
++  const oscillator = audio.createOscillator();
++  const gain = audio.createGain();
++  oscillator.type = 'sine';
++  oscillator.frequency.setValueAtTime(cue === 'check' ? 880 : 440, at);
++  gain.gain.setValueAtTime(0.0001, at);
++  gain.gain.exponentialRampToValueAtTime(0.08, at + 0.01);
++  gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.09);
++  oscillator.connect(gain);
++  gain.connect(audio.destination);
++  oscillator.start(at);
++  oscillator.stop(at + 0.1);
++}
+```
+### `apps/server/prisma/migrations/20261130140000_invitations/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,18 @@
++-- Приглашения друзей в игру
++CREATE TABLE "friend_invitations" (
++  "id" TEXT NOT NULL,
++  "inviter_id" TEXT NOT NULL,
++  "invitee_id" TEXT NOT NULL,
++  "color" TEXT NOT NULL,
++  "time_control_minutes" INTEGER,
++  "time_control_increment_seconds" INTEGER,
++  "status" TEXT NOT NULL DEFAULT 'pending',
++  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  "expires_at" TIMESTAMP(3) NOT NULL,
++
++  CONSTRAINT "friend_invitations_pkey" PRIMARY KEY ("id")
++);
++
++CREATE UNIQUE INDEX "friend_invitations_inviter_id_invitee_id_key" ON "friend_invitations"("inviter_id", "invitee_id");
++CREATE INDEX "friend_invitations_invitee_id_idx" ON "friend_invitations"("invitee_id");
++CREATE INDEX "friend_invitations_status_idx" ON "friend_invitations"("status");
+```
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -17,6 +17,7 @@ model User {
+   consentAt          DateTime  @default(now()) @map("consent_at")
+   emailVerifiedAt    DateTime? @map("email_verified_at")
+   blockedReason      String?   @map("blocked_reason")
++  countryCode        String?   @map("country_code")
+   createdAt          DateTime  @default(now()) @map("created_at")
+   updatedAt          DateTime  @updatedAt @map("updated_at")
+ 
+@@ -118,6 +119,7 @@ model Game {
+   isImported                  Boolean   @default(false) @map("is_imported")
+   importedById                String?   @map("imported_by_id")
+   importBatchId               String?   @map("import_batch_id")
++  importedAt                  DateTime? @default(now()) @map("imported_at")
+   whiteName                   String?   @map("white_name")
+   blackName                   String?   @map("black_name")
+   initialFen                  String?   @map("initial_fen")
+@@ -126,3 +128,106 @@ model Game {
+   @@index([importBatchId])
+   @@map("games")
+ }
++
++model FriendRequest {
++  id           String    @id @default(uuid())
++  requesterId  String    @map("requester_id")
++  addresseeId  String    @map("addressee_id")
++  status       String    @default("pending")
++  createdAt    DateTime  @default(now()) @map("created_at")
++  respondedAt  DateTime? @map("responded_at")
++
++  @@unique([requesterId, addresseeId])
++  @@index([addresseeId])
++  @@map("friend_requests")
++}
++
++model FriendInvitation {
++  id                          String   @id @default(uuid())
++  inviterId                   String   @map("inviter_id")
++  inviteeId                   String   @map("invitee_id")
++  color                       String
++  timeControlMinutes          Int?     @map("time_control_minutes")
++  timeControlIncrementSeconds Int?     @map("time_control_increment_seconds")
++  status                      String   @default("pending")
++  createdAt                   DateTime @default(now()) @map("created_at")
++  expiresAt                   DateTime @map("expires_at")
++
++  @@unique([inviterId, inviteeId])
++  @@index([inviteeId])
++  @@index([status])
++  @@map("friend_invitations")
++}
++
++model Friendship {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  friendId  String   @map("friend_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, friendId])
++  @@index([friendId])
++  @@map("friendships")
++}
++
++model Block {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  blockedId String   @map("blocked_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, blockedId])
++  @@map("blocks")
++}
++
++model Country {
++  code    String @id
++  nameEn  String @map("name_en")
++  nameRu  String @map("name_ru")
++
++  @@map("countries")
++}
++
++model AuditLog {
++  id        String   @id @default(uuid())
++  actorId   String   @map("actor_id")
++  action    String
++  targetId  String?  @map("target_id")
++  reason    String?
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@index([createdAt])
++  @@map("audit_logs")
++}
++
++model SystemSetting {
++  key       String   @id
++  value     Int
++  updatedAt DateTime @default(now()) @map("updated_at")
++
++  @@map("system_settings")
++}
++
++model Notification {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  type      String
++  title     String
++  body      String
++  key       String?
++  readAt    DateTime? @map("read_at")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, key])
++  @@index([userId, createdAt])
++  @@map("notifications")
++}
++
++model NotificationSetting {
++  userId  String  @map("user_id")
++  type    String
++  enabled Boolean @default(true)
++
++  @@id([userId, type])
++  @@map("notification_settings")
++}
+```
+### `apps/server/src/friends/application/constants.ts` — новый файл
+
+```diff
+@@ -0,0 +1,4 @@
++export const FRIEND_REPOSITORY = Symbol('FRIEND_REPOSITORY');
++export const USER_DIRECTORY = Symbol('USER_DIRECTORY');
++export const HISTORY_CLIENT = Symbol('HISTORY_CLIENT');
++export const ROOM_CLIENT = Symbol('ROOM_CLIENT');
+```
+### `apps/server/src/friends/application/friend.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,399 @@
++import {
++  BadRequestException,
++  ConflictException,
++  NotFoundException,
++} from '@nestjs/common';
++
++import {
++  FriendInvitation,
++  FriendRequest,
++  IFriendRepository,
++  InvitationAcceptedEvent,
++  InvitationDirection,
++  InvitationSentEvent,
++  RequestDirection,
++} from '@/friends/domain';
++import type { IEventBus } from '@/shared/application';
++import type { IDomainEvent } from '@/shared/domain';
++
++import { FriendService } from './friend.service';
++import type { IHistoryClient } from './history-client.interface';
++import type { IRoomClient, RoomRef } from './room-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++class FakeRepository implements IFriendRepository {
++  public readonly requests: FriendRequest[] = [];
++  public readonly invitations: FriendInvitation[] = [];
++  public readonly friendships = new Set<string>();
++  public readonly blocks = new Set<string>();
++
++  private pair(a: string, b: string): string {
++    return `${a}:${b}`;
++  }
++
++  public async findRequestById(id: string): Promise<FriendRequest | null> {
++    return this.requests.find((request) => request.id === id) ?? null;
++  }
++
++  public async findRequestBetween(
++    requesterId: string,
++    addresseeId: string,
++  ): Promise<FriendRequest | null> {
++    return (
++      this.requests.find(
++        (request) =>
++          request.requesterId === requesterId && request.addresseeId === addresseeId,
++      ) ?? null
++    );
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequest[]> {
++    return this.requests.filter((request) =>
++      direction === 'incoming'
++        ? request.addresseeId === userId
++        : request.requesterId === userId,
++    );
++  }
++
++  public async countOutgoing(userId: string): Promise<number> {
++    return this.requests.filter(
++      (request) => request.requesterId === userId && request.status === 'pending',
++    ).length;
++  }
++
++  public async saveRequest(request: FriendRequest): Promise<void> {
++    const index = this.requests.findIndex((item) => item.id === request.id);
++    if (index < 0) this.requests.push(request);
++    else this.requests[index] = request;
++  }
++
++  public async areFriends(userId: string, friendId: string): Promise<boolean> {
++    return this.friendships.has(this.pair(userId, friendId));
++  }
++
++  public async listFriendIds(userId: string): Promise<string[]> {
++    return [...this.friendships]
++      .filter((key) => key.startsWith(`${userId}:`))
++      .map((key) => key.split(':')[1]);
++  }
++
++  public async addFriendship(userId: string, friendId: string): Promise<void> {
++    this.friendships.add(this.pair(userId, friendId));
++  }
++
++  public async removeFriendship(userId: string, friendId: string): Promise<void> {
++    this.friendships.delete(this.pair(userId, friendId));
++  }
++
++  public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {
++    this.requests.splice(
++      0,
++      this.requests.length,
++      ...this.requests.filter(
++        (request) =>
++          !(
++            (request.requesterId === userId && request.addresseeId === otherId) ||
++            (request.requesterId === otherId && request.addresseeId === userId)
++          ),
++      ),
++    );
++  }
++
++  public async isBlocked(userId: string, blockedId: string): Promise<boolean> {
++    return this.blocks.has(this.pair(userId, blockedId));
++  }
++
++  public async listBlockedIds(userId: string): Promise<string[]> {
++    return [...this.blocks]
++      .filter((key) => key.startsWith(`${userId}:`))
++      .map((key) => key.split(':')[1]);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    this.blocks.add(this.pair(userId, blockedId));
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    this.blocks.delete(this.pair(userId, blockedId));
++  }
++
++  public async findInvitationById(id: string): Promise<FriendInvitation | null> {
++    return this.invitations.find((item) => item.id === id) ?? null;
++  }
++
++  public async findInvitationBetween(
++    inviterId: string,
++    inviteeId: string,
++  ): Promise<FriendInvitation | null> {
++    return (
++      this.invitations.find(
++        (item) => item.inviterId === inviterId && item.inviteeId === inviteeId,
++      ) ?? null
++    );
++  }
++
++  public async listInvitations(
++    userId: string,
++    direction: InvitationDirection,
++  ): Promise<FriendInvitation[]> {
++    return this.invitations.filter(
++      (item) =>
++        item.status === 'pending' &&
++        !item.isExpired() &&
++        (direction === 'incoming' ? item.inviteeId === userId : item.inviterId === userId),
++    );
++  }
++
++  public async saveInvitation(invitation: FriendInvitation): Promise<void> {
++    const index = this.invitations.findIndex((item) => item.id === invitation.id);
++    if (index < 0) this.invitations.push(invitation);
++    else this.invitations[index] = invitation;
++  }
++
++  public async deleteInvitationsBetween(userId: string, otherId: string): Promise<void> {
++    this.invitations.splice(
++      0,
++      this.invitations.length,
++      ...this.invitations.filter(
++        (item) =>
++          !(
++            (item.inviterId === userId && item.inviteeId === otherId) ||
++            (item.inviterId === otherId && item.inviteeId === userId)
++          ),
++      ),
++    );
++  }
++}
++
++const users: IUserDirectory = {
++  search: async (prefix, limit, excludeIds) =>
++    [
++      { id: 'u2', username: 'alice', online: true },
++      { id: 'u3', username: 'alicia', online: false },
++    ].filter((entry) => !excludeIds.includes(entry.id) && entry.username.startsWith(prefix))
++      .slice(0, limit),
++  displayNames: async (ids) => Object.fromEntries(ids.map((id) => [id, `name-${id}`])),
++  onlineByIds: async (ids) => Object.fromEntries(ids.map((id) => [id, true])),
++  isVisible: async () => true,
++};
++
++const history: IHistoryClient = {
++  listWithOpponent: async () => [],
++};
++
++const eventBus = {
++  publish: async () => undefined,
++  publishAll: async () => undefined,
++  subscribe: () => undefined,
++} as unknown as IEventBus;
++
++const rooms: IRoomClient = {
++  createRoom: async (): Promise<RoomRef> => ({ id: 'room-1', code: 'ABC123' }),
++  joinRoom: async () => undefined,
++};
++
++const befriend = async (repository: FakeRepository): Promise<void> => {
++  await repository.addFriendship('u1', 'u2');
++  await repository.addFriendship('u2', 'u1');
++};
++
++describe('FriendService', () => {
++  it('Отправляет заявку и запрещает дубль', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus, rooms);
++
++    const request = await service.sendRequest('u1', 'u2');
++    expect(request.status).toBe('pending');
++    expect(request.requesterName).toBe('name-u1');
++    await expect(service.sendRequest('u1', 'u2')).rejects.toBeInstanceOf(ConflictException);
++  });
++
++  it('Запрещает заявку самому себе', async () => {
++    const service = new FriendService(new FakeRepository(), users, history, eventBus, rooms);
++    await expect(service.sendRequest('u1', 'u1')).rejects.toBeInstanceOf(BadRequestException);
++  });
++
++  it('Принятие создаёт дружбу в обе стороны', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus, rooms);
++    const request = await service.sendRequest('u1', 'u2');
++
++    await expect(service.acceptRequest('u1', request.id)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++    await service.acceptRequest('u2', request.id);
++
++    expect(await repository.areFriends('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u2', 'u1')).toBe(true);
++    expect(repository.requests).toHaveLength(0);
++  });
++
++  it('Удаление друга и блокировка снимают дружбу', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus, rooms);
++    const request = await service.sendRequest('u1', 'u2');
++    await service.acceptRequest('u2', request.id);
++
++    await service.removeFriend('u1', 'u2');
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++
++    await repository.addFriendship('u1', 'u2');
++    await service.block('u1', 'u2');
++    expect(await repository.isBlocked('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++    await service.unblock('u1', 'u2');
++    expect(await repository.isBlocked('u1', 'u2')).toBe(false);
++  });
++
++  it('Проверяет длину поиска и excludes себя', async () => {
++    const service = new FriendService(new FakeRepository(), users, history, eventBus, rooms);
++    await expect(service.search('u1', 'a')).rejects.toBeInstanceOf(BadRequestException);
++
++    const result = await service.search('u1', 'al');
++    expect(result.items.map((item) => item.id)).toEqual(['u2', 'u3']);
++    expect(result.items[0].online).toBe(true);
++  });
++
++  it('Отдаёт партии друга и закрывает чужой доступ', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus, rooms);
++    await expect(service.friendGames('u1', 'u2')).rejects.toBeInstanceOf(NotFoundException);
++
++    await repository.addFriendship('u1', 'u2');
++    await expect(service.friendGames('u1', 'u2')).resolves.toEqual([]);
++  });
++
++  it('Приглашение доступно только друзьям, дубль и блокировка запрещены', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus, rooms);
++
++    await expect(service.sendInvitation('u1', 'u2', 'w')).rejects.toBeInstanceOf(
++      NotFoundException,
++    );
++    await befriend(repository);
++    await repository.block('u2', 'u1');
++    await expect(service.sendInvitation('u1', 'u2', 'w')).rejects.toBeInstanceOf(
++      ConflictException,
++    );
++    await repository.unblock('u2', 'u1');
++
++    const invitation = await service.sendInvitation('u1', 'u2', 'w', {
++      minutes: 10,
++      incrementSeconds: 5,
++    });
++    expect(invitation.color).toBe('w');
++    expect(invitation.timeControlMinutes).toBe(10);
++    expect(invitation.status).toBe('pending');
++    await expect(service.sendInvitation('u2', 'u1', 'b')).rejects.toBeInstanceOf(
++      ConflictException,
++    );
++  });
++
++  it('Истёкшее приглашение недоступно и не мешает новому', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus, rooms);
++    await befriend(repository);
++    await repository.saveInvitation(
++      FriendInvitation.restore('expired', {
++        inviterId: 'u1',
++        inviteeId: 'u2',
++        color: 'w',
++        status: 'pending',
++        createdAt: new Date(Date.now() - 10 * 60_000),
++        expiresAt: new Date(Date.now() - 60_000),
++      }),
++    );
++
++    await expect(service.acceptInvitation('u2', 'expired')).rejects.toBeInstanceOf(
++      NotFoundException,
++    );
++    await expect(service.listInvitations('u2', 'incoming')).resolves.toEqual([]);
++
++    const fresh = await service.sendInvitation('u1', 'u2', 'w');
++    expect(fresh.id).not.toBe('expired');
++    expect(new Date(fresh.expiresAt).getTime() - Date.now()).toBeGreaterThan(4 * 60_000);
++  });
++
++  it('Чужое приглашение и неверная роль закрыты', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus, rooms);
++    await befriend(repository);
++    const invitation = await service.sendInvitation('u1', 'u2', 'w');
++
++    await expect(service.acceptInvitation('u3', invitation.id)).rejects.toBeInstanceOf(
++      NotFoundException,
++    );
++    await expect(service.cancelInvitation('u3', invitation.id)).rejects.toBeInstanceOf(
++      NotFoundException,
++    );
++    await expect(service.acceptInvitation('u1', invitation.id)).rejects.toBeInstanceOf(
++      NotFoundException,
++    );
++    await expect(service.declineInvitation('u3', invitation.id)).rejects.toBeInstanceOf(
++      NotFoundException,
++    );
++  });
++
++  it('Принятие создаёт комнату пригласившему, сажает обоих и публикует события', async () => {
++    const repository = new FakeRepository();
++    const createRoom = jest.fn(async (): Promise<RoomRef> => ({ id: 'room-1', code: 'ABC123' }));
++    const joinRoom = jest.fn(async () => undefined);
++    const roomClient: IRoomClient = { createRoom, joinRoom };
++    const published: IDomainEvent[] = [];
++    const recordingBus = {
++      publish: async (event: IDomainEvent) => {
++        published.push(event);
++      },
++      publishAll: async (events: IDomainEvent[]) => {
++        published.push(...events);
++      },
++      subscribe: () => undefined,
++    } as unknown as IEventBus;
++    const service = new FriendService(repository, users, history, recordingBus, roomClient);
++    await befriend(repository);
++
++    const sent = await service.sendInvitation('u1', 'u2', 'w', {
++      minutes: 10,
++      incrementSeconds: 5,
++    });
++    expect(published[0]).toBeInstanceOf(InvitationSentEvent);
++    expect((published[0] as InvitationSentEvent).inviteeId).toBe('u2');
++
++    const accepted = await service.acceptInvitation('u2', sent.id);
++    expect(createRoom).toHaveBeenCalledWith('u1', {
++      creatorColor: 'w',
++      timeControl: { minutes: 10, incrementSeconds: 5 },
++      allowObservers: false,
++    });
++    expect(joinRoom).toHaveBeenCalledWith('room-1', 'u2', 'black');
++    expect(accepted.status).toBe('accepted');
++    expect(accepted.roomId).toBe('room-1');
++    expect(accepted.roomCode).toBe('ABC123');
++    expect(published[1]).toBeInstanceOf(InvitationAcceptedEvent);
++
++    const reversed = await service.sendInvitation('u1', 'u2', 'b');
++    await service.acceptInvitation('u2', reversed.id);
++    expect(createRoom).toHaveBeenLastCalledWith('u1', {
++      creatorColor: 'b',
++      allowObservers: false,
++    });
++    expect(joinRoom).toHaveBeenLastCalledWith('room-1', 'u2', 'white');
++  });
++
++  it('Отклонение и отмена меняют статус приглашения', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus, rooms);
++    await befriend(repository);
++
++    const first = await service.sendInvitation('u1', 'u2', 'w');
++    expect((await service.declineInvitation('u2', first.id)).status).toBe('declined');
++    const second = await service.sendInvitation('u1', 'u2', 'b');
++    expect((await service.cancelInvitation('u1', second.id)).status).toBe('cancelled');
++    await expect(service.acceptInvitation('u2', second.id)).rejects.toBeInstanceOf(
++      NotFoundException,
++    );
++  });
++});
+```
+### `apps/server/src/friends/application/friend.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,398 @@
++import { randomUUID } from 'node:crypto';
++
++import type {
++  Color,
++  FriendInvitationDto,
++  FriendListDto,
++  FriendRequestDto,
++  GameHistoryItemDto,
++  TimeControlDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ConflictException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import {
++  FriendInvitation,
++  FriendRequest,
++  FriendRequestAcceptedEvent,
++  FriendRequestSentEvent,
++  IFriendRepository,
++  InvitationAcceptedEvent,
++  InvitationDirection,
++  InvitationSentEvent,
++  RequestDirection,
++} from '@/friends/domain';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
++
++import {
++  FRIEND_REPOSITORY,
++  HISTORY_CLIENT,
++  ROOM_CLIENT,
++  USER_DIRECTORY,
++} from './constants';
++import type { IHistoryClient } from './history-client.interface';
++import type { IRoomClient } from './room-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++const MAX_OUTGOING = 50;
++const SEARCH_MIN_LENGTH = 2;
++const SEARCH_LIMIT = 20;
++
++@Injectable()
++export class FriendService {
++  constructor(
++    @Inject(FRIEND_REPOSITORY)
++    private readonly repository: IFriendRepository,
++    @Inject(USER_DIRECTORY)
++    private readonly users: IUserDirectory,
++    @Inject(HISTORY_CLIENT)
++    private readonly history: IHistoryClient,
++    @Inject(EVENT_BUS)
++    private readonly eventBus: IEventBus,
++    @Inject(ROOM_CLIENT)
++    private readonly rooms: IRoomClient,
++  ) {}
++
++  public async search(userId: string, query: string): Promise<FriendListDto> {
++    if (query.trim().length < SEARCH_MIN_LENGTH) {
++      throw new BadRequestException('Search query must contain at least 2 characters');
++    }
++    const blocked = await this.repository.listBlockedIds(userId);
++    const entries = await this.users.search(query.trim(), SEARCH_LIMIT, [userId, ...blocked]);
++    return { items: entries.map((entry) => ({ ...entry })) };
++  }
++
++  public async listFriends(userId: string): Promise<FriendListDto> {
++    const ids = await this.repository.listFriendIds(userId);
++    const names = await this.users.displayNames(ids);
++    const online = await this.users.onlineByIds(ids);
++    return {
++      items: ids.map((id) => ({
++        id,
++        username: names[id] ?? id,
++        online: online[id] ?? false,
++      })),
++    };
++  }
++
++  public async sendRequest(userId: string, addresseeId: string): Promise<FriendRequestDto> {
++    if (userId === addresseeId) {
++      throw new BadRequestException('Cannot send a friend request to yourself');
++    }
++    if (!(await this.users.isVisible(addresseeId))) {
++      throw new NotFoundException('User not found');
++    }
++    if (await this.repository.isBlocked(userId, addresseeId)) {
++      throw new ConflictException('User is blocked');
++    }
++    if (await this.repository.isBlocked(addresseeId, userId)) {
++      throw new ConflictException('User has blocked you');
++    }
++    if (await this.repository.areFriends(userId, addresseeId)) {
++      throw new ConflictException('Already friends');
++    }
++    const existing =
++      (await this.repository.findRequestBetween(userId, addresseeId)) ??
++      (await this.repository.findRequestBetween(addresseeId, userId));
++    if (existing) {
++      throw new ConflictException('Friend request already exists');
++    }
++    if ((await this.repository.countOutgoing(userId)) >= MAX_OUTGOING) {
++      throw new ConflictException('Too many outgoing friend requests');
++    }
++
++    const request = this.runDomain(() =>
++      FriendRequest.create(randomUUID(), userId, addresseeId),
++    );
++    await this.repository.saveRequest(request);
++    const names = await this.users.displayNames([userId, addresseeId]);
++    await this.eventBus.publish(
++      new FriendRequestSentEvent(request.id, userId, addresseeId, names[userId] ?? userId),
++    );
++    return this.toDto([request], names)[0];
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequestDto[]> {
++    const requests = await this.repository.listRequests(userId, direction);
++    const ids = requests.flatMap((request) => [request.requesterId, request.addresseeId]);
++    return this.toDto(requests, await this.users.displayNames(ids));
++  }
++
++  public async acceptRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.accept(userId));
++    await this.repository.saveRequest(request);
++    await this.repository.removeRequestsBetween(userId, request.requesterId);
++    await this.repository.addFriendship(userId, request.requesterId);
++    await this.repository.addFriendship(request.requesterId, userId);
++    const names = await this.users.displayNames([request.requesterId, userId]);
++    await this.eventBus.publish(
++      new FriendRequestAcceptedEvent(
++        request.id,
++        request.requesterId,
++        userId,
++        names[userId] ?? userId,
++      ),
++    );
++    return this.toDto([request], names)[0];
++  }
++
++  public async declineRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.decline(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([request.requesterId, userId]))[0];
++  }
++
++  public async cancelRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.cancel(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([userId, request.addresseeId]))[0];
++  }
++
++  public async sendInvitation(
++    userId: string,
++    inviteeId: string,
++    color: Color,
++    timeControl?: TimeControlDto,
++  ): Promise<FriendInvitationDto> {
++    if (userId === inviteeId) {
++      throw new BadRequestException('Cannot invite yourself');
++    }
++    if (!(await this.repository.areFriends(userId, inviteeId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    await this.ensureNotBlocked(userId, inviteeId);
++
++    const existing = await this.findInvitationsBetween(userId, inviteeId);
++    if (existing.some((item) => item.status === 'pending' && !item.isExpired())) {
++      throw new ConflictException('Invitation already exists');
++    }
++    if (existing.length > 0) {
++      await this.repository.deleteInvitationsBetween(userId, inviteeId);
++    }
++
++    const invitation = this.runDomain(() =>
++      FriendInvitation.create(randomUUID(), userId, inviteeId, color, timeControl),
++    );
++    await this.repository.saveInvitation(invitation);
++    const names = await this.users.displayNames([userId, inviteeId]);
++    await this.eventBus.publish(
++      new InvitationSentEvent(invitation.id, userId, inviteeId, names[userId] ?? userId),
++    );
++    return this.toInvitationDto([invitation], names)[0];
++  }
++
++  public async listInvitations(
++    userId: string,
++    direction: InvitationDirection,
++  ): Promise<FriendInvitationDto[]> {
++    const invitations = await this.repository.listInvitations(userId, direction);
++    const ids = invitations.flatMap((invitation) => [
++      invitation.inviterId,
++      invitation.inviteeId,
++    ]);
++    return this.toInvitationDto(invitations, await this.users.displayNames(ids));
++  }
++
++  public async acceptInvitation(userId: string, id: string): Promise<FriendInvitationDto> {
++    const invitation = await this.findInvitationFor(userId, id);
++    if (invitation.inviteeId !== userId) {
++      throw new NotFoundException('Invitation not found');
++    }
++    this.runDomain(() => invitation.accept(userId));
++    if (!(await this.repository.areFriends(invitation.inviterId, userId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    await this.ensureNotBlocked(invitation.inviterId, userId);
++
++    const room = await this.rooms.createRoom(invitation.inviterId, {
++      creatorColor: invitation.color,
++      ...(invitation.timeControl ? { timeControl: invitation.timeControl } : {}),
++      allowObservers: false,
++    });
++    await this.rooms.joinRoom(
++      room.id,
++      userId,
++      invitation.color === 'w' ? 'black' : 'white',
++    );
++    await this.repository.saveInvitation(invitation);
++    const names = await this.users.displayNames([invitation.inviterId, userId]);
++    await this.eventBus.publish(
++      new InvitationAcceptedEvent(
++        invitation.id,
++        invitation.inviterId,
++        userId,
++        names[userId] ?? userId,
++        room.code,
++      ),
++    );
++    return {
++      ...this.toInvitationDto([invitation], names)[0],
++      roomId: room.id,
++      roomCode: room.code,
++    };
++  }
++
++  public async cancelInvitation(userId: string, id: string): Promise<FriendInvitationDto> {
++    const invitation = await this.findInvitationFor(userId, id);
++    if (invitation.inviterId !== userId) {
++      throw new NotFoundException('Invitation not found');
++    }
++    this.runDomain(() => invitation.cancel(userId));
++    await this.repository.saveInvitation(invitation);
++    return this.toInvitationDto(
++      [invitation],
++      await this.users.displayNames([invitation.inviterId, invitation.inviteeId]),
++    )[0];
++  }
++
++  public async declineInvitation(userId: string, id: string): Promise<FriendInvitationDto> {
++    const invitation = await this.findInvitationFor(userId, id);
++    if (invitation.inviteeId !== userId) {
++      throw new NotFoundException('Invitation not found');
++    }
++    this.runDomain(() => invitation.decline(userId));
++    await this.repository.saveInvitation(invitation);
++    return this.toInvitationDto(
++      [invitation],
++      await this.users.displayNames([invitation.inviterId, invitation.inviteeId]),
++    )[0];
++  }
++
++  public async removeFriend(userId: string, friendId: string): Promise<void> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    await this.repository.removeFriendship(userId, friendId);
++    await this.repository.removeFriendship(friendId, userId);
++    await this.repository.removeRequestsBetween(userId, friendId);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    if (userId === blockedId) throw new BadRequestException('Cannot block yourself');
++    if (!(await this.users.isVisible(blockedId))) throw new NotFoundException('User not found');
++
++    await this.repository.removeFriendship(userId, blockedId);
++    await this.repository.removeFriendship(blockedId, userId);
++    await this.repository.removeRequestsBetween(userId, blockedId);
++    await this.repository.block(userId, blockedId);
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    await this.repository.unblock(userId, blockedId);
++  }
++
++  public async areFriends(userId: string, otherId: string): Promise<boolean> {
++    return this.repository.areFriends(userId, otherId);
++  }
++
++  public async friendGames(
++    userId: string,
++    friendId: string,
++  ): Promise<GameHistoryItemDto[]> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    return this.history.listWithOpponent(userId, friendId);
++  }
++
++  private async findRequest(id: string): Promise<FriendRequest> {
++    const request = await this.repository.findRequestById(id);
++    if (!request) throw new NotFoundException('Friend request not found');
++    return request;
++  }
++
++  private async findInvitationsBetween(
++    userId: string,
++    otherId: string,
++  ): Promise<FriendInvitation[]> {
++    const found = await Promise.all([
++      this.repository.findInvitationBetween(userId, otherId),
++      this.repository.findInvitationBetween(otherId, userId),
++    ]);
++    return found.filter((item): item is FriendInvitation => item !== null);
++  }
++
++  private async findInvitationFor(userId: string, id: string): Promise<FriendInvitation> {
++    const invitation = await this.repository.findInvitationById(id);
++    if (
++      !invitation ||
++      invitation.status !== 'pending' ||
++      invitation.isExpired() ||
++      (invitation.inviterId !== userId && invitation.inviteeId !== userId)
++    ) {
++      throw new NotFoundException('Invitation not found');
++    }
++    return invitation;
++  }
++
++  private async ensureNotBlocked(userId: string, otherId: string): Promise<void> {
++    if (
++      (await this.repository.isBlocked(userId, otherId)) ||
++      (await this.repository.isBlocked(otherId, userId))
++    ) {
++      throw new ConflictException('Friend is blocked');
++    }
++  }
++
++  private toInvitationDto(
++    invitations: FriendInvitation[],
++    names: Record<string, string>,
++  ): FriendInvitationDto[] {
++    return invitations.map((invitation) => {
++      const timeControl = invitation.timeControl;
++      return {
++        id: invitation.id,
++        inviterId: invitation.inviterId,
++        inviteeId: invitation.inviteeId,
++        color: invitation.color,
++        ...(timeControl
++          ? {
++              timeControlMinutes: timeControl.minutes,
++              timeControlIncrementSeconds: timeControl.incrementSeconds,
++            }
++          : {}),
++        status: invitation.status,
++        createdAt: invitation.createdAt.toISOString(),
++        expiresAt: invitation.expiresAt.toISOString(),
++        inviterName: names[invitation.inviterId],
++        inviteeName: names[invitation.inviteeId],
++      };
++    });
++  }
++
++  private runDomain<T>(action: () => T): T {
++    try {
++      return action();
++    } catch (error) {
++      throw new BadRequestException(
++        error instanceof Error ? error.message : 'Invalid friend action',
++      );
++    }
++  }
++
++  private toDto(
++    requests: FriendRequest[],
++    names: Record<string, string>,
++  ): FriendRequestDto[] {
++    return requests.map((request) => ({
++      id: request.id,
++      requesterId: request.requesterId,
++      addresseeId: request.addresseeId,
++      status: request.status,
++      createdAt: request.createdAt.toISOString(),
++      requesterName: names[request.requesterId],
++      addresseeName: names[request.addresseeId],
++    }));
++  }
++}
+```
+### `apps/server/src/friends/application/history-client.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,5 @@
++import type { GameHistoryItemDto } from '@chess/shared';
++
++export interface IHistoryClient {
++  listWithOpponent(viewerId: string, opponentId: string): Promise<GameHistoryItemDto[]>;
++}
+```
+### `apps/server/src/friends/application/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,5 @@
++export * from './constants';
++export * from './friend.service';
++export * from './history-client.interface';
++export * from './room-client.interface';
++export * from './user-directory.interface';
+```
+### `apps/server/src/friends/application/room-client.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++import type { CreateRoomDto, RoomRole } from '@chess/shared';
++
++export interface RoomRef {
++  id: string;
++  code: string;
++}
++
++export interface IRoomClient {
++  createRoom(creatorId: string, options: CreateRoomDto): Promise<RoomRef>;
++  joinRoom(roomId: string, userId: string, role: RoomRole): Promise<void>;
++}
+```
+### `apps/server/src/friends/application/user-directory.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,12 @@
++export interface UserDirectoryEntry {
++  id: string;
++  username: string;
++  online: boolean;
++}
++
++export interface IUserDirectory {
++  search(prefix: string, limit: number, excludeIds: string[]): Promise<UserDirectoryEntry[]>;
++  displayNames(ids: string[]): Promise<Record<string, string>>;
++  onlineByIds(ids: string[]): Promise<Record<string, boolean>>;
++  isVisible(id: string): Promise<boolean>;
++}
+```
+### `apps/server/src/friends/domain/events/friend.events.ts` — новый файл
+
+```diff
+@@ -0,0 +1,23 @@
++import { DomainEvent } from '@/shared/domain';
++
++export class FriendRequestSentEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly requesterId: string,
++    public readonly addresseeId: string,
++    public readonly requesterName: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class FriendRequestAcceptedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly requesterId: string,
++    public readonly acceptorId: string,
++    public readonly acceptorName: string,
++  ) {
++    super(aggregateId);
++  }
++}
+```
+### `apps/server/src/friends/domain/events/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './friend.events';
++export * from './invitation.events';
+```
+### `apps/server/src/friends/domain/events/invitation.events.ts` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++import { DomainEvent } from '@/shared/domain';
++
++export class InvitationSentEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly inviterId: string,
++    public readonly inviteeId: string,
++    public readonly inviterName: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class InvitationAcceptedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly inviterId: string,
++    public readonly inviteeId: string,
++    public readonly inviteeName: string,
++    public readonly roomCode: string,
++  ) {
++    super(aggregateId);
++  }
++}
+```
+### `apps/server/src/friends/domain/friend-invitation.entity.ts` — новый файл
+
+```diff
+@@ -0,0 +1,122 @@
++import type { Color, FriendInvitationStatus, TimeControlDto } from '@chess/shared';
++
++const INVITATION_TTL_MS = 5 * 60 * 1000;
++
++export interface FriendInvitationProps {
++  inviterId: string;
++  inviteeId: string;
++  color: Color;
++  timeControlMinutes?: number;
++  timeControlIncrementSeconds?: number;
++  status: FriendInvitationStatus;
++  createdAt: Date;
++  expiresAt: Date;
++}
++
++export class FriendInvitation {
++  private constructor(
++    public readonly id: string,
++    private readonly props: FriendInvitationProps,
++  ) {}
++
++  public static create(
++    id: string,
++    inviterId: string,
++    inviteeId: string,
++    color: Color,
++    timeControl?: TimeControlDto,
++    now: Date = new Date(),
++  ): FriendInvitation {
++    if (inviterId === inviteeId) {
++      throw new Error('Cannot invite yourself');
++    }
++    return new FriendInvitation(id, {
++      inviterId,
++      inviteeId,
++      color,
++      ...(timeControl
++        ? {
++            timeControlMinutes: timeControl.minutes,
++            timeControlIncrementSeconds: timeControl.incrementSeconds,
++          }
++        : {}),
++      status: 'pending',
++      createdAt: now,
++      expiresAt: new Date(now.getTime() + INVITATION_TTL_MS),
++    });
++  }
++
++  public static restore(id: string, props: FriendInvitationProps): FriendInvitation {
++    return new FriendInvitation(id, props);
++  }
++
++  get inviterId(): string {
++    return this.props.inviterId;
++  }
++
++  get inviteeId(): string {
++    return this.props.inviteeId;
++  }
++
++  get color(): Color {
++    return this.props.color;
++  }
++
++  get timeControl(): TimeControlDto | undefined {
++    return this.props.timeControlMinutes === undefined
++      ? undefined
++      : {
++          minutes: this.props.timeControlMinutes,
++          incrementSeconds: this.props.timeControlIncrementSeconds ?? 0,
++        };
++  }
++
++  get status(): FriendInvitationStatus {
++    return this.props.status;
++  }
++
++  get createdAt(): Date {
++    return this.props.createdAt;
++  }
++
++  get expiresAt(): Date {
++    return this.props.expiresAt;
++  }
++
++  public isExpired(now: Date = new Date()): boolean {
++    return now >= this.props.expiresAt;
++  }
++
++  public accept(userId: string, now: Date = new Date()): void {
++    this.ensurePending(now);
++    if (userId !== this.props.inviteeId) {
++      throw new Error('Only the invitee can accept an invitation');
++    }
++    this.props.status = 'accepted';
++  }
++
++  public cancel(userId: string, now: Date = new Date()): void {
++    this.ensurePending(now);
++    if (userId !== this.props.inviterId) {
++      throw new Error('Only the inviter can cancel an invitation');
++    }
++    this.props.status = 'cancelled';
++  }
++
++  public decline(userId: string, now: Date = new Date()): void {
++    this.ensurePending(now);
++    if (userId !== this.props.inviteeId) {
++      throw new Error('Only the invitee can decline an invitation');
++    }
++    this.props.status = 'declined';
++  }
++
++  private ensurePending(now: Date): void {
++    if (this.isExpired(now)) {
++      throw new Error('Invitation has expired');
++    }
++    if (this.props.status !== 'pending') {
++      throw new Error('Invitation is not pending');
++    }
++  }
++}
+```
+### `apps/server/src/friends/domain/friend-request.entity.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,25 @@
++import { FriendRequest } from './friend-request.entity';
++
++describe('FriendRequest', () => {
++  it('Запрещает заявку самому себе', () => {
++    expect(() => FriendRequest.create('r1', 'u1', 'u1')).toThrow();
++  });
++
++  it('Принимает и отклоняет только адресат', () => {
++    const request = FriendRequest.create('r1', 'u1', 'u2');
++
++    expect(() => request.accept('u1')).toThrow();
++    request.accept('u2');
++    expect(request.status).toBe('accepted');
++    expect(request.respondedAt).toBeInstanceOf(Date);
++    expect(() => request.decline('u2')).toThrow();
++  });
++
++  it('Отменяет только заявитель', () => {
++    const request = FriendRequest.create('r1', 'u1', 'u2');
++
++    expect(() => request.cancel('u2')).toThrow();
++    request.cancel('u1');
++    expect(request.status).toBe('cancelled');
++  });
++});
+```
+### `apps/server/src/friends/domain/friend-request.entity.ts` — новый файл
+
+```diff
+@@ -0,0 +1,85 @@
++import type { FriendRequestStatus } from '@chess/shared';
++
++export interface FriendRequestProps {
++  requesterId: string;
++  addresseeId: string;
++  status: FriendRequestStatus;
++  createdAt: Date;
++  respondedAt?: Date;
++}
++
++export class FriendRequest {
++  private constructor(
++    public readonly id: string,
++    private readonly props: FriendRequestProps,
++  ) {}
++
++  public static create(id: string, requesterId: string, addresseeId: string): FriendRequest {
++    if (requesterId === addresseeId) {
++      throw new Error('Cannot send a friend request to yourself');
++    }
++    return new FriendRequest(id, {
++      requesterId,
++      addresseeId,
++      status: 'pending',
++      createdAt: new Date(),
++    });
++  }
++
++  public static restore(id: string, props: FriendRequestProps): FriendRequest {
++    return new FriendRequest(id, props);
++  }
++
++  get requesterId(): string {
++    return this.props.requesterId;
++  }
++
++  get addresseeId(): string {
++    return this.props.addresseeId;
++  }
++
++  get status(): FriendRequestStatus {
++    return this.props.status;
++  }
++
++  get createdAt(): Date {
++    return this.props.createdAt;
++  }
++
++  get respondedAt(): Date | undefined {
++    return this.props.respondedAt;
++  }
++
++  public accept(userId: string): void {
++    this.ensurePending();
++    if (userId !== this.props.addresseeId) {
++      throw new Error('Only the addressee can accept a friend request');
++    }
++    this.props.status = 'accepted';
++    this.props.respondedAt = new Date();
++  }
++
++  public decline(userId: string): void {
++    this.ensurePending();
++    if (userId !== this.props.addresseeId) {
++      throw new Error('Only the addressee can decline a friend request');
++    }
++    this.props.status = 'declined';
++    this.props.respondedAt = new Date();
++  }
++
++  public cancel(userId: string): void {
++    this.ensurePending();
++    if (userId !== this.props.requesterId) {
++      throw new Error('Only the requester can cancel a friend request');
++    }
++    this.props.status = 'cancelled';
++    this.props.respondedAt = new Date();
++  }
++
++  private ensurePending(): void {
++    if (this.props.status !== 'pending') {
++      throw new Error('Friend request is not pending');
++    }
++  }
++}
+```
+### `apps/server/src/friends/domain/friend.repository.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,30 @@
++import type { FriendInvitation } from './friend-invitation.entity';
++import type { FriendRequest } from './friend-request.entity';
++
++export type RequestDirection = 'incoming' | 'outgoing';
++export type InvitationDirection = 'incoming' | 'outgoing';
++
++export interface IFriendRepository {
++  findRequestById(id: string): Promise<FriendRequest | null>;
++  findRequestBetween(requesterId: string, addresseeId: string): Promise<FriendRequest | null>;
++  listRequests(userId: string, direction: RequestDirection): Promise<FriendRequest[]>;
++  countOutgoing(userId: string): Promise<number>;
++  saveRequest(request: FriendRequest): Promise<void>;
++
++  areFriends(userId: string, friendId: string): Promise<boolean>;
++  listFriendIds(userId: string): Promise<string[]>;
++  addFriendship(userId: string, friendId: string): Promise<void>;
++  removeFriendship(userId: string, friendId: string): Promise<void>;
++  removeRequestsBetween(userId: string, otherId: string): Promise<void>;
++
++  isBlocked(userId: string, blockedId: string): Promise<boolean>;
++  listBlockedIds(userId: string): Promise<string[]>;
++  block(userId: string, blockedId: string): Promise<void>;
++  unblock(userId: string, blockedId: string): Promise<void>;
++
++  findInvitationById(id: string): Promise<FriendInvitation | null>;
++  findInvitationBetween(inviterId: string, inviteeId: string): Promise<FriendInvitation | null>;
++  listInvitations(userId: string, direction: InvitationDirection): Promise<FriendInvitation[]>;
++  saveInvitation(invitation: FriendInvitation): Promise<void>;
++  deleteInvitationsBetween(userId: string, otherId: string): Promise<void>;
++}
+```
+### `apps/server/src/friends/domain/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,4 @@
++export * from './events';
++export * from './friend.repository.interface';
++export * from './friend-invitation.entity';
++export * from './friend-request.entity';
+```
+### `apps/server/src/friends/friends.module.ts` — новый файл
+
+```diff
+@@ -0,0 +1,32 @@
++import { Module } from '@nestjs/common';
++
++import {
++  FRIEND_REPOSITORY,
++  FriendService,
++  HISTORY_CLIENT,
++  ROOM_CLIENT,
++  USER_DIRECTORY,
++} from '@/friends/application';
++import {
++  MonolithHistoryClient,
++  MonolithRoomClient,
++  MonolithUserDirectory,
++  PrismaFriendRepository,
++} from '@/friends/infrastructure';
++import { FriendController } from '@/friends/presentation';
++import { HistoryModule } from '@/history';
++import { RoomModule } from '@/room';
++
++@Module({
++  imports: [HistoryModule, RoomModule],
++  controllers: [FriendController],
++  providers: [
++    FriendService,
++    { provide: FRIEND_REPOSITORY, useClass: PrismaFriendRepository },
++    { provide: USER_DIRECTORY, useClass: MonolithUserDirectory },
++    { provide: HISTORY_CLIENT, useClass: MonolithHistoryClient },
++    { provide: ROOM_CLIENT, useClass: MonolithRoomClient },
++  ],
++  exports: [FriendService],
++})
++export class FriendsModule {}
+```
+### `apps/server/src/friends/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './domain';
++export * from './friends.module';
+```
+### `apps/server/src/friends/infrastructure/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,4 @@
++export * from './monolith-history.client';
++export * from './monolith-room.client';
++export * from './monolith-user-directory';
++export * from './prisma-friend.repository';
+```
+### `apps/server/src/friends/infrastructure/monolith-history.client.ts` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++import type { GameHistoryItemDto } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { IHistoryClient } from '@/friends/application';
++import { HistoryPresenter,HistoryService } from '@/history';
++
++@Injectable()
++export class MonolithHistoryClient implements IHistoryClient {
++  constructor(private readonly history: HistoryService) {}
++
++  public async listWithOpponent(
++    viewerId: string,
++    opponentId: string,
++  ): Promise<GameHistoryItemDto[]> {
++    const page = await this.history.list(viewerId, {
++      page: 1,
++      limit: 20,
++      opponentId,
++    });
++    return page.records.map((record) => HistoryPresenter.toItem(record, viewerId));
++  }
++}
+```
+### `apps/server/src/friends/infrastructure/monolith-room.client.ts` — новый файл
+
+```diff
+@@ -0,0 +1,19 @@
++import type { CreateRoomDto, RoomRole } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { IRoomClient, RoomRef } from '@/friends/application';
++import { RoomService } from '@/room';
++
++@Injectable()
++export class MonolithRoomClient implements IRoomClient {
++  constructor(private readonly rooms: RoomService) {}
++
++  public async createRoom(userId: string, options: CreateRoomDto): Promise<RoomRef> {
++    const room = await this.rooms.createRoom(userId, options);
++    return { id: room.id, code: room.code };
++  }
++
++  public async joinRoom(roomId: string, userId: string, role: RoomRole): Promise<void> {
++    await this.rooms.joinRoom(roomId, userId, role);
++  }
++}
+```
+### `apps/server/src/friends/infrastructure/monolith-user-directory.ts` — новый файл
+
+```diff
+@@ -0,0 +1,63 @@
++import { Injectable } from '@nestjs/common';
++
++import type { IUserDirectory, UserDirectoryEntry } from '@/friends/application';
++import { PrismaService } from '@/shared/infrastructure';
++
++const ONLINE_WINDOW_MS = 2 * 60 * 1000;
++
++@Injectable()
++export class MonolithUserDirectory implements IUserDirectory {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async search(
++    prefix: string,
++    limit: number,
++    excludeIds: string[],
++  ): Promise<UserDirectoryEntry[]> {
++    const users = await this.prisma.user.findMany({
++      where: {
++        usernameNormalized: { startsWith: prefix.toLowerCase() },
++        role: 'player',
++        blockedReason: null,
++        id: { notIn: excludeIds },
++      },
++      select: { id: true, username: true },
++      take: limit,
++      orderBy: { usernameNormalized: 'asc' },
++    });
++    const online = await this.onlineByIds(users.map((user) => user.id));
++    return users.map((user) => ({
++      id: user.id,
++      username: user.username,
++      online: online[user.id] ?? false,
++    }));
++  }
++
++  public async displayNames(ids: string[]): Promise<Record<string, string>> {
++    const users = await this.prisma.user.findMany({
++      where: { id: { in: ids } },
++      select: { id: true, username: true },
++    });
++    return Object.fromEntries(users.map((user) => [user.id, user.username]));
++  }
++
++  public async onlineByIds(ids: string[]): Promise<Record<string, boolean>> {
++    const sessions = await this.prisma.session.findMany({
++      where: {
++        userId: { in: ids },
++        revokedAt: null,
++        lastUsedAt: { gte: new Date(Date.now() - ONLINE_WINDOW_MS) },
++      },
++      select: { userId: true },
++    });
++    return Object.fromEntries(sessions.map((session) => [session.userId, true]));
++  }
++
++  public async isVisible(id: string): Promise<boolean> {
++    const user = await this.prisma.user.findUnique({
++      where: { id },
++      select: { role: true, blockedReason: true },
++    });
++    return Boolean(user && user.role === 'player' && !user.blockedReason);
++  }
++}
+```
+### `apps/server/src/friends/infrastructure/prisma-friend.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,250 @@
++import type {
++  Color,
++  FriendInvitationStatus,
++  FriendRequestStatus,
++} from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { InvitationDirection, RequestDirection } from '@/friends/domain';
++import {
++  FriendInvitation,
++  FriendRequest,
++  IFriendRepository,
++} from '@/friends/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type RequestRow = {
++  id: string;
++  requesterId: string;
++  addresseeId: string;
++  status: string;
++  createdAt: Date;
++  respondedAt: Date | null;
++};
++
++type InvitationRow = {
++  id: string;
++  inviterId: string;
++  inviteeId: string;
++  color: string;
++  timeControlMinutes: number | null;
++  timeControlIncrementSeconds: number | null;
++  status: string;
++  createdAt: Date;
++  expiresAt: Date;
++};
++
++@Injectable()
++export class PrismaFriendRepository implements IFriendRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findRequestById(id: string): Promise<FriendRequest | null> {
++    const row = await this.prisma.friendRequest.findUnique({ where: { id } });
++    return row ? this.toEntity(row) : null;
++  }
++
++  public async findRequestBetween(
++    requesterId: string,
++    addresseeId: string,
++  ): Promise<FriendRequest | null> {
++    const row = await this.prisma.friendRequest.findUnique({
++      where: { requesterId_addresseeId: { requesterId, addresseeId } },
++    });
++    return row ? this.toEntity(row) : null;
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequest[]> {
++    const rows = await this.prisma.friendRequest.findMany({
++      where: {
++        status: 'pending',
++        ...(direction === 'incoming' ? { addresseeId: userId } : { requesterId: userId }),
++      },
++      orderBy: { createdAt: 'desc' },
++    });
++    return rows.map((row) => this.toEntity(row));
++  }
++
++  public async countOutgoing(userId: string): Promise<number> {
++    return this.prisma.friendRequest.count({
++      where: { requesterId: userId, status: 'pending' },
++    });
++  }
++
++  public async saveRequest(request: FriendRequest): Promise<void> {
++    await this.prisma.friendRequest.upsert({
++      where: {
++        requesterId_addresseeId: {
++          requesterId: request.requesterId,
++          addresseeId: request.addresseeId,
++        },
++      },
++      create: {
++        id: request.id,
++        requesterId: request.requesterId,
++        addresseeId: request.addresseeId,
++        status: request.status,
++        createdAt: request.createdAt,
++        respondedAt: request.respondedAt,
++      },
++      update: {
++        status: request.status,
++        respondedAt: request.respondedAt,
++      },
++    });
++  }
++
++  public async areFriends(userId: string, friendId: string): Promise<boolean> {
++    const friendship = await this.prisma.friendship.findUnique({
++      where: { userId_friendId: { userId, friendId } },
++    });
++    return Boolean(friendship);
++  }
++
++  public async listFriendIds(userId: string): Promise<string[]> {
++    const rows = await this.prisma.friendship.findMany({
++      where: { userId },
++      select: { friendId: true },
++    });
++    return rows.map((row) => row.friendId);
++  }
++
++  public async addFriendship(userId: string, friendId: string): Promise<void> {
++    await this.prisma.friendship.upsert({
++      where: { userId_friendId: { userId, friendId } },
++      create: { userId, friendId },
++      update: {},
++    });
++  }
++
++  public async removeFriendship(userId: string, friendId: string): Promise<void> {
++    await this.prisma.friendship.deleteMany({ where: { userId, friendId } });
++  }
++
++  public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {
++    await this.prisma.friendRequest.deleteMany({
++      where: {
++        OR: [
++          { requesterId: userId, addresseeId: otherId },
++          { requesterId: otherId, addresseeId: userId },
++        ],
++      },
++    });
++  }
++
++  public async isBlocked(userId: string, blockedId: string): Promise<boolean> {
++    const block = await this.prisma.block.findUnique({
++      where: { userId_blockedId: { userId, blockedId } },
++    });
++    return Boolean(block);
++  }
++
++  public async listBlockedIds(userId: string): Promise<string[]> {
++    const rows = await this.prisma.block.findMany({
++      where: { userId },
++      select: { blockedId: true },
++    });
++    return rows.map((row) => row.blockedId);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    await this.prisma.block.upsert({
++      where: { userId_blockedId: { userId, blockedId } },
++      create: { userId, blockedId },
++      update: {},
++    });
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    await this.prisma.block.deleteMany({ where: { userId, blockedId } });
++  }
++
++  public async findInvitationById(id: string): Promise<FriendInvitation | null> {
++    const row = await this.prisma.friendInvitation.findUnique({ where: { id } });
++    return row ? this.toInvitationEntity(row) : null;
++  }
++
++  public async findInvitationBetween(
++    inviterId: string,
++    inviteeId: string,
++  ): Promise<FriendInvitation | null> {
++    const row = await this.prisma.friendInvitation.findUnique({
++      where: { inviterId_inviteeId: { inviterId, inviteeId } },
++    });
++    return row ? this.toInvitationEntity(row) : null;
++  }
++
++  public async listInvitations(
++    userId: string,
++    direction: InvitationDirection,
++  ): Promise<FriendInvitation[]> {
++    const rows = await this.prisma.friendInvitation.findMany({
++      where: {
++        status: 'pending',
++        expiresAt: { gt: new Date() },
++        ...(direction === 'incoming' ? { inviteeId: userId } : { inviterId: userId }),
++      },
++      orderBy: { createdAt: 'desc' },
++    });
++    return rows.map((row) => this.toInvitationEntity(row));
++  }
++
++  public async saveInvitation(invitation: FriendInvitation): Promise<void> {
++    await this.prisma.friendInvitation.upsert({
++      where: {
++        inviterId_inviteeId: {
++          inviterId: invitation.inviterId,
++          inviteeId: invitation.inviteeId,
++        },
++      },
++      create: {
++        id: invitation.id,
++        inviterId: invitation.inviterId,
++        inviteeId: invitation.inviteeId,
++        color: invitation.color,
++        timeControlMinutes: invitation.timeControl?.minutes,
++        timeControlIncrementSeconds: invitation.timeControl?.incrementSeconds,
++        status: invitation.status,
++        createdAt: invitation.createdAt,
++        expiresAt: invitation.expiresAt,
++      },
++      update: { status: invitation.status },
++    });
++  }
++
++  public async deleteInvitationsBetween(userId: string, otherId: string): Promise<void> {
++    await this.prisma.friendInvitation.deleteMany({
++      where: {
++        OR: [
++          { inviterId: userId, inviteeId: otherId },
++          { inviterId: otherId, inviteeId: userId },
++        ],
++      },
++    });
++  }
++
++  private toInvitationEntity(row: InvitationRow): FriendInvitation {
++    return FriendInvitation.restore(row.id, {
++      inviterId: row.inviterId,
++      inviteeId: row.inviteeId,
++      color: row.color as Color,
++      timeControlMinutes: row.timeControlMinutes ?? undefined,
++      timeControlIncrementSeconds: row.timeControlIncrementSeconds ?? undefined,
++      status: row.status as FriendInvitationStatus,
++      createdAt: row.createdAt,
++      expiresAt: row.expiresAt,
++    });
++  }
++
++  private toEntity(row: RequestRow): FriendRequest {
++    return FriendRequest.restore(row.id, {
++      requesterId: row.requesterId,
++      addresseeId: row.addresseeId,
++      status: row.status as FriendRequestStatus,
++      createdAt: row.createdAt,
++      respondedAt: row.respondedAt ?? undefined,
++    });
++  }
++}
+```
+### `apps/server/src/friends/presentation/dto/friend.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
++import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
++
++export class FriendIdDto {
++  @ApiProperty()
++  @IsString()
++  @IsNotEmpty()
++  userId!: string;
++}
++
++export class FriendSearchDto {
++  @ApiProperty()
++  @IsString()
++  @MinLength(2)
++  @MaxLength(20)
++  q!: string;
++}
++
++export class RequestDirectionDto {
++  @ApiPropertyOptional({ enum: ['incoming', 'outgoing'] })
++  @IsOptional()
++  @IsIn(['incoming', 'outgoing'])
++  direction?: 'incoming' | 'outgoing';
++}
+```
+### `apps/server/src/friends/presentation/dto/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './friend.dto';
++export * from './invitation.dto';
+```
+### `apps/server/src/friends/presentation/dto/invitation.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,44 @@
++import type { Color } from '@chess/shared';
++import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
++import { Type } from 'class-transformer';
++import {
++  IsIn,
++  IsInt,
++  IsNotEmpty,
++  IsOptional,
++  IsString,
++  Max,
++  Min,
++  ValidateNested,
++} from 'class-validator';
++
++class InvitationTimeControlDto {
++  @ApiProperty({ minimum: 1, maximum: 180 })
++  @IsInt()
++  @Min(1)
++  @Max(180)
++  minutes!: number;
++
++  @ApiProperty({ minimum: 0, maximum: 60 })
++  @IsInt()
++  @Min(0)
++  @Max(60)
++  incrementSeconds!: number;
++}
++
++export class CreateInvitationDto {
++  @ApiProperty()
++  @IsString()
++  @IsNotEmpty()
++  userId!: string;
++
++  @ApiProperty({ enum: ['w', 'b'] })
++  @IsIn(['w', 'b'])
++  color!: Color;
++
++  @ApiPropertyOptional({ type: InvitationTimeControlDto })
++  @IsOptional()
++  @ValidateNested()
++  @Type(() => InvitationTimeControlDto)
++  timeControl?: InvitationTimeControlDto;
++}
+```
+### `apps/server/src/friends/presentation/friend.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,164 @@
++import type {
++  FriendInvitationDto,
++  FriendListDto,
++  FriendRequestDto,
++  GameHistoryItemDto,
++} from '@chess/shared';
++import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
++import {
++  ApiBearerAuth,
++  ApiOkResponse,
++  ApiOperation,
++  ApiTags,
++} from '@nestjs/swagger';
++
++import { CurrentUser, UseAuth } from '@/auth';
++import { FriendService } from '@/friends/application';
++
++import {
++  CreateInvitationDto,
++  FriendIdDto,
++  FriendSearchDto,
++  RequestDirectionDto,
++} from './dto';
++
++@ApiTags('friends')
++@ApiBearerAuth()
++@UseAuth()
++@Controller('friends')
++export class FriendController {
++  constructor(private readonly friends: FriendService) {}
++
++  @Get('search')
++  @ApiOperation({ summary: 'Поиск игроков по началу имени' })
++  @ApiOkResponse({ description: 'Список найденных игроков с онлайн-статусом' })
++  public search(
++    @CurrentUser('sub') userId: string,
++    @Query() query: FriendSearchDto,
++  ): Promise<FriendListDto> {
++    return this.friends.search(userId, query.q);
++  }
++
++  @Get()
++  @ApiOperation({ summary: 'Список друзей' })
++  public list(@CurrentUser('sub') userId: string): Promise<FriendListDto> {
++    return this.friends.listFriends(userId);
++  }
++
++  @Get('requests')
++  @ApiOperation({ summary: 'Входящие и исходящие заявки' })
++  public requests(
++    @CurrentUser('sub') userId: string,
++    @Query() query: RequestDirectionDto,
++  ): Promise<FriendRequestDto[]> {
++    return this.friends.listRequests(userId, query.direction ?? 'incoming');
++  }
++
++  @Post('requests')
++  @ApiOperation({ summary: 'Отправить заявку в друзья' })
++  public send(
++    @CurrentUser('sub') userId: string,
++    @Body() body: FriendIdDto,
++  ): Promise<FriendRequestDto> {
++    return this.friends.sendRequest(userId, body.userId);
++  }
++
++  @Post('requests/:id/accept')
++  @ApiOperation({ summary: 'Принять заявку' })
++  public accept(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendRequestDto> {
++    return this.friends.acceptRequest(userId, id);
++  }
++
++  @Post('requests/:id/decline')
++  @ApiOperation({ summary: 'Отклонить заявку' })
++  public decline(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendRequestDto> {
++    return this.friends.declineRequest(userId, id);
++  }
++
++  @Post('requests/:id/cancel')
++  @ApiOperation({ summary: 'Отменить свою заявку' })
++  public cancel(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendRequestDto> {
++    return this.friends.cancelRequest(userId, id);
++  }
++
++  @Post('invitations')
++  @ApiOperation({ summary: 'Пригласить друга в игру' })
++  public invite(
++    @CurrentUser('sub') userId: string,
++    @Body() body: CreateInvitationDto,
++  ): Promise<FriendInvitationDto> {
++    return this.friends.sendInvitation(userId, body.userId, body.color, body.timeControl);
++  }
++
++  @Get('invitations')
++  @ApiOperation({ summary: 'Входящие и исходящие приглашения в игру' })
++  public invitations(
++    @CurrentUser('sub') userId: string,
++    @Query() query: RequestDirectionDto,
++  ): Promise<FriendInvitationDto[]> {
++    return this.friends.listInvitations(userId, query.direction ?? 'incoming');
++  }
++
++  @Post('invitations/:id/accept')
++  @ApiOperation({ summary: 'Принять приглашение и создать комнату' })
++  public acceptInvitation(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendInvitationDto> {
++    return this.friends.acceptInvitation(userId, id);
++  }
++
++  @Post('invitations/:id/cancel')
++  @ApiOperation({ summary: 'Отменить своё приглашение' })
++  public cancelInvitation(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendInvitationDto> {
++    return this.friends.cancelInvitation(userId, id);
++  }
++
++  @Post('invitations/:id/decline')
++  @ApiOperation({ summary: 'Отклонить приглашение' })
++  public declineInvitation(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendInvitationDto> {
++    return this.friends.declineInvitation(userId, id);
++  }
++
++  @Get(':id/games')
++  @ApiOperation({ summary: 'Партии друга (кроме импортированных)' })
++  public games(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<GameHistoryItemDto[]> {
++    return this.friends.friendGames(userId, id);
++  }
++
++  @Post(':id/block')
++  @ApiOperation({ summary: 'Заблокировать игрока' })
++  public block(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<void> {
++    return this.friends.block(userId, id);
++  }
++
++  @Delete(':id/block')
++  @ApiOperation({ summary: 'Снять блокировку' })
++  public unblock(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<void> {
++    return this.friends.unblock(userId, id);
++  }
++
++  @Delete(':id')
++  @ApiOperation({ summary: 'Удалить друга' })
++  public remove(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<void> {
++    return this.friends.removeFriend(userId, id);
++  }
++}
+```
+### `apps/server/src/friends/presentation/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './dto';
++export * from './friend.controller';
+```
+### `apps/server/src/notifications/application/notification.subscriber.ts` — новый файл
+
+```diff
+@@ -0,0 +1,169 @@
++import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
++
++import {
++  AdminGameTerminatedEvent,
++  UserBlockedEvent,
++  UserUnblockedEvent,
++} from '@/admin/domain/events';
++import {
++  FriendRequestAcceptedEvent,
++  FriendRequestSentEvent,
++  InvitationAcceptedEvent,
++  InvitationSentEvent,
++} from '@/friends/domain/events';
++import { DrawOfferedEvent, TakebackRequestedEvent } from '@/game/domain/events';
++import {
++  RematchAcceptedEvent,
++  RematchRequestedEvent,
++  RoomGameStartedEvent,
++} from '@/room/domain/events';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
++
++import { NotificationService } from './notification.service';
++
++@Injectable()
++export class NotificationEventSubscriber implements OnModuleInit {
++  constructor(
++    @Inject(EVENT_BUS)
++    private readonly eventBus: IEventBus,
++    private readonly notifications: NotificationService,
++  ) {}
++
++  public onModuleInit(): void {
++    this.eventBus.subscribe<FriendRequestSentEvent>(
++      FriendRequestSentEvent.name,
++      (event) =>
++        this.notifications.notify(
++          event.addresseeId,
++          'friend_request',
++          'Заявка в друзья',
++          `${event.requesterName} хочет добавить вас в друзья`,
++          `friend:${event.aggregateId}`,
++        ),
++    );
++
++    this.eventBus.subscribe<FriendRequestAcceptedEvent>(
++      FriendRequestAcceptedEvent.name,
++      (event) =>
++        this.notifications.notify(
++          event.requesterId,
++          'friend_accept',
++          'Заявка принята',
++          `${event.acceptorName} принял вашу заявку в друзья`,
++          `friend-accept:${event.aggregateId}`,
++        ),
++    );
++
++    this.eventBus.subscribe<InvitationSentEvent>(InvitationSentEvent.name, (event) =>
++      this.notifications.notify(
++        event.inviteeId,
++        'friend_request',
++        'Приглашение в игру',
++        `${event.inviterName} приглашает вас сыграть`,
++        `invitation:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<InvitationAcceptedEvent>(InvitationAcceptedEvent.name, (event) =>
++      this.notifications.notify(
++        event.inviterId,
++        'friend_accept',
++        'Приглашение принято',
++        `${event.inviteeName} принял приглашение. Код комнаты: ${event.roomCode}`,
++        `invitation-accept:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<UserBlockedEvent>(UserBlockedEvent.name, (event) =>
++      this.notifications.notify(
++        event.aggregateId,
++        'admin',
++        'Учётная запись заблокирована',
++        event.reason,
++        `admin:block:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<AdminGameTerminatedEvent>(
++      AdminGameTerminatedEvent.name,
++      (event) =>
++        this.notifications.notify(
++          event.opponentId,
++          'admin',
++          'Партия завершена администратором',
++          'Соперник заблокирован, партия завершена',
++          `admin-game:${event.aggregateId}:${event.opponentId}`,
++        ),
++    );
++
++    this.eventBus.subscribe<UserUnblockedEvent>(UserUnblockedEvent.name, (event) =>
++      this.notifications.notify(
++        event.aggregateId,
++        'admin',
++        'Учётная запись разблокирована',
++        event.reason,
++        `admin:unblock:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<RoomGameStartedEvent>(RoomGameStartedEvent.name, async (event) => {
++      if (!event.whitePlayerId || !event.blackPlayerId) return;
++      await Promise.all([
++        this.notifications.notify(
++          event.whitePlayerId,
++          'game_start',
++          'Партия началась',
++          'Ваша партия началась',
++          `game-start:${event.aggregateId}`,
++        ),
++        this.notifications.notify(
++          event.blackPlayerId,
++          'game_start',
++          'Партия началась',
++          'Ваша партия началась',
++          `game-start:${event.aggregateId}`,
++        ),
++      ]);
++    });
++
++    this.eventBus.subscribe<RematchRequestedEvent>(RematchRequestedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'rematch',
++        'Предложение реванша',
++        'Соперник предлагает реванш',
++        `rematch:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<RematchAcceptedEvent>(RematchAcceptedEvent.name, (event) =>
++      this.notifications.notify(
++        event.requesterId,
++        'rematch',
++        'Реванш принят',
++        'Соперник принял реванш',
++        `rematch-accept:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<DrawOfferedEvent>(DrawOfferedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'draw',
++        'Предложение ничьи',
++        'Соперник предлагает ничью',
++        `draw:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<TakebackRequestedEvent>(TakebackRequestedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'takeback',
++        'Запрос отмены хода',
++        'Соперник просит отменить ход',
++        `takeback:${event.aggregateId}`,
++      ),
++    );
++  }
++}
+```
+### `docs/invitations-ux-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++# Приглашения друзьям и игровой UX — kursach
++
++Согласовано 29 ноября 2026 года. Backend + UI.
++
++## Приглашения
++
++Модуль `friends` расширяется приглашениями: таблица `friend_invitations` (id, inviterId, inviteeId, color, timeControlMinutes, timeControlIncrementSeconds, status, createdAt, expiresAt). Срок — 5 минут; повторное приглашение той же пары до ответа запрещено; блокировка запрещает creation/accept. Инвайт доступен только друзьям.
++
++- `POST /friends/invitations`, `GET /friends/invitations`, `POST /friends/invitations/:id/accept|cancel|decline`.
++- При принятии через `IRoomClient` создаётся комната с цветом пригласившего и контролем времени; приглашённый занимает противоположный цвет, игра стартует автоматически.
++- События `InvitationSentEvent`, `InvitationAcceptedEvent` идут в уведомления через Observer.
++
++## Игровой UX
++
++- Premove: ход, выбранный не в свою очередь, сохраняется локально в Zustand-сторе фичи и отправляется сразу после прихода `game:state`, где ход становится его очередью.
++- Звук ходов/шаха через Web Audio без внешних ассетов, включается действием пользователя.
++- Стрелки в просмотрщике: два клика по клеткам рисуют стрелку SVG поверх доски, третий клик сбрасывает.
++- Нотация: переключатель SAN/UCI в списке ходов живой партии и просмотрщика.
++
++## Ошибки и тесты
++
++Истёкшее/чужое приглашение — `404`; дубль и blocked — `409`. Тесты: срок, дубли, доступ, создание комнаты при accept, event-уведомления. Frontend: тесты premove-очереди и переключения нотации. Проверки: тесты, typecheck, сборка, lint, prisma validate.
+```
+### `packages/shared/src/types/friends.ts` — новый файл
+
+```diff
+@@ -0,0 +1,40 @@
++import type { Color } from './chess';
++
++export type FriendRequestStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
++export type FriendInvitationStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
++
++export interface FriendSummaryDto {
++  id: string;
++  username: string;
++  online: boolean;
++}
++
++export interface FriendRequestDto {
++  id: string;
++  requesterId: string;
++  addresseeId: string;
++  status: FriendRequestStatus;
++  createdAt: string;
++  requesterName?: string;
++  addresseeName?: string;
++}
++
++export interface FriendListDto {
++  items: FriendSummaryDto[];
++}
++
++export interface FriendInvitationDto {
++  id: string;
++  inviterId: string;
++  inviteeId: string;
++  color: Color;
++  timeControlMinutes?: number;
++  timeControlIncrementSeconds?: number;
++  status: FriendInvitationStatus;
++  createdAt: string;
++  expiresAt: string;
++  inviterName?: string;
++  inviteeName?: string;
++  roomId?: string;
++  roomCode?: string;
++}
+```
+
+## 2026-11-29 — Клиентские тесты RTT
+
+Измерение RTT вынесено в `RttTracker`; добавлены тесты на измерение, кламп 400 мс, отрицательный результат и сброс. `useGame` использует трекер, сценарий тестов расширен до 8 тестов.
+
+Проверки: `pnpm --filter @chess/client test` — 8/8, typecheck, build, `pnpm lint` — без ошибок.
+
+### `apps/client/package.json` — изменён
+
+```diff
+@@ -7,7 +7,7 @@
+     "dev": "vite",
+     "build": "tsc -b && vite build",
+     "typecheck": "tsc --noEmit -p tsconfig.json",
+-    "test": "node --test src/features/game/model/board.test.ts",
++    "test": "node --test src/entities/game/model/board-view.test.ts src/entities/game/model/rtt.test.ts",
+     "preview": "vite preview",
+     "clean": "rimraf dist"
+   },
+```
+### `apps/client/src/entities/game/model/rtt.test.ts` — новый файл
+
+```diff
+@@ -0,0 +1,35 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import { RttTracker } from './rtt.ts';
++
++test('Измеряет RTT по метке pong', () => {
++  const tracker = new RttTracker();
++  tracker.update(1000, 1120);
++
++  assert.equal(tracker.get(), 120);
++});
++
++test('Клампит зависшую сеть до 400 мс', () => {
++  const tracker = new RttTracker();
++  tracker.update(1000, 12000);
++
++  assert.equal(tracker.get(), 400);
++});
++
++test('Не возвращает отрицательный RTT', () => {
++  const tracker = new RttTracker();
++  tracker.update(1000, 900);
++
++  assert.equal(tracker.get(), 0);
++});
++
++test('Сбрасывает измерение при отключении или новой игре', () => {
++  const tracker = new RttTracker();
++  tracker.update(1000, 1050);
++  assert.equal(tracker.get(), 50);
++
++  tracker.reset();
++
++  assert.equal(tracker.get(), 0);
++});
+```
+### `apps/client/src/entities/game/model/rtt.ts` — новый файл
+
+```diff
+@@ -0,0 +1,17 @@
++const MAX_CLIENT_RTT_MS = 400;
++
++export class RttTracker {
++  private ms = 0;
++
++  public update(sentAt: number, receivedAt: number = Date.now()): void {
++    this.ms = Math.min(MAX_CLIENT_RTT_MS, Math.max(0, receivedAt - sentAt));
++  }
++
++  public get(): number {
++    return this.ms;
++  }
++
++  public reset(): void {
++    this.ms = 0;
++  }
++}
+```
+### `apps/client/src/entities/game/model/use-game.ts` — изменён
+
+```diff
+@@ -5,12 +5,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
+ import type { Socket } from 'socket.io-client';
+ 
+ import { createGameSocket } from '@/entities/game/api/socket';
++import { RttTracker } from '@/entities/game/model/rtt';
+ 
+ export const gameKey = (id: string) => ['game', id] as const;
+ 
+ export function useGame(gameId: string | undefined) {
+   const queryClient = useQueryClient();
+   const socketRef = useRef<Socket | null>(null);
++  const rttRef = useRef(new RttTracker());
+   const [error, setError] = useState<string | null>(null);
+   const [connected, setConnected] = useState(false);
+ 
+@@ -18,24 +20,38 @@ export function useGame(gameId: string | undefined) {
+     if (!gameId) return;
+ 
+     setError(null);
++    rttRef.current.reset();
++    void queryClient.removeQueries({ queryKey: gameKey(gameId) });
+     const socket = createGameSocket();
+     socketRef.current = socket;
+ 
+     const join = () => {
+       setConnected(true);
++      setError(null);
+       socket.emit(WS_EVENTS.GAME.JOIN, { gameId });
+     };
+     const onState = (state: GameStateDto) =>
+       queryClient.setQueryData(gameKey(gameId), state);
+     const onError = (payload: GameErrorDto) => setError(payload.message);
++    const onException = (payload: { message?: string }) =>
++      setError(payload.message ?? 'Socket error');
+     const onConnectError = (reason: Error) => setError(reason.message);
+-    const onDisconnect = () => setConnected(false);
++    const onDisconnect = () => {
++      setConnected(false);
++      rttRef.current.reset();
++    };
++    const onPong = (payload: { at: number }) => rttRef.current.update(payload.at);
++    const pingTimer = window.setInterval(() => {
++      if (socket.connected) socket.emit(WS_EVENTS.GAME.PING, { at: Date.now() });
++    }, 5_000);
+ 
+     socket.on('connect', join);
+     socket.on('connect_error', onConnectError);
+     socket.on('disconnect', onDisconnect);
+     socket.on(WS_EVENTS.GAME.STATE, onState);
+     socket.on(WS_EVENTS.GAME.ERROR, onError);
++    socket.on('exception', onException);
++    socket.on(WS_EVENTS.GAME.PONG, onPong);
+     if (socket.connected) join();
+ 
+     return () => {
+@@ -44,6 +60,9 @@ export function useGame(gameId: string | undefined) {
+       socket.off('disconnect', onDisconnect);
+       socket.off(WS_EVENTS.GAME.STATE, onState);
+       socket.off(WS_EVENTS.GAME.ERROR, onError);
++      socket.off('exception', onException);
++      socket.off(WS_EVENTS.GAME.PONG, onPong);
++      window.clearInterval(pingTimer);
+       socket.disconnect();
+       socketRef.current = null;
+     };
+@@ -58,5 +77,12 @@ export function useGame(gameId: string | undefined) {
+     enabled: false,
+   });
+ 
+-  return { state, error, connected, send, clearError: () => setError(null) };
++  return {
++    state,
++    error,
++    connected,
++    send,
++    getRttMs: () => rttRef.current.get(),
++    clearError: () => setError(null),
++  };
+ }
+```
+
+## 2026-11-29 — Действующие настройки админки и клиентский RTT
+
+Добавлен глобальный `ISettingsProvider` с кэшем 30 секунд: `maxObservers` и `roomTtlMinutes` влияют на комнаты, `notificationRetentionDays` на очистку уведомлений, `mailDailyLimit` на суточный лимит писем. Частичные строки БД дополняются дефолтами.
+
+RTT measures ping/pong по сокету (`game:ping`/`game:pong`), клиент клампит значение до 400 мс и сбрасывает его при отключении; хода получают `rttMs`, сервер прокидывает его в домен.
+
+Проверяющий агент нашёл четыре дефекта (лимит наблюдателей не сохранялся, дефолты настроек, RTT > 10 с и устаревший RTT) — все исправлены и им же подтверждены.
+
+Проверки: сервер 160/160, клиент 4/4, typecheck, сборки, lint — без ошибок.
+
+### `apps/client/src/entities/game/model/use-game.ts` — изменён
+
+```diff
+@@ -11,6 +11,7 @@ export const gameKey = (id: string) => ['game', id] as const;
+ export function useGame(gameId: string | undefined) {
+   const queryClient = useQueryClient();
+   const socketRef = useRef<Socket | null>(null);
++  const rttRef = useRef(0);
+   const [error, setError] = useState<string | null>(null);
+   const [connected, setConnected] = useState(false);
+ 
+@@ -18,24 +19,41 @@ export function useGame(gameId: string | undefined) {
+     if (!gameId) return;
+ 
+     setError(null);
++    rttRef.current = 0;
++    void queryClient.removeQueries({ queryKey: gameKey(gameId) });
+     const socket = createGameSocket();
+     socketRef.current = socket;
+ 
+     const join = () => {
+       setConnected(true);
++      setError(null);
+       socket.emit(WS_EVENTS.GAME.JOIN, { gameId });
+     };
+     const onState = (state: GameStateDto) =>
+       queryClient.setQueryData(gameKey(gameId), state);
+     const onError = (payload: GameErrorDto) => setError(payload.message);
++    const onException = (payload: { message?: string }) =>
++      setError(payload.message ?? 'Socket error');
+     const onConnectError = (reason: Error) => setError(reason.message);
+-    const onDisconnect = () => setConnected(false);
++    const onDisconnect = () => {
++      setConnected(false);
++      rttRef.current = 0;
++    };
++    const onPong = (payload: { at: number }) => {
++      // Домен компенсирует не более 200 мс; не превышаем лимит DTO при зависшей сети.
++      rttRef.current = Math.min(400, Math.max(0, Date.now() - payload.at));
++    };
++    const pingTimer = window.setInterval(() => {
++      if (socket.connected) socket.emit(WS_EVENTS.GAME.PING, { at: Date.now() });
++    }, 5_000);
+ 
+     socket.on('connect', join);
+     socket.on('connect_error', onConnectError);
+     socket.on('disconnect', onDisconnect);
+     socket.on(WS_EVENTS.GAME.STATE, onState);
+     socket.on(WS_EVENTS.GAME.ERROR, onError);
++    socket.on('exception', onException);
++    socket.on(WS_EVENTS.GAME.PONG, onPong);
+     if (socket.connected) join();
+ 
+     return () => {
+@@ -44,6 +62,9 @@ export function useGame(gameId: string | undefined) {
+       socket.off('disconnect', onDisconnect);
+       socket.off(WS_EVENTS.GAME.STATE, onState);
+       socket.off(WS_EVENTS.GAME.ERROR, onError);
++      socket.off('exception', onException);
++      socket.off(WS_EVENTS.GAME.PONG, onPong);
++      window.clearInterval(pingTimer);
+       socket.disconnect();
+       socketRef.current = null;
+     };
+@@ -58,5 +79,12 @@ export function useGame(gameId: string | undefined) {
+     enabled: false,
+   });
+ 
+-  return { state, error, connected, send, clearError: () => setError(null) };
++  return {
++    state,
++    error,
++    connected,
++    send,
++    getRttMs: () => rttRef.current,
++    clearError: () => setError(null),
++  };
+ }
+```
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -26,6 +26,7 @@ interface GameViewProps {
+   error: string | null;
+   clearError: () => void;
+   send: (event: string, payload: unknown) => void;
++  getRttMs: () => number;
+ }
+ 
+ const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
+@@ -38,6 +39,7 @@ export function GameView({
+   error,
+   clearError,
+   send,
++  getRttMs,
+ }: GameViewProps) {
+   const myColor: Color | null =
+     userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
+@@ -77,6 +79,7 @@ export function GameView({
+       messageId: crypto.randomUUID(),
+       halfmove: state.moves.length + 1,
+       fenBefore: state.fen,
++      rttMs: getRttMs(),
+     });
+   };
+ 
+@@ -128,13 +131,18 @@ export function GameView({
+       ? kingSquare(state.fen, state.turn)
+       : null;
+   const lastMove = state.moves.at(-1);
+-  const canAct = connected && state.status === 'in_progress';
++  const isPlayer = myColor !== null;
++  const canAct = connected && isPlayer && state.status === 'in_progress';
+   const drawByMe = Boolean(state.drawOffer && state.drawOffer.by === myColor);
+-  const drawByThem = Boolean(state.drawOffer && !drawByMe);
++  const drawByThem = Boolean(
++    state.drawOffer && isPlayer && state.drawOffer.by !== myColor,
++  );
+   const takebackByMe = Boolean(
+     state.takebackRequest && state.takebackRequest.by === myColor,
+   );
+-  const takebackByThem = Boolean(state.takebackRequest && !takebackByMe);
++  const takebackByThem = Boolean(
++    state.takebackRequest && isPlayer && state.takebackRequest.by !== myColor,
++  );
+ 
+   const result =
+     state.status === 'finished'
+```
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён
+
+```diff
+@@ -51,6 +51,7 @@ export function RoomDetailPage() {
+           error={game.error}
+           clearError={game.clearError}
+           send={game.send}
++          getRttMs={game.getRttMs}
+         />
+       ) : (
+         <div className="match-card match-card--setup">
+```
+### `apps/server/src/auth/application/email/email-queue.service.ts` — изменён
+
+```diff
+@@ -1,4 +1,11 @@
+-import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
++import {
++  Inject,
++  Injectable,
++  Logger,
++  OnModuleDestroy,
++  OnModuleInit,
++  Optional,
++} from '@nestjs/common';
+ 
+ import {
+   EMAIL_BATCH_SIZE,
+@@ -14,6 +21,10 @@ import {
+   MAILER,
+ } from '@/auth/application/auth.constants';
+ import { EmailMessage, IEmailOutboxRepository, IMailer } from '@/auth/application/email/email.ports';
++import {
++  ISettingsProvider,
++  SETTINGS_PROVIDER,
++} from '@/shared/application';
+ 
+ @Injectable()
+ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
+@@ -26,6 +37,7 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
+     private readonly outbox: IEmailOutboxRepository,
+     @Inject(MAILER)
+     private readonly mailer: IMailer,
++    @Optional() @Inject(SETTINGS_PROVIDER) private readonly settings?: ISettingsProvider,
+   ) {}
+ 
+   public onModuleInit(): void {
+@@ -91,6 +103,16 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
+       to,
+       new Date(now.getTime() - EMAIL_RATE_WINDOW_HOUR_MS),
+     );
+-    return lastHour >= EMAIL_RATE_PER_HOUR;
++    if (lastHour >= EMAIL_RATE_PER_HOUR) return true;
++
++    if (this.settings) {
++      const dailyLimit = await this.settings.get('mailDailyLimit');
++      const lastDay = await this.outbox.countSentSince(
++        to,
++        new Date(now.getTime() - 24 * EMAIL_RATE_WINDOW_HOUR_MS),
++      );
++      return lastDay >= dailyLimit;
++    }
++    return false;
+   }
+ }
+```
+### `apps/server/src/game/presentation/dto/game-ws.dto.ts` — изменён
+
+```diff
+@@ -7,6 +7,7 @@ import {
+   IsOptional,
+   IsString,
+   IsUUID,
++  Max,
+   Min,
+   ValidateNested,
+ } from 'class-validator';
+@@ -27,6 +28,11 @@ export class ChessMoveInputDto implements ChessMoveDto {
+   promotion?: Exclude<PieceType, 'p' | 'k'>;
+ }
+ 
++export class PingDto {
++  @IsInt()
++  at: number;
++}
++
+ export class GameIdDto {
+   @IsUUID()
+   gameId: string;
+@@ -48,6 +54,12 @@ export class MakeMoveDto extends GameIdDto {
+   @IsNotEmpty()
+   fenBefore?: string;
+ 
++  @IsOptional()
++  @IsInt()
++  @Min(0)
++  @Max(10_000)
++  rttMs?: number;
++
+   @ValidateNested()
+   @Type(() => ChessMoveInputDto)
+   move: ChessMoveInputDto;
+```
+### `apps/server/src/game/presentation/game.gateway.ts` — изменён
+
+```diff
+@@ -2,7 +2,9 @@ import { GameErrorDto, WS_EVENTS } from '@chess/shared';
+ import {
+   HttpException,
+   HttpStatus,
++  Inject,
+   Logger,
++  Optional,
+   UsePipes,
+   ValidationPipe,
+ } from '@nestjs/common';
+@@ -14,13 +16,18 @@ import {
+   SubscribeMessage,
+   WebSocketGateway,
+   WebSocketServer,
++  WsException,
+ } from '@nestjs/websockets';
+ import { Server, Socket } from 'socket.io';
+ 
+ import { CurrentUser, UseWsAuth } from '@/auth';
+-import { GameService, PresenceService } from '@/game/application';
++import {
++  GAME_ACCESS_CLIENT,
++  GameService,
++  IGameAccessClient,
++} from '@/game/application';
+ import { Game } from '@/game/domain';
+-import { GameIdDto, MakeMoveDto } from '@/game/presentation/dto';
++import { GameIdDto, MakeMoveDto, PingDto } from '@/game/presentation/dto';
+ import { GamePresenter } from '@/game/presentation/game.presenter';
+ 
+ @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
+@@ -36,18 +43,14 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+ 
+   constructor(
+     private readonly gameService: GameService,
+-    private readonly presence: PresenceService,
++    @Optional() @Inject(GAME_ACCESS_CLIENT) private readonly access?: IGameAccessClient,
+   ) {}
+ 
+   public handleConnection(client: Socket): void {
+     this.logger.debug(`Client connected: ${client.id}`);
+   }
+ 
+-  public async handleDisconnect(client: Socket): Promise<void> {
+-    const data = (client.data ?? {}) as { gameId?: string; userId?: string };
+-    if (data.gameId && data.userId) {
+-      await this.presence.disconnected(data.gameId, data.userId, client.id);
+-    }
++  public handleDisconnect(client: Socket): void {
+     this.logger.debug(`Client disconnected: ${client.id}`);
+   }
+ 
+@@ -58,19 +61,29 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+     try {
++      if (this.access && !(await this.access.canAccess(payload.gameId, userId))) {
++        throw new WsException('Not allowed to observe this game');
++      }
+       const game = await this.gameService.getGame(payload.gameId);
+       await client.join(`game:${game.id}`);
+       const data = (client.data ?? {}) as { gameId?: string; userId?: string };
+       data.gameId = game.id;
+       data.userId = userId;
+       client.data = data;
+-      await this.presence.connected(game.id, userId, client.id);
+       client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+       this.emitError(client, error);
+     }
+   }
+ 
++  @SubscribeMessage(WS_EVENTS.GAME.PING)
++  public handlePing(
++    @ConnectedSocket() client: Socket,
++    @MessageBody() payload: PingDto,
++  ): void {
++    client.emit(WS_EVENTS.GAME.PONG, { at: payload.at });
++  }
++
+   @SubscribeMessage(WS_EVENTS.GAME.MOVE)
+   public handleMove(
+     @ConnectedSocket() client: Socket,
+@@ -82,6 +95,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+         messageId: payload.messageId,
+         halfmove: payload.halfmove,
+         fenBefore: payload.fenBefore,
++        rttMs: payload.rttMs,
+       }),
+     );
+   }
+@@ -164,23 +178,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     );
+   }
+ 
+-  @SubscribeMessage(WS_EVENTS.GAME.ABANDON)
+-  public handleAbandon(
+-    @ConnectedSocket() client: Socket,
+-    @MessageBody() payload: GameIdDto,
+-    @CurrentUser('sub') userId: string,
+-  ): Promise<void> {
+-    return this.runAction(client, () =>
+-      this.gameService.claimAbandonment(payload.gameId, userId),
+-    );
+-  }
+-
+   private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
+     try {
+-      const data = (client.data ?? {}) as { gameId?: string; user?: { sub?: string } };
+-      if (data.gameId && data.user?.sub) {
+-        await this.presence.touch(data.gameId, data.user.sub);
+-      }
+       const game = await action();
+       this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+```
+### `apps/server/src/notifications/application/notification.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,118 @@
++import { randomUUID } from 'node:crypto';
++
++import type {
++  NotificationDto,
++  NotificationPageDto,
++  NotificationSettingsDto,
++  NotificationType,
++} from '@chess/shared';
++import { ForbiddenException, Inject, Injectable, Optional } from '@nestjs/common';
++import { Cron } from '@nestjs/schedule';
++
++import { INotificationRepository, NotificationRecord } from '@/notifications/domain';
++import {
++  ISettingsProvider,
++  SETTINGS_PROVIDER,
++} from '@/shared/application';
++
++import { NOTIFICATION_REPOSITORY } from './constants';
++
++export const NOTIFICATION_TYPES: NotificationType[] = [
++  'friend_request',
++  'friend_accept',
++  'game_start',
++  'draw',
++  'takeback',
++  'rematch',
++  'admin',
++];
++
++@Injectable()
++export class NotificationService {
++  constructor(
++    @Inject(NOTIFICATION_REPOSITORY)
++    private readonly repository: INotificationRepository,
++    @Optional() @Inject(SETTINGS_PROVIDER) private readonly settingsProvider?: ISettingsProvider,
++  ) {}
++
++  public async list(userId: string, page: number): Promise<NotificationPageDto> {
++    return this.repository.list(userId, page, 20);
++  }
++
++  public unreadCount(userId: string): Promise<number> {
++    return this.repository.unreadCount(userId);
++  }
++
++  public async notify(
++    userId: string,
++    type: NotificationType,
++    title: string,
++    body: string,
++    key?: string,
++  ): Promise<void> {
++    const settings = await this.repository.getSettings(userId);
++    if (settings[type] === false) return;
++
++    const record: NotificationRecord = {
++      id: randomUUID(),
++      userId,
++      type,
++      title,
++      body,
++      ...(key ? { key } : {}),
++      createdAt: new Date(),
++    };
++    await this.repository.create(record);
++  }
++
++  public async read(userId: string, id: string): Promise<NotificationDto> {
++    const record = await this.owned(userId, id);
++    const readAt = record.readAt ?? new Date();
++    if (!record.readAt) await this.repository.markRead(id, readAt);
++    return {
++      id: record.id,
++      type: record.type,
++      title: record.title,
++      body: record.body,
++      read: true,
++      createdAt: record.createdAt.toISOString(),
++    };
++  }
++
++  public readAll(userId: string): Promise<void> {
++    return this.repository.markAllRead(userId, new Date());
++  }
++
++  public async remove(userId: string, id: string): Promise<void> {
++    await this.owned(userId, id);
++    await this.repository.remove(id);
++  }
++
++  public async settings(userId: string): Promise<NotificationSettingsDto> {
++    return this.repository.getSettings(userId);
++  }
++
++  public updateSettings(userId: string, updates: Partial<NotificationSettingsDto>): Promise<void[]> {
++    return Promise.all(
++      Object.entries(updates).map(([type, enabled]) =>
++        this.repository.setSetting(userId, type as NotificationType, enabled),
++      ),
++    );
++  }
++
++  @Cron('0 3 * * *')
++  public async cleanup(): Promise<number> {
++    const days = this.settingsProvider
++      ? await this.settingsProvider.get('notificationRetentionDays')
++      : 30;
++    return this.repository.deleteOlderThan(new Date(Date.now() - days * 24 * 60 * 60 * 1000));
++  }
++
++  private async owned(userId: string, id: string): Promise<NotificationRecord> {
++    const record = await this.repository.findById(id);
++    if (!record || record.userId !== userId) {
++      throw new ForbiddenException('Notification not found');
++    }
++    return record;
++  }
++}
+```
+### `apps/server/src/room/application/room.service.spec.ts` — изменён
+
+```diff
+@@ -1,10 +1,10 @@
+-import { ForbiddenException } from '@nestjs/common';
++import { BadRequestException, ForbiddenException } from '@nestjs/common';
+ 
+ import { UserId } from '@/auth/domain';
+ import { GameId } from '@/game/domain';
+ import { GameClientGameOptions, IGameClient, RoomService } from '@/room/application';
+ import { IRoomRepository, Room, RoomCode, RoomId } from '@/room/domain';
+-import { IEventBus } from '@/shared/application';
++import { IEventBus, ISettingsProvider } from '@/shared/application';
+ 
+ class FakeRoomRepository implements IRoomRepository {
+   public readonly rooms = new Map<string, Room>();
+@@ -76,6 +76,25 @@ describe('RoomService', () => {
+     expect(gameClient.calls[0].black).toBe(guest);
+   });
+ 
++  it('limits observers by the admin setting', async () => {
++    const repository = new FakeRoomRepository();
++    const settings = {
++      get: async (key: string) => (key === 'maxObservers' ? 1 : 30),
++    } as unknown as ISettingsProvider;
++    const service = new RoomService(
++      repository,
++      new FakeGameClient(),
++      new FakeEventBus(),
++      settings,
++    );
++    const room = await service.createRoom(creator, creationOptions);
++
++    await service.joinRoom(room.code, UserId.generate().value, 'observer');
++    await expect(
++      service.joinRoom(room.code, UserId.generate().value, 'observer'),
++    ).rejects.toBeInstanceOf(BadRequestException);
++  });
++
+   it('refuses cancellation to a non-creator', async () => {
+     const { service } = setup();
+     const room = await service.createRoom(creator, creationOptions);
+```
+### `apps/server/src/room/application/room.service.ts` — изменён
+
+```diff
+@@ -5,6 +5,7 @@ import {
+   Inject,
+   Injectable,
+   NotFoundException,
++  Optional,
+ } from '@nestjs/common';
+ 
+ import { UserId } from '@/auth/domain';
+@@ -21,7 +22,17 @@ import {
+   RoomCreationOptions,
+   RoomId,
+ } from '@/room/domain';
+-import { EVENT_BUS, IEventBus } from '@/shared/application';
++import {
++  RematchAcceptedEvent,
++  RematchRequestedEvent,
++  RoomGameStartedEvent,
++} from '@/room/domain/events';
++import {
++  EVENT_BUS,
++  IEventBus,
++  ISettingsProvider,
++  SETTINGS_PROVIDER,
++} from '@/shared/application';
+ 
+ export interface JoinRoomResult {
+   room: Room;
+@@ -37,11 +48,18 @@ export class RoomService {
+     private readonly gameClient: IGameClient,
+     @Inject(EVENT_BUS)
+     private readonly eventBus: IEventBus,
++    @Optional() @Inject(SETTINGS_PROVIDER) private readonly settings?: ISettingsProvider,
+   ) {}
+ 
+   public async createRoom(userIdStr: string, options: RoomCreationOptions): Promise<Room> {
++    const ttlMinutes = this.settings ? await this.settings.get('roomTtlMinutes') : undefined;
++    const maxObservers = this.settings ? await this.settings.get('maxObservers') : undefined;
+     const room = this.runDomain(() =>
+-      Room.create(RoomId.generate(), UserId.create(userIdStr), options),
++      Room.create(RoomId.generate(), UserId.create(userIdStr), {
++        ...options,
++        ...(ttlMinutes ? { ttlMs: ttlMinutes * 60_000 } : {}),
++        ...(maxObservers !== undefined ? { maxObservers } : {}),
++      }),
+     );
+     await this.persist(room);
+     return room;
+@@ -73,6 +91,13 @@ export class RoomService {
+     const room = await this.findRoom(identifier);
+     const userId = UserId.create(userIdStr);
+ 
++    if (role === 'observer' && this.settings) {
++      const limit = await this.settings.get('maxObservers');
++      if (room.observers.length >= limit) {
++        throw new BadRequestException('Room is full');
++      }
++    }
++
+     this.runDomain(() => room.occupySeat(userId, role));
+ 
+     let gameId: string | undefined;
+@@ -108,6 +133,15 @@ export class RoomService {
+     }
+     this.runDomain(() => room.requestRematch(UserId.create(userIdStr)));
+     await this.persist(room);
++    const opponentId =
++      room.whitePlayerId?.value === userIdStr
++        ? room.blackPlayerId?.value
++        : room.whitePlayerId?.value;
++    if (opponentId) {
++      await this.eventBus.publish(
++        new RematchRequestedEvent(room.id, userIdStr, opponentId),
++      );
++    }
+     return room;
+   }
+ 
+@@ -126,8 +160,12 @@ export class RoomService {
+         timeControl: room.timeControl,
+       },
+     );
++    const requesterId = room.rematchRequestedBy?.value;
+     this.runDomain(() => room.startRematch(GameId.create(gameId), white, black));
+     await this.persist(room);
++    if (requesterId) {
++      await this.eventBus.publish(new RematchAcceptedEvent(room.id, requesterId, gameId));
++    }
+     return { room, gameId };
+   }
+ 
+@@ -152,6 +190,9 @@ export class RoomService {
+       { timeControl: room.timeControl },
+     );
+     room.startGame(GameId.create(gameId));
++    await this.eventBus.publish(
++      new RoomGameStartedEvent(gameId, white.value, black.value),
++    );
+     return gameId;
+   }
+ 
+```
+### `apps/server/src/room/domain/aggregate-roots/room.aggregate.ts` — изменён
+
+```diff
+@@ -22,6 +22,8 @@ export interface RoomCreationOptions {
+   creatorColor: Color;
+   timeControl?: TimeControlDto;
+   allowObservers: boolean;
++  ttlMs?: number;
++  maxObservers?: number;
+ }
+ 
+ export interface RoomProps extends RoomCreationOptions {
+@@ -61,7 +63,7 @@ export class Room extends AggregateRoot<RoomProps, string> {
+       observers: [],
+       status: 'waiting',
+       createdAt: now,
+-      expiresAt: new Date(now.getTime() + ROOM_TTL_MS),
++      expiresAt: new Date(now.getTime() + (options.ttlMs ?? ROOM_TTL_MS)),
+     });
+ 
+     room.addDomainEvent(new RoomCreatedEvent(room.id, creatorId.value));
+@@ -154,7 +156,7 @@ export class Room extends AggregateRoot<RoomProps, string> {
+       if (!this.props.allowObservers) {
+         throw new Error('Observers are not allowed in this room');
+       }
+-      if (this.props.observers.length >= MAX_OBSERVERS) {
++      if (this.props.observers.length >= (this.props.maxObservers ?? MAX_OBSERVERS)) {
+         throw new Error('Room observer limit reached');
+       }
+       this.props.observers.push(userId);
+```
+### `apps/server/src/shared/application/constants.ts` — изменён
+
+```diff
+@@ -1,2 +1,2 @@
+ export const EVENT_BUS = Symbol('EVENT_BUS');
+-export const REDIS_SERVICE = 'REDIS_SERVICE';
++export const SETTINGS_PROVIDER = Symbol('SETTINGS_PROVIDER');
+```
+### `apps/server/src/shared/application/index.ts` — изменён
+
+```diff
+@@ -1,3 +1,4 @@
+ export * from './constants';
+ export * from './event-bus.interface';
++export * from './settings.interface';
+ 
+```
+### `apps/server/src/shared/application/settings.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,5 @@
++import type { AdminSettingsDto } from '@chess/shared';
++
++export interface ISettingsProvider {
++  get(key: keyof AdminSettingsDto): Promise<number>;
++}
+```
+### `apps/server/src/shared/infrastructure/index.ts` — изменён
+
+```diff
+@@ -1,5 +1,5 @@
+ export * from './all-exceptions.filter';
+ export * from './in-memory-event-bus';
+ export * from './prisma.service';
+-export * from './redis.service';
++export * from './settings.provider';
+ export * from './socket.adapter';
+```
+### `apps/server/src/shared/infrastructure/settings.provider.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,29 @@
++import { SettingsProvider } from './settings.provider';
++
++describe('SettingsProvider', () => {
++  it('Дополняет частичные строки БД дефолтами', async () => {
++    const prisma = {
++      systemSetting: {
++        findMany: async () => [{ key: 'maxObservers', value: 5 }],
++      },
++    };
++    const provider = new SettingsProvider(prisma as never);
++
++    expect(await provider.get('maxObservers')).toBe(5);
++    expect(await provider.get('mailDailyLimit')).toBe(300);
++    expect(await provider.get('notificationRetentionDays')).toBe(30);
++  });
++
++  it('Использует предыдущие значения при недоступной БД', async () => {
++    const prisma = {
++      systemSetting: {
++        findMany: async () => {
++          throw new Error('db down');
++        },
++      },
++    };
++    const provider = new SettingsProvider(prisma as never);
++
++    expect(await provider.get('roomTtlMinutes')).toBe(30);
++  });
++});
+```
+### `apps/server/src/shared/infrastructure/settings.provider.ts` — новый файл
+
+```diff
+@@ -0,0 +1,40 @@
++import type { AdminSettingsDto } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { ISettingsProvider } from '@/shared/application';
++import { PrismaService } from '@/shared/infrastructure/prisma.service';
++
++const TTL_MS = 30_000;
++
++const DEFAULTS: AdminSettingsDto = {
++  maxObservers: 20,
++  roomTtlMinutes: 30,
++  notificationRetentionDays: 30,
++  mailDailyLimit: 300,
++};
++
++@Injectable()
++export class SettingsProvider implements ISettingsProvider {
++  private values: AdminSettingsDto = { ...DEFAULTS };
++  private expiresAt = 0;
++
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async get(key: keyof AdminSettingsDto): Promise<number> {
++    if (Date.now() >= this.expiresAt) await this.reload();
++    return this.values[key];
++  }
++
++  private async reload(): Promise<void> {
++    try {
++      const rows = await this.prisma.systemSetting.findMany();
++      this.values = {
++        ...DEFAULTS,
++        ...Object.fromEntries(rows.map((row) => [row.key, row.value])),
++      } as AdminSettingsDto;
++    } catch {
++      // БД недоступна — используем последнее известное значение или дефолт.
++    }
++    this.expiresAt = Date.now() + TTL_MS;
++  }
++}
+```
+### `apps/server/src/shared/shared.module.ts` — изменён
+
+```diff
+@@ -1,22 +1,21 @@
+ import { Global, Module } from '@nestjs/common';
+ 
+-import { EVENT_BUS, REDIS_SERVICE } from '@/shared/application';
+-import { InMemoryEventBus, PrismaService, RedisService } from '@/shared/infrastructure';
++import { EVENT_BUS, SETTINGS_PROVIDER } from '@/shared/application';
++import { InMemoryEventBus, PrismaService, SettingsProvider } from '@/shared/infrastructure';
+ 
+ @Global()
+ @Module({
+   providers: [
+     PrismaService,
+-    {
+-      provide: REDIS_SERVICE,
+-      useClass: RedisService,
+-    },
+     {
+       provide: EVENT_BUS,
+       useClass: InMemoryEventBus,
+     },
++    {
++      provide: SETTINGS_PROVIDER,
++      useClass: SettingsProvider,
++    },
+   ],
+-  exports: [PrismaService, REDIS_SERVICE, EVENT_BUS],
++  exports: [PrismaService, EVENT_BUS, SETTINGS_PROVIDER],
+ })
+ export class SharedModule {}
+-
+```
+### `docs/no-redis-friends-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,44 @@
++# Удаление Redis и модуль друзей — kursach
++
++Согласовано 29 ноября 2026 года. Ветка `kursach`, визуальный мир и структуру каталогов сохраняем.
++
++## Удаление Redis
++
++Удаляются полностью: `RedisService`, токен `REDIS_SERVICE`,_provider в `SharedModule`, зависимость `ioredis`, сервис `redis` и том `redis_data` в `docker-compose.yml`, переменная `redisUrl` в конфиге.
++
++Вместе с Redis уходят две функции:
++- блокировка хода перед применением (вместе с `ConflictException` при одновременных ходах);
++- присутствие в игре и правило `abandonment`: `PresenceService`, `claimAbandonment`, событие `GAME.ABANDON`, причина `abandonment` в контрактах, PGN и локалях.
++
++Остаток игрового ядра (часы, ничьи, сдача, abort, takeback, идемпотентность по `messageId`/`halfmove`/`fenBefore`) сохраняется. Компенсация RTT работает через ping/pong: клиент раз в 5 секунд шлёт `game:ping` с меткой времени, сервер отвечает `game:pong`, клиент кладёт измеренный RTT в `rttMs` очередного хода. Идempотентность и целостность хода по-прежнему проверяются агрегатом и транзакцией репозитория.
++
++## Друзья
++
++Новый модуль `friends` в слоях `domain / application / infrastructure / presentation`, подключён в `AppModule`. Чужой модуль — через публичный баррель.
++
++### Данные
++
++Новые таблицы без внешних ключей: `friend_requests` (requester, addressee, status, createdAt, respondedAt), `friendships` (user, friend, createdAt), `blocks` (user, blocked, createdAt). Уникальность пары в каждой таблице; индексы по второму участнику.
++
++### API
++
++- `GET /friends/search?q=` — поиск по началу имени, от 2 символов, до 20 результатов; администраторы и заблокированные profiles скрываются.
++- `POST /friends/requests` — заявка; нельзя себе, без дублей, до 50 исходящих.
++- `GET /friends/requests` — входящие/исходящие; `POST /friends/requests/:id/accept|decline|cancel`.
++- `GET /friends` — список друзей; `DELETE /friends/:id` — удаление дружбы и заявок.
++- `POST /friends/:id/block`, `DELETE /friends/:id/block` — блокировка и разблокировка.
++- `GET /friends/:id/games` — партии друга через историю; импортированные партии не отдаются.
++
++Онлайн-статус считается по неотозванной сессии с `lastUsedAt` не старше 2 минут; «в игре» не показывается, потому что присутствие удалено вместе с Redis.
++
++### Доступ
++
++История использует port `IUserClient.isFriend`: заглушка заменяется вызовом `FriendsService.areFriends`. Профиль друга доступен только для друзей; приглашения и уведомления остаются следующим этапом.
++
++### Ошибки
++
++Невалидный поиск, заявка самому себе, дубль, лимит, чужое действие — `400` или `409` через DTO/сервис; чужой профиль и партии — `404`. Доменные ошибки не превращаются в 500.
++
++### Тесты
++
++Переходы заявки, запрет дублей и self-request, блокировка и удаление дружбы, поиск, лимиты, онлайн по сессиям, доступ к партиям друга и негативные сценарии. Проверки: тесты, typecheck, сборка, lint, prisma validate.
+```
+### `docs/profile-admin-backend-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,39 @@
++# Профиль и администрирование — kursach (backend)
++
++Согласовано 29 ноября 2026 года. Только backend, визуальный мир и структуру каталогов не меняем.
++
++## Профиль
++
++Новый модуль `profile` в четырёх слоях. В `users` добавляется `countryCode`; справочник `countries` (ISO 3166-1 alpha-2, русское и английское имя) заполняется миграцией. `User` получает `changeUsername` и `changeCountry` с валидацией.
++
++- `GET /profiles/:id` — публичные имя, страна и счётчики: партии, победы, поражения, ничьи.
++- `GET /profile/me`, `PATCH /profile/me` — имя и страна владельца.
++- Профили администраторов и заблокированных не отдаются (`404`). Почта наружу не уходит. Рейтинг не хранится и не выводится.
++- Статистика читается из таблицы `games` через read-only репозиторий профиля; категория считается как в истории: `minutes*60 + 40*increment`.
++
++## Администрирование
++
++Новый модуль `admin`. Доступ — по роли `admin` из access-токена; игрок получает `403`.
++
++- `GET /admin/users` — поиск и фильтр активна/заблокирована, по 20 на страницу.
++- `POST /admin/users/:id/block` — причина до 500 символов; отзыв всех сессий, завершение активной партии с `administrative`, удаление комнат и дружбы, запись в аудит.
++- `POST /admin/users/:id/unblock`, `POST /admin/users/:id/logout`.
++- `GET /admin/audit` — неизменяемый журнал; `GET/PATCH /admin/settings` — четыре настройки с жёсткими пределами.
++- `GET /admin/stats` — регистрации и партии по дням за 7/30/90 дней.
++- Нельзя блокировать себя и другого администратора.
++
++## Применение настроек
++
++Общий `ISettingsProvider` (`SETTINGS_PROVIDER`) читает `system_settings` из БД с кэшем 30 секунд и доступен всем модулям через глобальный `SharedModule`. `maxObservers` и `roomTtlMinutes` передаются в `Room.create`, `notificationRetentionDays` используется при очистке уведомлений, `mailDailyLimit` добавляет суточный лимит в очередь писем. Изменения настройки админом вступают в силу не позднее 30 секунд.
++
++## CLI
++
++`pnpm --filter @chess/server admin:create -- <email> <username>` создаёт администратора с одноразовой ссылкой установки пароля и записью в аудит; `admin:disable -- <id>` снимает роль. Скрипты — mjs через Prisma и bcryptjs, секреты только из env.
++
++## Ошибки и тесты
++
++Невалидные имя/страна/причина/настройки — `400`; чужой профиль и пользователь — `404`; отсутствие роли — `403`. Тесты: смена имени/страны, публичный профиль и скрытие админов, подсчёт статистики, блокировка с побочными эффектами, запрет self/admin, настройки и аудит. Проверки: тесты, typecheck, сборка, lint, prisma validate.
++
++## Не входит
++
++Уведомления о блокировке, приглашения, RabbitMQ, UI, график рейтинга и распределение рейтингов в статистике.
+```
+### `packages/shared/src/events.ts` — изменён
+
+```diff
+@@ -10,7 +10,8 @@ export const WS_EVENTS = {
+     TAKEBACK_REQUEST: 'game:takeback-request',
+     TAKEBACK_ACCEPT: 'game:takeback-accept',
+     TAKEBACK_DECLINE: 'game:takeback-decline',
+-    ABANDON: 'game:abandon',
++    PING: 'game:ping',
++    PONG: 'game:pong',
+     STATE: 'game:state',
+     ERROR: 'game:error',
+   },
+```
+
+## 2026-11-29 — Исправления по результатам ревью frontend и backend
+
+Два независимых ревьюера нашли реальные дефекты. Исправлено: ориентация доски для чёрных (координаты квадрата больше не зависят от переворота, меняется только порядок отрисовки), динамический токен сокета и ошибки `exception`, очистка всего Query-кэша при выходе, асинхронная форма настроек админки, часы и действия в просмотрщике/партии, обработка ошибок PGN, инвалидация кэша друзей, состояния уведомлений, бейдж подтверждения.
+
+Backend: отзыв сессий в `admin:disable`, ключ уведомления уникален per user, лимит импорта считается по `importedAt`, доступ к `game:join` проверяется через `IGameAccessClient`, незавершённые партии не попадают в историю, `rttMs` прокидывается в сервис, запрет встречных заявок, администратор завершает все активные партии и уведомляет соперников, `read()` возвращает актуальный флаг.
+
+Миграции `20261130120000_notification_key_per_user` и `20261130130000_import_rate_limit` применены (13/13).
+
+Проверки: сервер 157/157, клиент 4/4, typecheck, сборки, lint — без ошибок.
+
+### `apps/client/src/entities/game/api/socket.ts` — изменён
+
+```diff
+@@ -4,7 +4,7 @@ import { getAccessToken } from '@/shared/api';
+ 
+ export function createGameSocket(): Socket {
+   return io('/game', {
+-    auth: { token: getAccessToken() },
++    auth: (callback) => callback({ token: getAccessToken() }),
+     transports: ['websocket', 'polling'],
+   });
+ }
+```
+### `apps/client/src/entities/game/model/board-view.test.ts` — новый файл
+
+```diff
+@@ -0,0 +1,53 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import type { GameStateDto } from '@chess/shared';
++
++import {
++  formatClock,
++  isLegalMove,
++  legalTargets,
++  parseBoard,
++  remainingMs,
++  squareName,
++} from './board-view.ts';
++
++const INITIAL = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++
++test('FEN разбирается в 64 клетки и точные фигуры', () => {
++  const board = parseBoard(INITIAL);
++  assert.equal(board.length, 64);
++  assert.deepEqual(board[4], { color: 'b', type: 'k' });
++  assert.deepEqual(board[0], { color: 'b', type: 'r' });
++  assert.deepEqual(board[60], { color: 'w', type: 'k' });
++  assert.deepEqual(board[8], { color: 'b', type: 'p' });
++});
++
++test('координаты квадрата не зависят от ориентации доски', () => {
++  assert.equal(squareName(0), 'a8');
++  assert.equal(squareName(63), 'h1');
++  assert.equal(squareName(60), 'e1');
++});
++
++test('доступные ходы считаются из FEN', () => {
++  assert.deepEqual(legalTargets(INITIAL, 'e2').sort(), ['e3', 'e4']);
++  assert.equal(isLegalMove(INITIAL, 'e2', 'e4'), true);
++  assert.equal(isLegalMove(INITIAL, 'e2', 'e5'), false);
++});
++
++test('часы идут только у стороны, которая сейчас думает', () => {
++  const state = {
++    fen: INITIAL,
++    turn: 'w',
++    status: 'in_progress',
++    whiteTimeMs: 300_000,
++    blackTimeMs: 180_000,
++    serverTime: '2026-11-28T12:00:00.000Z',
++  } as GameStateDto;
++  const now = Date.parse(state.serverTime) + 1_000;
++
++  assert.equal(remainingMs(state, 'w', now), 299_000);
++  assert.equal(remainingMs(state, 'b', now), 180_000);
++  assert.equal(formatClock(59_500), '1:00');
++  assert.equal(formatClock(undefined), '—');
++});
+```
+### `apps/client/src/entities/game/model/board-view.ts` — новый файл
+
+```diff
+@@ -0,0 +1,77 @@
++import type { Color, GameStateDto, Piece, PieceType, Square } from '@chess/shared';
++import { Chess } from 'chess.js';
++
++const FILES = 'abcdefgh';
++
++export const PIECE_GLYPH: Record<Color, Record<PieceType, string>> = {
++  w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
++  b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
++};
++
++export function parseBoard(fen: string): Array<Piece | null> {
++  const [placement] = fen.split(' ');
++  const squares: Array<Piece | null> = [];
++
++  for (const row of placement.split('/')) {
++    for (const char of row) {
++      if (/\d/.test(char)) {
++        for (let empty = 0; empty < Number(char); empty += 1) squares.push(null);
++      } else {
++        squares.push({
++          color: char === char.toUpperCase() ? 'w' : 'b',
++          type: char.toLowerCase() as PieceType,
++        });
++      }
++    }
++  }
++
++  return squares;
++}
++
++export function squareName(index: number): Square {
++  const row = Math.floor(index / 8);
++  const column = index % 8;
++  return `${FILES[column]}${8 - row}` as Square;
++}
++
++export function pieceAt(fen: string, square: Square): Piece | null {
++  const file = FILES.indexOf(square[0]);
++  const rank = Number(square[1]);
++  return parseBoard(fen)[(8 - rank) * 8 + file] ?? null;
++}
++
++export function legalTargets(fen: string, from: Square): Square[] {
++  return new Chess(fen)
++    .moves({ square: from, verbose: true })
++    .map((move) => move.to as Square);
++}
++
++export function isLegalMove(fen: string, from: Square, to: Square): boolean {
++  return new Chess(fen)
++    .moves({ square: from, verbose: true })
++    .some((move) => move.to === to);
++}
++
++export function kingSquare(fen: string, color: Color): Square | null {
++  const index = parseBoard(fen).findIndex(
++    (piece) => piece?.type === 'k' && piece.color === color,
++  );
++  return index < 0 ? null : squareName(index);
++}
++
++export function formatClock(ms: number | undefined): string {
++  if (ms === undefined) return '—';
++  const seconds = Math.max(0, Math.ceil(ms / 1000));
++  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
++}
++
++// Клиент показывает часы, но не принимает решения о просрочке — сервер авторитетен.
++export function remainingMs(state: GameStateDto, color: Color, now: number): number | undefined {
++  const base = color === 'w' ? state.whiteTimeMs : state.blackTimeMs;
++  if (base === undefined) return undefined;
++  if (state.status !== 'in_progress' || state.turn !== color) return base;
++
++  const anchor = Date.parse(state.serverTime);
++  const elapsed = Number.isFinite(anchor) ? Math.max(0, now - anchor) : 0;
++  return Math.max(0, base - elapsed);
++}
+```
+### `apps/client/src/entities/game/model/use-game.ts` — изменён
+
+```diff
+@@ -18,16 +18,20 @@ export function useGame(gameId: string | undefined) {
+     if (!gameId) return;
+ 
+     setError(null);
++    void queryClient.removeQueries({ queryKey: gameKey(gameId) });
+     const socket = createGameSocket();
+     socketRef.current = socket;
+ 
+     const join = () => {
+       setConnected(true);
++      setError(null);
+       socket.emit(WS_EVENTS.GAME.JOIN, { gameId });
+     };
+     const onState = (state: GameStateDto) =>
+       queryClient.setQueryData(gameKey(gameId), state);
+     const onError = (payload: GameErrorDto) => setError(payload.message);
++    const onException = (payload: { message?: string }) =>
++      setError(payload.message ?? 'Socket error');
+     const onConnectError = (reason: Error) => setError(reason.message);
+     const onDisconnect = () => setConnected(false);
+ 
+@@ -36,6 +40,7 @@ export function useGame(gameId: string | undefined) {
+     socket.on('disconnect', onDisconnect);
+     socket.on(WS_EVENTS.GAME.STATE, onState);
+     socket.on(WS_EVENTS.GAME.ERROR, onError);
++    socket.on('exception', onException);
+     if (socket.connected) join();
+ 
+     return () => {
+@@ -44,6 +49,7 @@ export function useGame(gameId: string | undefined) {
+       socket.off('disconnect', onDisconnect);
+       socket.off(WS_EVENTS.GAME.STATE, onState);
+       socket.off(WS_EVENTS.GAME.ERROR, onError);
++      socket.off('exception', onException);
+       socket.disconnect();
+       socketRef.current = null;
+     };
+```
+### `apps/client/src/entities/user/model/session-cache.ts` — изменён
+
+```diff
+@@ -1,10 +1,8 @@
+ import type { QueryClient } from '@tanstack/react-query';
+ 
+-import { sessionKey } from '@/entities/user/model/use-session';
+ import { setAccessToken } from '@/shared/api';
+ 
+ export function clearSessionCache(queryClient: QueryClient): void {
+   setAccessToken(null);
+-  queryClient.setQueryData(sessionKey, null);
+-  queryClient.removeQueries({ queryKey: ['sessions'] });
++  queryClient.clear();
+ }
+```
+### `apps/client/src/features/admin/ui/AdminPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,139 @@
++import { useEffect, useState } from 'react';
++import { useForm } from 'react-hook-form';
++
++import { useSession } from '@/entities/user';
++import {
++  useAdminActions,
++  useAdminStats,
++  useAdminUsers,
++  useAudit,
++  useSettings,
++} from '@/features/admin/model/use-admin';
++import { ru } from '@/shared/i18n';
++
++type SettingsForm = {
++  maxObservers: number;
++  roomTtlMinutes: number;
++  notificationRetentionDays: number;
++  mailDailyLimit: number;
++};
++
++export function AdminPanel() {
++  const { data: user } = useSession();
++  const [reason, setReason] = useState('');
++  const users = useAdminUsers({ page: 1 });
++  const audit = useAudit();
++  const settings = useSettings();
++  const stats = useAdminStats();
++  const actions = useAdminActions();
++  const { register, handleSubmit, reset } = useForm<SettingsForm>();
++
++  useEffect(() => {
++    if (settings.data) reset(settings.data);
++  }, [settings.data, reset]);
++
++  if (user?.role !== 'admin') {
++    return <p className="alert alert--error">{ru.admin.forbidden}</p>;
++  }
++
++  return (
++    <div className="admin">
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.users}</h2>
++        <label className="field">
++          <span className="field__label">{ru.admin.reason}</span>
++          <input
++            className="field__input"
++            value={reason}
++            onChange={(event) => setReason(event.target.value)}
++            maxLength={500}
++          />
++        </label>
++        {users.data?.items.map((item) => (
++          <div className="friend-row" key={item.id}>
++            <span className="friend-row__name">{item.username}</span>
++            <span className="friend-row__status">{item.active ? ru.admin.active : ru.admin.blocked}</span>
++            <div className="actions">
++              {item.active ? (
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  disabled={!reason}
++                  onClick={() => actions.block.mutate({ id: item.id, reason })}
++                >
++                  {ru.admin.block}
++                </button>
++              ) : (
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  disabled={!reason}
++                  onClick={() => actions.unblock.mutate({ id: item.id, reason })}
++                >
++                  {ru.admin.unblock}
++                </button>
++              )}
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                disabled={!reason}
++                onClick={() => actions.logout.mutate({ id: item.id, reason })}
++              >
++                {ru.admin.logout}
++              </button>
++            </div>
++          </div>
++        ))}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.settings}</h2>
++        {settings.data && (
++          <form
++            className="form"
++            onSubmit={handleSubmit((values) => actions.settings.mutate(values))}
++          >
++            {(['maxObservers', 'roomTtlMinutes', 'notificationRetentionDays', 'mailDailyLimit'] as const).map(
++              (key) => (
++                <label className="field" key={key}>
++                  <span className="field__label">{ru.admin.settingKeys[key]}</span>
++                  <input
++                    className="field__input"
++                    type="number"
++                    {...register(key, { valueAsNumber: true })}
++                  />
++                </label>
++              ),
++            )}
++            <button className="button" type="submit" disabled={actions.settings.isPending}>
++              {ru.profile.save}
++            </button>
++          </form>
++        )}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.stats}</h2>
++        <dl className="profile">
++          <dt>{ru.admin.registrations}</dt>
++          <dd>{stats.data?.registrations ?? '—'}</dd>
++          <dt>{ru.profile.games}</dt>
++          <dd>{stats.data?.games ?? '—'}</dd>
++          <dt>{ru.admin.blocked}</dt>
++          <dd>{stats.data?.blocked ?? '—'}</dd>
++        </dl>
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.audit}</h2>
++        {audit.data?.map((entry) => (
++          <div className="history-item" key={entry.id}>
++            <span className="history-item__date">{entry.createdAt.slice(0, 10)}</span>
++            <span>{entry.action}</span>
++            <span className="history-item__meta">{entry.reason}</span>
++          </div>
++        ))}
++      </section>
++    </div>
++  );
++}
+```
+### `apps/client/src/features/friends/model/use-friends.ts` — новый файл
+
+```diff
+@@ -0,0 +1,61 @@
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++
++import {
++  answerRequest,
++  blockFriend,
++  friendGames,
++  listFriends,
++  listRequests,
++  removeFriend,
++  searchFriends,
++  sendFriendRequest,
++  unblockFriend,
++} from '@/entities/friend';
++
++export function useFriends() {
++  return useQuery({ queryKey: ['friends'], queryFn: listFriends });
++}
++
++export function useRequests(direction: 'incoming' | 'outgoing') {
++  return useQuery({
++    queryKey: ['friend-requests', direction],
++    queryFn: () => listRequests(direction),
++  });
++}
++
++export function useFriendSearch(query: string) {
++  return useQuery({
++    queryKey: ['friend-search', query],
++    queryFn: () => searchFriends(query),
++    enabled: query.length >= 2,
++  });
++}
++
++export function useFriendGames(id: string | null) {
++  return useQuery({
++    queryKey: ['friend-games', id],
++    queryFn: () => friendGames(id!),
++    enabled: Boolean(id),
++  });
++}
++
++export function useFriendActions() {
++  const queryClient = useQueryClient();
++  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['friend'] });
++  const invalidateRequests = invalidate;
++
++  return {
++    send: useMutation({ mutationFn: sendFriendRequest, onSuccess: invalidateRequests }),
++    answer: useMutation({
++      mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'cancel' }) =>
++        answerRequest(id, action),
++      onSuccess: () => {
++        invalidate();
++        invalidateRequests();
++      },
++    }),
++    remove: useMutation({ mutationFn: removeFriend, onSuccess: invalidate }),
++    block: useMutation({ mutationFn: blockFriend, onSuccess: invalidate }),
++    unblock: useMutation({ mutationFn: unblockFriend, onSuccess: invalidate }),
++  };
++}
+```
+### `apps/client/src/features/game/ui/Board.tsx` — изменён
+
+```diff
+@@ -29,11 +29,15 @@ export function Board({
+   onDrop,
+ }: BoardProps) {
+   const pieces = parseBoard(fen);
++  const order = pieces.map((_, index) => index);
++  if (flipped) order.reverse();
+ 
+   return (
+     <div className="match-board" aria-label={ru.game.boardLabel}>
+-      {pieces.map((piece, index) => {
+-        const square = squareName(index, flipped);
++      {order.map((index) => {
++        const piece = pieces[index];
++        // Ордера меняется при перевороте, координаты клетки — нет.
++        const square = squareName(index);
+         const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
+         const className = [
+           'square',
+```
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -128,13 +128,18 @@ export function GameView({
+       ? kingSquare(state.fen, state.turn)
+       : null;
+   const lastMove = state.moves.at(-1);
+-  const canAct = connected && state.status === 'in_progress';
++  const isPlayer = myColor !== null;
++  const canAct = connected && isPlayer && state.status === 'in_progress';
+   const drawByMe = Boolean(state.drawOffer && state.drawOffer.by === myColor);
+-  const drawByThem = Boolean(state.drawOffer && !drawByMe);
++  const drawByThem = Boolean(
++    state.drawOffer && isPlayer && state.drawOffer.by !== myColor,
++  );
+   const takebackByMe = Boolean(
+     state.takebackRequest && state.takebackRequest.by === myColor,
+   );
+-  const takebackByThem = Boolean(state.takebackRequest && !takebackByMe);
++  const takebackByThem = Boolean(
++    state.takebackRequest && isPlayer && state.takebackRequest.by !== myColor,
++  );
+ 
+   const result =
+     state.status === 'finished'
+```
+### `apps/client/src/features/history/ui/HistoryList.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,210 @@
++import { useState } from 'react';
++import { useForm } from 'react-hook-form';
++import { Link } from 'react-router-dom';
++
++import { exportAllPgn, type HistoryListParams } from '@/entities/history';
++import { useHistory, useImportPgn } from '@/features/history/model/use-history';
++import { ru } from '@/shared/i18n';
++
++type Filters = {
++  result: '' | 'win' | 'loss' | 'draw';
++  category: '' | 'bullet' | 'blitz' | 'rapid';
++  color: '' | 'w' | 'b';
++  opponent: string;
++  from: string;
++  to: string;
++};
++
++function download(text: string, name: string): void {
++  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
++  const anchor = document.createElement('a');
++  anchor.href = url;
++  anchor.download = name;
++  anchor.click();
++  URL.revokeObjectURL(url);
++}
++
++export function HistoryList() {
++  const [params, setParams] = useState<HistoryListParams>({ page: 1 });
++  const { register, handleSubmit, reset } = useForm<Filters>({
++    defaultValues: {
++      result: '',
++      category: '',
++      color: '',
++      opponent: '',
++      from: '',
++      to: '',
++    },
++  });
++  const { data, isLoading, error } = useHistory(params);
++  const importing = useImportPgn();
++  const [pgn, setPgn] = useState('');
++  const [exportError, setExportError] = useState('');
++
++  const apply = handleSubmit((values) => {
++    setParams({
++      page: 1,
++      result: values.result || undefined,
++      category: values.category || undefined,
++      color: values.color || undefined,
++      opponent: values.opponent || undefined,
++      from: values.from || undefined,
++      to: values.to || undefined,
++    });
++  });
++
++  return (
++    <div className="history">
++      <form className="filter-form" onSubmit={apply}>
++        <label className="field">
++          <span className="field__label">{ru.history.result}</span>
++          <select className="field__input" {...register('result')}>
++            <option value="">{ru.history.all}</option>
++            <option value="win">{ru.history.win}</option>
++            <option value="loss">{ru.history.loss}</option>
++            <option value="draw">{ru.history.draw}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.category}</span>
++          <select className="field__input" {...register('category')}>
++            <option value="">{ru.history.all}</option>
++            <option value="bullet">Bullet</option>
++            <option value="blitz">Blitz</option>
++            <option value="rapid">Rapid</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.color}</span>
++          <select className="field__input" {...register('color')}>
++            <option value="">{ru.history.all}</option>
++            <option value="w">{ru.room.white}</option>
++            <option value="b">{ru.room.black}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.opponent}</span>
++          <input className="field__input" {...register('opponent')} />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.from}</span>
++          <input className="field__input" type="date" {...register('from')} />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.to}</span>
++          <input className="field__input" type="date" {...register('to')} />
++        </label>
++        <div className="actions">
++          <button className="button" type="submit">
++            {ru.history.apply}
++          </button>
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() => {
++              reset();
++              setParams({ page: 1 });
++            }}
++          >
++            {ru.history.reset}
++          </button>
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() =>
++              exportAllPgn(params)
++                .then((text) => download(text, 'games.pgn'))
++                .catch(() => setExportError(ru.common.unknownError))
++            }
++          >
++            {ru.history.exportAll}
++          </button>
++        </div>
++      </form>
++
++      {exportError && <p className="alert alert--error" role="alert">{exportError}</p>}
++      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++      {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++
++      {data && (
++        <>
++          <div className="history-list">
++            {data.items.length === 0 && <p className="room-hint">{ru.history.empty}</p>}
++            {data.items.map((game) => (
++              <Link className="history-item" key={game.id} to={`/history/${game.id}`}>
++                <span className="history-item__date">
++                  {game.startedAt ? game.startedAt.slice(0, 10) : '—'}
++                </span>
++                <span className="history-item__side">
++                  {game.myColor === 'w' ? ru.room.white : ru.room.black}
++                </span>
++                <span className="history-item__result">{ru.history[game.result]}</span>
++                <span className="history-item__meta">
++                  {game.category ?? '—'} · {game.plies} {ru.history.plies}
++                </span>
++                {game.isImported && <span className="badge">{ru.history.imported}</span>}
++              </Link>
++            ))}
++          </div>
++          <div className="actions">
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={(params.page ?? 1) === 1}
++              onClick={() => setParams((current) => ({ ...current, page: (current.page ?? 1) - 1 }))}
++            >
++              {ru.history.prev}
++            </button>
++            <span className="history-page">
++              {params.page} / {data.pages}
++            </span>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={(params.page ?? 1) >= data.pages}
++              onClick={() => setParams((current) => ({ ...current, page: (current.page ?? 1) + 1 }))}
++            >
++              {ru.history.next}
++            </button>
++          </div>
++        </>
++      )}
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.history.importTitle}</h2>
++        <textarea
++          className="field__input history-import"
++          value={pgn}
++          onChange={(event) => setPgn(event.target.value)}
++          placeholder={ru.history.importHint}
++          rows={6}
++        />
++        <input
++          className="field__input"
++          type="file"
++          accept=".pgn,.txt,text/plain"
++          onChange={(event) => {
++            const file = event.target.files?.[0];
++            if (file) void file.text().then(setPgn);
++          }}
++        />
++        <button
++          className="button"
++          type="button"
++          disabled={importing.isPending || !pgn.trim()}
++          onClick={() => importing.mutate(pgn)}
++        >
++          {ru.history.import}
++        </button>
++        {importing.data && (
++          <p className="alert alert--success" role="status">
++            {ru.history.importedCount}: {importing.data.imported}
++            {importing.data.errors.length > 0 &&
++              ` · ${importing.data.errors.map((issue) => `${issue.game}${issue.move ? `:${issue.move}` : ''}`).join(', ')}`}
++          </p>
++        )}
++        {importing.error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++      </section>
++    </div>
++  );
++}
+```
+### `apps/client/src/features/history/ui/HistoryViewer.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,183 @@
++import type { Color, GameHistoryDetailDto } from '@chess/shared';
++import { useEffect, useState } from 'react';
++
++import {
++  formatClock,
++  parseBoard,
++  PIECE_GLYPH,
++  squareName,
++} from '@/entities/game';
++import { exportPgn } from '@/entities/history';
++import { ru } from '@/shared/i18n';
++
++const STANDARD_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++
++function download(text: string, name: string): void {
++  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
++  const anchor = document.createElement('a');
++  anchor.href = url;
++  anchor.download = name;
++  anchor.click();
++  URL.revokeObjectURL(url);
++}
++
++interface HistoryViewerProps {
++  detail: GameHistoryDetailDto;
++}
++
++export function HistoryViewer({ detail }: HistoryViewerProps) {
++  const [ply, setPly] = useState(detail.state.moves.length);
++  const [flipped, setFlipped] = useState(false);
++  const [playing, setPlaying] = useState(false);
++  const [exportError, setExportError] = useState('');
++  const moves = detail.state.moves;
++
++  useEffect(() => setPly(moves.length), [detail.id, moves.length]);
++  useEffect(() => {
++    if (!playing) return;
++    const timer = window.setInterval(() => {
++      setPly((current) => {
++        if (current >= moves.length) {
++          setPlaying(false);
++          return current;
++        }
++        return current + 1;
++      });
++    }, 1000);
++    return () => window.clearInterval(timer);
++  }, [playing, moves.length]);
++
++  const fen = ply === 0 ? detail.initialFen ?? STANDARD_FEN : moves[ply - 1].fenAfter;
++  const board = parseBoard(fen);
++  const lastMove = ply > 0 ? moves[ply - 1] : undefined;
++  const mover = (fen.split(' ')[1] ?? 'w') as Color;
++  const clockFor = (color: Color): number | undefined => {
++    for (let index = ply - 1; index >= 0; index -= 1) {
++      const move = moves[index];
++      const movedColor = index % 2 === 0 ? 'w' : 'b';
++      if (movedColor === color) {
++        return color === 'w' ? move.whiteTimeMs : move.blackTimeMs;
++      }
++    }
++    return detail.timeControl ? detail.timeControl.minutes * 60_000 : undefined;
++  };
++  const checkSquare =
++    ply > 0 && moves[ply - 1].san.includes('+')
++      ? (() => {
++          const king = board.findIndex((piece) => piece?.type === 'k' && piece.color !== mover);
++          return king < 0 ? null : squareName(king);
++        })()
++      : null;
++  const order = board.map((_, index) => index);
++  if (flipped) order.reverse();
++
++  return (
++    <div className="match-card match-card--live">
++      <div className="match-board-column">
++        <div className="clocks">
++          <div className="clock clock--w">
++            <span className="clock__swatch" />
++            <span className="clock__name">{detail.whiteName ?? detail.whitePlayerId}</span>
++            <span className="clock__time">{formatClock(clockFor('w'))}</span>
++          </div>
++          <div className="clock clock--b">
++            <span className="clock__swatch" />
++            <span className="clock__name">{detail.blackName ?? detail.blackPlayerId}</span>
++            <span className="clock__time">{formatClock(clockFor('b'))}</span>
++          </div>
++        </div>
++        <div className="match-board" aria-label={ru.game.boardLabel}>
++          {order.map((index) => {
++            const piece = board[index];
++            const square = squareName(index);
++            const className = [
++              'square',
++              (Math.floor(index / 8) + (index % 8)) % 2 === 0 ? 'square--light' : 'square--dark',
++              lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
++              checkSquare === square ? 'square--check' : '',
++            ]
++              .filter(Boolean)
++              .join(' ');
++            return (
++              <span key={square} className={className}>
++                {piece && (
++                  <span className={`piece piece--${piece.color}`}>
++                    {PIECE_GLYPH[piece.color][piece.type]}
++                  </span>
++                )}
++              </span>
++            );
++          })}
++        </div>
++        <div className="actions">
++          <button className="button button--ghost button--small" type="button" onClick={() => setPly(0)}>
++            {ru.history.start}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply === 0}
++            onClick={() => setPly((current) => current - 1)}
++          >
++            {ru.history.backMove}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply >= moves.length}
++            onClick={() => setPly((current) => current + 1)}
++          >
++            {ru.history.nextMove}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            onClick={() => setPlaying((value) => !value)}
++          >
++            {playing ? ru.history.pause : ru.history.play}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            onClick={() => setFlipped((value) => !value)}
++          >
++            {ru.game.flip}
++          </button>
++        </div>
++      </div>
++
++      <div className="match-panel">
++        <h2 className="panel__title">{ru.history.viewer}</h2>
++        <p className="room-hint">
++          {detail.category ?? '—'} · {detail.startedAt?.slice(0, 10) ?? '—'}
++        </p>
++        <ol className="moves">
++          {moves.map((move, index) => (
++            <li key={move.halfmove}>
++              <button
++                className={index + 1 === ply ? 'moves__active' : undefined}
++                type="button"
++                onClick={() => setPly(index + 1)}
++              >
++                {index % 2 === 0 ? `${Math.floor(index / 2) + 1}. ` : ''}
++                {move.san}
++              </button>
++            </li>
++          ))}
++        </ol>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={() =>
++            exportPgn(detail.id)
++              .then((text) => download(text, `${detail.id}.pgn`))
++              .catch(() => setExportError(ru.common.unknownError))
++          }
++        >
++          {ru.history.exportOne}
++        </button>
++        {exportError && <p className="alert alert--error" role="alert">{exportError}</p>}
++      </div>
++    </div>
++  );
++}
+```
+### `apps/client/src/features/notifications/ui/NotificationsPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,92 @@
++import type { NotificationSettingsDto, NotificationType } from '@chess/shared';
++
++import {
++  useNotificationActions,
++  useNotifications,
++  useNotificationSettings,
++} from '@/features/notifications/model/use-notifications';
++import { ru } from '@/shared/i18n';
++
++const TYPES: NotificationType[] = [
++  'friend_request',
++  'friend_accept',
++  'game_start',
++  'draw',
++  'takeback',
++  'rematch',
++  'admin',
++];
++
++export function NotificationsPanel() {
++  const { data, isLoading, error } = useNotifications();
++  const settings = useNotificationSettings();
++  const actions = useNotificationActions();
++
++  return (
++    <div className="notifications">
++      <section className="panel">
++        <div className="match-panel__head">
++          <h2 className="panel__title">{ru.notifications.title}</h2>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={actions.readAll.isPending}
++            onClick={() => actions.readAll.mutate()}
++          >
++            {ru.notifications.readAll}
++          </button>
++        </div>
++        {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++        {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++        {data?.items.length === 0 && <p className="room-hint">{ru.notifications.empty}</p>}
++        {data?.items.map((item) => (
++          <div className={`notification${item.read ? '' : ' notification--unread'}`} key={item.id}>
++            <div>
++              <strong>{ru.notifications.types[item.type]}</strong>
++              <p>{item.body}</p>
++              <span className="sessions__date">{item.createdAt.slice(0, 16).replace('T', ' ')}</span>
++            </div>
++            <div className="actions">
++              {!item.read && (
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.read.mutate(item.id)}
++                >
++                  {ru.notifications.read}
++                </button>
++              )}
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => actions.remove.mutate(item.id)}
++              >
++                {ru.notifications.remove}
++              </button>
++            </div>
++          </div>
++        ))}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.notifications.settings}</h2>
++        {settings.error && (
++          <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>
++        )}
++        {TYPES.map((type) => (
++          <label className="checkbox" key={type}>
++            <input
++              type="checkbox"
++              disabled={!settings.data}
++              checked={settings.data?.[type] ?? false}
++              onChange={(event) =>
++                actions.settings.mutate({ [type]: event.target.checked } as Partial<NotificationSettingsDto>)
++              }
++            />
++            {ru.notifications.types[type]}
++          </label>
++        ))}
++      </section>
++    </div>
++  );
++}
+```
+### `apps/client/src/pages/home/ui/HomePage.tsx` — изменён
+
+```diff
+@@ -21,7 +21,8 @@ export function HomePage() {
+           <dd>{user.username}</dd>
+           <dt>{ru.home.email}</dt>
+           <dd>
+-            {user.email} <span className="badge">{ru.home.verified}</span>
++            {user.email}{' '}
++            {user.emailVerified && <span className="badge">{ru.home.verified}</span>}
+           </dd>
+           <dt>{ru.home.role}</dt>
+           <dd>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</dd>
+@@ -30,6 +31,23 @@ export function HomePage() {
+           <Link className="button" to="/room">
+             {ru.home.play}
+           </Link>
++          <Link className="button button--ghost" to="/history">
++            {ru.home.history}
++          </Link>
++          <Link className="button button--ghost" to="/friends">
++            {ru.home.friends}
++          </Link>
++          <Link className="button button--ghost" to="/profile">
++            {ru.home.profile}
++          </Link>
++          <Link className="button button--ghost" to="/notifications">
++            {ru.home.notifications}
++          </Link>
++          {user.role === 'admin' && (
++            <Link className="button button--ghost" to="/admin">
++              {ru.home.admin}
++            </Link>
++          )}
+           <LogoutButton />
+           <LogoutAllButton />
+         </div>
+```
+### `apps/server/prisma/migrations/20261130120000_notification_key_per_user/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,4 @@
++-- Ключ идемпотентности уникален в рамках пользователя
++DROP INDEX "notifications_key_key";
++
++CREATE UNIQUE INDEX "notifications_user_id_key_key" ON "notifications"("user_id", "key");
+```
+### `apps/server/prisma/migrations/20261130130000_import_rate_limit/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,4 @@
++-- Лимит импортов считается по времени вставки, а не по дате из PGN
++ALTER TABLE "games" ADD COLUMN "imported_at" TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP;
++
++UPDATE "games" SET "imported_at" = CURRENT_TIMESTAMP WHERE "is_imported" = true;
+```
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -17,6 +17,7 @@ model User {
+   consentAt          DateTime  @default(now()) @map("consent_at")
+   emailVerifiedAt    DateTime? @map("email_verified_at")
+   blockedReason      String?   @map("blocked_reason")
++  countryCode        String?   @map("country_code")
+   createdAt          DateTime  @default(now()) @map("created_at")
+   updatedAt          DateTime  @updatedAt @map("updated_at")
+ 
+@@ -118,6 +119,7 @@ model Game {
+   isImported                  Boolean   @default(false) @map("is_imported")
+   importedById                String?   @map("imported_by_id")
+   importBatchId               String?   @map("import_batch_id")
++  importedAt                  DateTime? @default(now()) @map("imported_at")
+   whiteName                   String?   @map("white_name")
+   blackName                   String?   @map("black_name")
+   initialFen                  String?   @map("initial_fen")
+@@ -126,3 +128,89 @@ model Game {
+   @@index([importBatchId])
+   @@map("games")
+ }
++
++model FriendRequest {
++  id           String    @id @default(uuid())
++  requesterId  String    @map("requester_id")
++  addresseeId  String    @map("addressee_id")
++  status       String    @default("pending")
++  createdAt    DateTime  @default(now()) @map("created_at")
++  respondedAt  DateTime? @map("responded_at")
++
++  @@unique([requesterId, addresseeId])
++  @@index([addresseeId])
++  @@map("friend_requests")
++}
++
++model Friendship {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  friendId  String   @map("friend_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, friendId])
++  @@index([friendId])
++  @@map("friendships")
++}
++
++model Block {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  blockedId String   @map("blocked_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, blockedId])
++  @@map("blocks")
++}
++
++model Country {
++  code    String @id
++  nameEn  String @map("name_en")
++  nameRu  String @map("name_ru")
++
++  @@map("countries")
++}
++
++model AuditLog {
++  id        String   @id @default(uuid())
++  actorId   String   @map("actor_id")
++  action    String
++  targetId  String?  @map("target_id")
++  reason    String?
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@index([createdAt])
++  @@map("audit_logs")
++}
++
++model SystemSetting {
++  key       String   @id
++  value     Int
++  updatedAt DateTime @default(now()) @map("updated_at")
++
++  @@map("system_settings")
++}
++
++model Notification {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  type      String
++  title     String
++  body      String
++  key       String?
++  readAt    DateTime? @map("read_at")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, key])
++  @@index([userId, createdAt])
++  @@map("notifications")
++}
++
++model NotificationSetting {
++  userId  String  @map("user_id")
++  type    String
++  enabled Boolean @default(true)
++
++  @@id([userId, type])
++  @@map("notification_settings")
++}
+```
+### `apps/server/scripts/admin-disable.mjs` — новый файл
+
+```diff
+@@ -0,0 +1,35 @@
++import { PrismaClient } from '@prisma/client';
++
++const [id] = process.argv.slice(2);
++if (!id) {
++  console.error('Usage: pnpm --filter @chess/server admin:disable -- <user-id>');
++  process.exit(1);
++}
++
++const prisma = new PrismaClient();
++
++try {
++  const user = await prisma.user.findUnique({ where: { id } });
++  if (!user) throw new Error('User not found');
++  if (user.role !== 'admin') throw new Error('User is not an administrator');
++
++  const now = new Date();
++  await prisma.$transaction([
++    prisma.user.update({ where: { id }, data: { role: 'player' } }),
++    prisma.session.updateMany({
++      where: { userId: id, revokedAt: null },
++      data: { revokedAt: now },
++    }),
++  ]);
++  await prisma.auditLog.create({
++    data: {
++      actorId: id,
++      action: 'admin:disable',
++      targetId: id,
++      reason: 'CLI role revoked',
++    },
++  });
++  console.log(`Admin role disabled for ${user.username}`);
++} finally {
++  await prisma.$disconnect();
++}
+```
+### `apps/server/src/admin/application/admin.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,118 @@
++import type { AdminSettingsDto, AdminUserDto } from '@chess/shared';
++import { BadRequestException, ForbiddenException } from '@nestjs/common';
++
++import type { IAdminRepository } from '@/admin/domain';
++import type { IEventBus } from '@/shared/application';
++
++import { AdminService } from './admin.service';
++
++class FakeRepository implements IAdminRepository {
++  public readonly calls: string[] = [];
++  public target: AdminUserDto = {
++    id: 'target',
++    username: 'player',
++    role: 'player',
++    active: true,
++  };
++
++  public async listUsers() {
++    return { items: [this.target], total: 1 };
++  }
++
++  public async findUser() {
++    return this.target;
++  }
++
++  public async setBlocked() {
++    this.calls.push('blocked');
++  }
++
++  public async revokeSessions() {
++    this.calls.push('sessions');
++  }
++
++  public async finishActiveGames() {
++    this.calls.push('game');
++    return [];
++  }
++
++  public async removeRooms() {
++    this.calls.push('rooms');
++  }
++
++  public async removeFriendships() {
++    this.calls.push('friends');
++  }
++
++  public async writeAudit() {
++    this.calls.push('audit');
++  }
++
++  public async listAudit() {
++    return [];
++  }
++
++  public async getSettings(): Promise<AdminSettingsDto> {
++    return {
++      maxObservers: 20,
++      roomTtlMinutes: 30,
++      notificationRetentionDays: 30,
++      mailDailyLimit: 300,
++    };
++  }
++
++  public async setSetting() {
++    this.calls.push('setting');
++  }
++
++  public async stats() {
++    return { registrations: 1, games: 2, blocked: 0 };
++  }
++}
++
++const eventBus = {
++  publish: async () => undefined,
++  publishAll: async () => undefined,
++  subscribe: () => undefined,
++} as unknown as IEventBus;
++
++describe('AdminService', () => {
++  it('Блокировка выполняет все побочные эффекты и пишет аудит', async () => {
++    const repository = new FakeRepository();
++    const result = await new AdminService(repository, eventBus).block('admin', 'target', 'spam');
++
++    expect(result.active).toBe(false);
++    expect(repository.calls).toEqual([
++      'blocked',
++      'sessions',
++      'game',
++      'rooms',
++      'friends',
++      'audit',
++    ]);
++  });
++
++  it('Запрещает блокировать себя и админа, проверяет период статистики', async () => {
++    const repository = new FakeRepository();
++    const service = new AdminService(repository, eventBus);
++
++    await expect(service.block('admin', 'admin', 'x')).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++    repository.target.role = 'admin';
++    await expect(service.block('admin', 'target', 'x')).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++    repository.target.role = 'player';
++    expect(() => service.stats(14)).toThrow(BadRequestException);
++    await expect(service.unblock('admin', 'missing', 'x')).resolves.toBeUndefined();
++  });
++
++  it('Проверяет пределы настроек', async () => {
++    const service = new AdminService(new FakeRepository(), eventBus);
++    await expect(service.setSetting('maxObservers', 51)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++    await expect(service.setSetting('roomTtlMinutes', 30)).resolves.toBeUndefined();
++  });
++});
+```
+### `apps/server/src/admin/application/admin.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,118 @@
++import type {
++  AdminSettingsDto,
++  AdminStatsDto,
++  AdminUserDto,
++  AuditLogDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ForbiddenException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import {
++  AdminGameTerminatedEvent,
++  AdminUserFilter,
++  IAdminRepository,
++  UserBlockedEvent,
++  UserUnblockedEvent,
++} from '@/admin/domain';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
++
++import { ADMIN_REPOSITORY } from './constants';
++
++const SETTING_LIMITS: Record<keyof AdminSettingsDto, [number, number]> = {
++  maxObservers: [0, 50],
++  roomTtlMinutes: [5, 240],
++  notificationRetentionDays: [30, 365],
++  mailDailyLimit: [10, 1000],
++};
++
++@Injectable()
++export class AdminService {
++  constructor(
++    @Inject(ADMIN_REPOSITORY)
++    private readonly repository: IAdminRepository,
++    @Inject(EVENT_BUS)
++    private readonly eventBus: IEventBus,
++  ) {}
++
++  public async listUsers(
++    filter: AdminUserFilter,
++  ): Promise<{ items: AdminUserDto[]; total: number; page: number; pages: number }> {
++    const { items, total } = await this.repository.listUsers(filter);
++    return {
++      items,
++      total,
++      page: filter.page,
++      pages: Math.max(1, Math.ceil(total / filter.limit)),
++    };
++  }
++
++  public async block(
++    actorId: string,
++    targetId: string,
++    reason: string,
++  ): Promise<AdminUserDto> {
++    const target = await this.findTarget(actorId, targetId);
++    const at = new Date();
++    await this.repository.setBlocked(targetId, reason, at);
++    await this.repository.revokeSessions(targetId, at);
++    const opponents = await this.repository.finishActiveGames(targetId, at);
++    await this.repository.removeRooms(targetId);
++    await this.repository.removeFriendships(targetId);
++    await this.repository.writeAudit(actorId, 'block', targetId, reason);
++    await this.eventBus.publish(new UserBlockedEvent(targetId, reason));
++    for (const opponentId of opponents) {
++      await this.eventBus.publish(new AdminGameTerminatedEvent(targetId, opponentId));
++    }
++    return { ...target, blockedReason: reason, active: false };
++  }
++
++  public async unblock(actorId: string, targetId: string, reason: string): Promise<void> {
++    await this.findTarget(actorId, targetId);
++    const at = new Date();
++    await this.repository.setBlocked(targetId, null, at);
++    await this.repository.writeAudit(actorId, 'unblock', targetId, reason);
++    await this.eventBus.publish(new UserUnblockedEvent(targetId, reason));
++  }
++
++  public async logout(actorId: string, targetId: string, reason: string): Promise<void> {
++    await this.findTarget(actorId, targetId);
++    await this.repository.revokeSessions(targetId, new Date());
++    await this.repository.writeAudit(actorId, 'logout', targetId, reason);
++  }
++
++  public async listAudit(page: number, limit: number): Promise<AuditLogDto[]> {
++    return this.repository.listAudit(page, limit);
++  }
++
++  public getSettings(): Promise<AdminSettingsDto> {
++    return this.repository.getSettings();
++  }
++
++  public async setSetting(key: keyof AdminSettingsDto, value: number): Promise<void> {
++    const [min, max] = SETTING_LIMITS[key];
++    if (!Number.isInteger(value) || value < min || value > max) {
++      throw new BadRequestException(`Setting ${key} must be between ${min} and ${max}`);
++    }
++    await this.repository.setSetting(key, value);
++  }
++
++  public stats(days: number): Promise<AdminStatsDto> {
++    if (![7, 30, 90].includes(days)) {
++      throw new BadRequestException('days must be 7, 30 or 90');
++    }
++    return this.repository.stats(days);
++  }
++
++  private async findTarget(actorId: string, targetId: string): Promise<AdminUserDto> {
++    if (actorId === targetId) throw new ForbiddenException('Cannot block yourself');
++    const target = await this.repository.findUser(targetId);
++    if (!target) throw new NotFoundException('User not found');
++    if (target.role === 'admin') throw new ForbiddenException('Cannot block an administrator');
++    return target;
++  }
++}
+```
+### `apps/server/src/admin/domain/admin.repository.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,28 @@
++import type {
++  AdminSettingsDto,
++  AdminStatsDto,
++  AdminUserDto,
++  AuditLogDto,
++} from '@chess/shared';
++
++export interface AdminUserFilter {
++  query?: string;
++  blocked?: boolean;
++  page: number;
++  limit: number;
++}
++
++export interface IAdminRepository {
++  listUsers(filter: AdminUserFilter): Promise<{ items: AdminUserDto[]; total: number }>;
++  findUser(id: string): Promise<AdminUserDto | null>;
++  setBlocked(id: string, reason: string | null, at: Date): Promise<void>;
++  revokeSessions(id: string, at: Date): Promise<void>;
++  finishActiveGames(id: string, at: Date): Promise<string[]>;
++  removeRooms(id: string): Promise<void>;
++  removeFriendships(id: string): Promise<void>;
++  writeAudit(actorId: string, action: string, targetId: string, reason: string): Promise<void>;
++  listAudit(page: number, limit: number): Promise<AuditLogDto[]>;
++  getSettings(): Promise<AdminSettingsDto>;
++  setSetting(key: keyof AdminSettingsDto, value: number): Promise<void>;
++  stats(days: number): Promise<AdminStatsDto>;
++}
+```
+### `apps/server/src/admin/domain/events/admin.events.ts` — новый файл
+
+```diff
+@@ -0,0 +1,28 @@
++import { DomainEvent } from '@/shared/domain';
++
++export class UserBlockedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly reason: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class UserUnblockedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly reason: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class AdminGameTerminatedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly opponentId: string,
++  ) {
++    super(aggregateId);
++  }
++}
+```
+### `apps/server/src/admin/infrastructure/prisma-admin.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,173 @@
++import type { AdminSettingsDto, AdminStatsDto, AdminUserDto, AuditLogDto } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { AdminUserFilter, IAdminRepository } from '@/admin/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++@Injectable()
++export class PrismaAdminRepository implements IAdminRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async listUsers(
++    filter: AdminUserFilter,
++  ): Promise<{ items: AdminUserDto[]; total: number }> {
++    const where = {
++      ...(filter.query
++        ? { usernameNormalized: { contains: filter.query.toLowerCase() } }
++        : {}),
++      ...(filter.blocked === undefined ? {} : { blockedReason: filter.blocked ? { not: null } : null }),
++    };
++    const [rows, total] = await this.prisma.$transaction([
++      this.prisma.user.findMany({
++        where,
++        skip: (filter.page - 1) * filter.limit,
++        take: filter.limit,
++        orderBy: { usernameNormalized: 'asc' },
++        select: { id: true, username: true, role: true, blockedReason: true },
++      }),
++      this.prisma.user.count({ where }),
++    ]);
++
++    return {
++      items: rows.map((row) => this.toUser(row)),
++      total,
++    };
++  }
++
++  public async findUser(id: string): Promise<AdminUserDto | null> {
++    const row = await this.prisma.user.findUnique({
++      where: { id },
++      select: { id: true, username: true, role: true, blockedReason: true },
++    });
++    return row ? this.toUser(row) : null;
++  }
++
++  public async setBlocked(id: string, reason: string | null, at: Date): Promise<void> {
++    await this.prisma.user.update({
++      where: { id },
++      data: { blockedReason: reason, updatedAt: at },
++    });
++  }
++
++  public async revokeSessions(id: string, at: Date): Promise<void> {
++    await this.prisma.session.updateMany({
++      where: { userId: id, revokedAt: null },
++      data: { revokedAt: at },
++    });
++  }
++
++  public async finishActiveGames(id: string, at: Date): Promise<string[]> {
++    const games = await this.prisma.game.findMany({
++      where: {
++        status: 'in_progress',
++        OR: [{ whitePlayerId: id }, { blackPlayerId: id }],
++      },
++      select: { id: true, whitePlayerId: true, blackPlayerId: true },
++    });
++    if (games.length === 0) return [];
++
++    const opponents: string[] = [];
++    for (const game of games) {
++      const opponent = game.whitePlayerId === id ? game.blackPlayerId : game.whitePlayerId;
++      if (opponent) opponents.push(opponent);
++      await this.prisma.game.update({
++        where: { id: game.id },
++        data: {
++          status: 'finished',
++          winner: opponent ?? null,
++          reason: 'administrative',
++          finishedAt: at,
++        },
++      });
++    }
++    return opponents;
++  }
++
++  public async removeRooms(id: string): Promise<void> {
++    await this.prisma.room.deleteMany({
++      where: {
++        OR: [{ creatorId: id }, { whitePlayerId: id }, { blackPlayerId: id }],
++      },
++    });
++  }
++
++  public async removeFriendships(id: string): Promise<void> {
++    await this.prisma.friendship.deleteMany({
++      where: { OR: [{ userId: id }, { friendId: id }] },
++    });
++    await this.prisma.friendRequest.deleteMany({
++      where: { OR: [{ requesterId: id }, { addresseeId: id }] },
++    });
++  }
++
++  public async writeAudit(
++    actorId: string,
++    action: string,
++    targetId: string,
++    reason: string,
++  ): Promise<void> {
++    await this.prisma.auditLog.create({
++      data: { actorId, action, targetId, reason },
++    });
++  }
++
++  public async listAudit(page: number, limit: number): Promise<AuditLogDto[]> {
++    const rows = await this.prisma.auditLog.findMany({
++      skip: (page - 1) * limit,
++      take: limit,
++      orderBy: { createdAt: 'desc' },
++    });
++    return rows.map((row) => ({
++      id: row.id,
++      actorId: row.actorId,
++      action: row.action,
++      targetId: row.targetId ?? undefined,
++      reason: row.reason ?? undefined,
++      createdAt: row.createdAt.toISOString(),
++    }));
++  }
++
++  public async getSettings(): Promise<AdminSettingsDto> {
++    const rows = await this.prisma.systemSetting.findMany();
++    const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
++    return {
++      maxObservers: values.maxObservers ?? 20,
++      roomTtlMinutes: values.roomTtlMinutes ?? 30,
++      notificationRetentionDays: values.notificationRetentionDays ?? 30,
++      mailDailyLimit: values.mailDailyLimit ?? 300,
++    };
++  }
++
++  public async setSetting(key: keyof AdminSettingsDto, value: number): Promise<void> {
++    await this.prisma.systemSetting.upsert({
++      where: { key },
++      create: { key, value },
++      update: { value, updatedAt: new Date() },
++    });
++  }
++
++  public async stats(days: number): Promise<AdminStatsDto> {
++    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
++    const [registrations, games, blocked] = await this.prisma.$transaction([
++      this.prisma.user.count({ where: { createdAt: { gte: since } } }),
++      this.prisma.game.count({ where: { startedAt: { gte: since } } }),
++      this.prisma.user.count({ where: { blockedReason: { not: null } } }),
++    ]);
++    return { registrations, games, blocked };
++  }
++
++  private toUser(row: {
++    id: string;
++    username: string;
++    role: string;
++    blockedReason: string | null;
++  }): AdminUserDto {
++    return {
++      id: row.id,
++      username: row.username,
++      role: row.role === 'admin' ? 'admin' : 'player',
++      blockedReason: row.blockedReason ?? undefined,
++      active: !row.blockedReason,
++    };
++  }
++}
+```
+### `apps/server/src/friends/application/friend.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,214 @@
++import { randomUUID } from 'node:crypto';
++
++import type {
++  FriendListDto,
++  FriendRequestDto,
++  GameHistoryItemDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ConflictException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import {
++  FriendRequest,
++  FriendRequestAcceptedEvent,
++  FriendRequestSentEvent,
++  IFriendRepository,
++  RequestDirection,
++} from '@/friends/domain';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
++
++import { FRIEND_REPOSITORY, HISTORY_CLIENT, USER_DIRECTORY } from './constants';
++import type { IHistoryClient } from './history-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++const MAX_OUTGOING = 50;
++const SEARCH_MIN_LENGTH = 2;
++const SEARCH_LIMIT = 20;
++
++@Injectable()
++export class FriendService {
++  constructor(
++    @Inject(FRIEND_REPOSITORY)
++    private readonly repository: IFriendRepository,
++    @Inject(USER_DIRECTORY)
++    private readonly users: IUserDirectory,
++    @Inject(HISTORY_CLIENT)
++    private readonly history: IHistoryClient,
++    @Inject(EVENT_BUS)
++    private readonly eventBus: IEventBus,
++  ) {}
++
++  public async search(userId: string, query: string): Promise<FriendListDto> {
++    if (query.trim().length < SEARCH_MIN_LENGTH) {
++      throw new BadRequestException('Search query must contain at least 2 characters');
++    }
++    const blocked = await this.repository.listBlockedIds(userId);
++    const entries = await this.users.search(query.trim(), SEARCH_LIMIT, [userId, ...blocked]);
++    return { items: entries.map((entry) => ({ ...entry })) };
++  }
++
++  public async listFriends(userId: string): Promise<FriendListDto> {
++    const ids = await this.repository.listFriendIds(userId);
++    const names = await this.users.displayNames(ids);
++    const online = await this.users.onlineByIds(ids);
++    return {
++      items: ids.map((id) => ({
++        id,
++        username: names[id] ?? id,
++        online: online[id] ?? false,
++      })),
++    };
++  }
++
++  public async sendRequest(userId: string, addresseeId: string): Promise<FriendRequestDto> {
++    if (userId === addresseeId) {
++      throw new BadRequestException('Cannot send a friend request to yourself');
++    }
++    if (!(await this.users.isVisible(addresseeId))) {
++      throw new NotFoundException('User not found');
++    }
++    if (await this.repository.isBlocked(userId, addresseeId)) {
++      throw new ConflictException('User is blocked');
++    }
++    if (await this.repository.isBlocked(addresseeId, userId)) {
++      throw new ConflictException('User has blocked you');
++    }
++    if (await this.repository.areFriends(userId, addresseeId)) {
++      throw new ConflictException('Already friends');
++    }
++    const existing =
++      (await this.repository.findRequestBetween(userId, addresseeId)) ??
++      (await this.repository.findRequestBetween(addresseeId, userId));
++    if (existing) {
++      throw new ConflictException('Friend request already exists');
++    }
++    if ((await this.repository.countOutgoing(userId)) >= MAX_OUTGOING) {
++      throw new ConflictException('Too many outgoing friend requests');
++    }
++
++    const request = this.runDomain(() =>
++      FriendRequest.create(randomUUID(), userId, addresseeId),
++    );
++    await this.repository.saveRequest(request);
++    const names = await this.users.displayNames([userId, addresseeId]);
++    await this.eventBus.publish(
++      new FriendRequestSentEvent(request.id, userId, addresseeId, names[userId] ?? userId),
++    );
++    return this.toDto([request], names)[0];
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequestDto[]> {
++    const requests = await this.repository.listRequests(userId, direction);
++    const ids = requests.flatMap((request) => [request.requesterId, request.addresseeId]);
++    return this.toDto(requests, await this.users.displayNames(ids));
++  }
++
++  public async acceptRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.accept(userId));
++    await this.repository.saveRequest(request);
++    await this.repository.removeRequestsBetween(userId, request.requesterId);
++    await this.repository.addFriendship(userId, request.requesterId);
++    await this.repository.addFriendship(request.requesterId, userId);
++    const names = await this.users.displayNames([request.requesterId, userId]);
++    await this.eventBus.publish(
++      new FriendRequestAcceptedEvent(
++        request.id,
++        request.requesterId,
++        userId,
++        names[userId] ?? userId,
++      ),
++    );
++    return this.toDto([request], names)[0];
++  }
++
++  public async declineRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.decline(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([request.requesterId, userId]))[0];
++  }
++
++  public async cancelRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.cancel(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([userId, request.addresseeId]))[0];
++  }
++
++  public async removeFriend(userId: string, friendId: string): Promise<void> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    await this.repository.removeFriendship(userId, friendId);
++    await this.repository.removeFriendship(friendId, userId);
++    await this.repository.removeRequestsBetween(userId, friendId);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    if (userId === blockedId) throw new BadRequestException('Cannot block yourself');
++    if (!(await this.users.isVisible(blockedId))) throw new NotFoundException('User not found');
++
++    await this.repository.removeFriendship(userId, blockedId);
++    await this.repository.removeFriendship(blockedId, userId);
++    await this.repository.removeRequestsBetween(userId, blockedId);
++    await this.repository.block(userId, blockedId);
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    await this.repository.unblock(userId, blockedId);
++  }
++
++  public async areFriends(userId: string, otherId: string): Promise<boolean> {
++    return this.repository.areFriends(userId, otherId);
++  }
++
++  public async friendGames(
++    userId: string,
++    friendId: string,
++  ): Promise<GameHistoryItemDto[]> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    return this.history.listWithOpponent(userId, friendId);
++  }
++
++  private async findRequest(id: string): Promise<FriendRequest> {
++    const request = await this.repository.findRequestById(id);
++    if (!request) throw new NotFoundException('Friend request not found');
++    return request;
++  }
++
++  private runDomain<T>(action: () => T): T {
++    try {
++      return action();
++    } catch (error) {
++      throw new BadRequestException(
++        error instanceof Error ? error.message : 'Invalid friend action',
++      );
++    }
++  }
++
++  private toDto(
++    requests: FriendRequest[],
++    names: Record<string, string>,
++  ): FriendRequestDto[] {
++    return requests.map((request) => ({
++      id: request.id,
++      requesterId: request.requesterId,
++      addresseeId: request.addresseeId,
++      status: request.status,
++      createdAt: request.createdAt.toISOString(),
++      requesterName: names[request.requesterId],
++      addresseeName: names[request.addresseeId],
++    }));
++  }
++}
+```
+### `apps/server/src/game/application/constants.ts` — изменён
+
+```diff
+@@ -1,2 +1,2 @@
+ export const GAME_REPOSITORY = Symbol('GAME_REPOSITORY');
+-export const MOVE_LOCK_TTL_MS = 5_000;
++export const GAME_ACCESS_CLIENT = Symbol('GAME_ACCESS_CLIENT');
+```
+### `apps/server/src/game/application/game-access.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export interface IGameAccessClient {
++  canAccess(gameId: string, userId: string): Promise<boolean>;
++}
+```
+### `apps/server/src/game/application/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,4 @@
+ export * from './constants';
+ export * from './game.service';
+ export * from './game.types';
+-export * from './presence.service';
++export * from './game-access.interface';
+```
+### `apps/server/src/game/game.module.ts` — изменён
+
+```diff
+@@ -1,8 +1,12 @@
+ import { Module } from '@nestjs/common';
+ 
+ import { AuthModule } from '@/auth';
+-import { GAME_REPOSITORY, GameService, PresenceService } from '@/game/application';
+-import { PrismaGameRepository } from '@/game/infrastructure';
++import {
++  GAME_ACCESS_CLIENT,
++  GAME_REPOSITORY,
++  GameService,
++} from '@/game/application';
++import { MonolithGameAccessClient, PrismaGameRepository } from '@/game/infrastructure';
+ import { GameGateway } from '@/game/presentation';
+ 
+ @Module({
+@@ -10,11 +14,14 @@ import { GameGateway } from '@/game/presentation';
+   providers: [
+     GameService,
+     GameGateway,
+-    PresenceService,
+     {
+       provide: GAME_REPOSITORY,
+       useClass: PrismaGameRepository,
+     },
++    {
++      provide: GAME_ACCESS_CLIENT,
++      useClass: MonolithGameAccessClient,
++    },
+   ],
+   exports: [GameService],
+ })
+```
+### `apps/server/src/game/infrastructure/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
++export * from './monolith-game-access.client';
+ export * from './prisma-game.repository';
+```
+### `apps/server/src/game/infrastructure/monolith-game-access.client.ts` — новый файл
+
+```diff
+@@ -0,0 +1,28 @@
++import { Injectable } from '@nestjs/common';
++
++import type { IGameAccessClient } from '@/game/application';
++import { PrismaService } from '@/shared/infrastructure';
++
++@Injectable()
++export class MonolithGameAccessClient implements IGameAccessClient {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async canAccess(gameId: string, userId: string): Promise<boolean> {
++    const game = await this.prisma.game.findUnique({
++      where: { id: gameId },
++      select: { whitePlayerId: true, blackPlayerId: true },
++    });
++    if (!game) return false;
++    if (game.whitePlayerId === userId || game.blackPlayerId === userId) return true;
++
++    const room = await this.prisma.room.findFirst({
++      where: {
++        gameId,
++        allowObservers: true,
++        observers: { has: userId },
++      },
++      select: { id: true },
++    });
++    return Boolean(room);
++  }
++}
+```
+### `apps/server/src/game/presentation/dto/game-ws.dto.ts` — изменён
+
+```diff
+@@ -7,6 +7,7 @@ import {
+   IsOptional,
+   IsString,
+   IsUUID,
++  Max,
+   Min,
+   ValidateNested,
+ } from 'class-validator';
+@@ -48,6 +49,12 @@ export class MakeMoveDto extends GameIdDto {
+   @IsNotEmpty()
+   fenBefore?: string;
+ 
++  @IsOptional()
++  @IsInt()
++  @Min(0)
++  @Max(10_000)
++  rttMs?: number;
++
+   @ValidateNested()
+   @Type(() => ChessMoveInputDto)
+   move: ChessMoveInputDto;
+```
+### `apps/server/src/game/presentation/game.gateway.ts` — изменён
+
+```diff
+@@ -2,7 +2,9 @@ import { GameErrorDto, WS_EVENTS } from '@chess/shared';
+ import {
+   HttpException,
+   HttpStatus,
++  Inject,
+   Logger,
++  Optional,
+   UsePipes,
+   ValidationPipe,
+ } from '@nestjs/common';
+@@ -14,11 +16,16 @@ import {
+   SubscribeMessage,
+   WebSocketGateway,
+   WebSocketServer,
++  WsException,
+ } from '@nestjs/websockets';
+ import { Server, Socket } from 'socket.io';
+ 
+ import { CurrentUser, UseWsAuth } from '@/auth';
+-import { GameService, PresenceService } from '@/game/application';
++import {
++  GAME_ACCESS_CLIENT,
++  GameService,
++  IGameAccessClient,
++} from '@/game/application';
+ import { Game } from '@/game/domain';
+ import { GameIdDto, MakeMoveDto } from '@/game/presentation/dto';
+ import { GamePresenter } from '@/game/presentation/game.presenter';
+@@ -36,18 +43,14 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+ 
+   constructor(
+     private readonly gameService: GameService,
+-    private readonly presence: PresenceService,
++    @Optional() @Inject(GAME_ACCESS_CLIENT) private readonly access?: IGameAccessClient,
+   ) {}
+ 
+   public handleConnection(client: Socket): void {
+     this.logger.debug(`Client connected: ${client.id}`);
+   }
+ 
+-  public async handleDisconnect(client: Socket): Promise<void> {
+-    const data = (client.data ?? {}) as { gameId?: string; userId?: string };
+-    if (data.gameId && data.userId) {
+-      await this.presence.disconnected(data.gameId, data.userId, client.id);
+-    }
++  public handleDisconnect(client: Socket): void {
+     this.logger.debug(`Client disconnected: ${client.id}`);
+   }
+ 
+@@ -58,13 +61,15 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     @CurrentUser('sub') userId: string,
+   ): Promise<void> {
+     try {
++      if (this.access && !(await this.access.canAccess(payload.gameId, userId))) {
++        throw new WsException('Not allowed to observe this game');
++      }
+       const game = await this.gameService.getGame(payload.gameId);
+       await client.join(`game:${game.id}`);
+       const data = (client.data ?? {}) as { gameId?: string; userId?: string };
+       data.gameId = game.id;
+       data.userId = userId;
+       client.data = data;
+-      await this.presence.connected(game.id, userId, client.id);
+       client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+       this.emitError(client, error);
+@@ -82,6 +87,7 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+         messageId: payload.messageId,
+         halfmove: payload.halfmove,
+         fenBefore: payload.fenBefore,
++        rttMs: payload.rttMs,
+       }),
+     );
+   }
+@@ -164,23 +170,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     );
+   }
+ 
+-  @SubscribeMessage(WS_EVENTS.GAME.ABANDON)
+-  public handleAbandon(
+-    @ConnectedSocket() client: Socket,
+-    @MessageBody() payload: GameIdDto,
+-    @CurrentUser('sub') userId: string,
+-  ): Promise<void> {
+-    return this.runAction(client, () =>
+-      this.gameService.claimAbandonment(payload.gameId, userId),
+-    );
+-  }
+-
+   private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
+     try {
+-      const data = (client.data ?? {}) as { gameId?: string; user?: { sub?: string } };
+-      if (data.gameId && data.user?.sub) {
+-        await this.presence.touch(data.gameId, data.user.sub);
+-      }
+       const game = await action();
+       this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+```
+### `apps/server/src/history/application/history.service.ts` — изменён
+
+```diff
+@@ -86,6 +86,7 @@ export class HistoryService {
+       blackPlayerId: undefined,
+       importedById: userId,
+       importBatchId: batchId,
++      importedAt: new Date(),
+     }));
+     if (records.length > 0) await this.repository.saveImported(records);
+     return {
+@@ -150,8 +151,18 @@ export class HistoryService {
+   }
+ 
+   private async matching(userId: string, filters: HistoryFilters): Promise<HistoryRecord[]> {
++    if (
++      filters.opponentId &&
++      filters.opponentId !== userId &&
++      !(await this.users.isFriend(userId, filters.opponentId))
++    ) {
++      return [];
++    }
++
+     const all = await this.repository.findByPlayer(userId);
+-    const matches = all.filter((record) => this.matches(record, userId, filters));
++    const matches = all.filter(
++      (record) => record.status === 'finished' && this.matches(record, userId, filters),
++    );
+     matches.sort(
+       (a, b) => (b.startedAt?.getTime() ?? 0) - (a.startedAt?.getTime() ?? 0),
+     );
+```
+### `apps/server/src/history/domain/history-record.ts` — изменён
+
+```diff
+@@ -25,6 +25,7 @@ export interface HistoryRecord {
+   isImported?: boolean;
+   importedById?: string;
+   importBatchId?: string;
++  importedAt?: Date;
+   whiteName?: string;
+   blackName?: string;
+   initialFen?: string;
+```
+### `apps/server/src/history/infrastructure/prisma-history.repository.ts` — изменён
+
+```diff
+@@ -24,6 +24,7 @@ type GameRow = {
+   isImported: boolean;
+   importedById: string | null;
+   importBatchId: string | null;
++  importedAt: Date | null;
+   whiteName: string | null;
+   blackName: string | null;
+   initialFen: string | null;
+@@ -63,7 +64,7 @@ export class PrismaHistoryRepository implements IHistoryRepository {
+         importedById: userId,
+         isImported: true,
+         importBatchId: { not: null },
+-        startedAt: { gte: since },
++        importedAt: { gte: since },
+       },
+     });
+     return batches.length;
+@@ -100,6 +101,7 @@ export class PrismaHistoryRepository implements IHistoryRepository {
+       isImported: row.isImported,
+       importedById: row.importedById ?? undefined,
+       importBatchId: row.importBatchId ?? undefined,
++      importedAt: row.importedAt ?? undefined,
+       whiteName: row.whiteName ?? undefined,
+       blackName: row.blackName ?? undefined,
+       initialFen: row.initialFen ?? undefined,
+@@ -126,6 +128,7 @@ export class PrismaHistoryRepository implements IHistoryRepository {
+       isImported: record.isImported ?? false,
+       importedById: record.importedById ?? null,
+       importBatchId: record.importBatchId ?? null,
++      importedAt: record.importedAt ?? new Date(),
+       whiteName: record.whiteName ?? null,
+       blackName: record.blackName ?? null,
+       initialFen: record.initialFen ?? null,
+```
+### `apps/server/src/notifications/application/notification.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,117 @@
++import { ForbiddenException } from '@nestjs/common';
++
++import type {
++  INotificationRepository,
++  NotificationRecord,
++  NotificationSettingsMap,
++} from '@/notifications/domain';
++
++import { NotificationService } from './notification.service';
++
++class FakeRepository implements INotificationRepository {
++  public readonly records: NotificationRecord[] = [];
++  public settings: NotificationSettingsMap = {
++    friend_request: true,
++    friend_accept: true,
++    game_start: true,
++    draw: true,
++    takeback: true,
++    rematch: true,
++    admin: true,
++  };
++
++  public async list() {
++    return { items: [], total: 0 };
++  }
++
++  public async findById(id: string) {
++    return this.records.find((record) => record.id === id) ?? null;
++  }
++
++  public async unreadCount() {
++    return this.records.filter((record) => !record.readAt).length;
++  }
++
++  public async create(record: NotificationRecord) {
++    if (
++      record.key &&
++      this.records.some((item) => item.userId === record.userId && item.key === record.key)
++    ) {
++      return;
++    }
++    this.records.push(record);
++  }
++
++  public async markRead(id: string, at: Date) {
++    const record = await this.findById(id);
++    if (record) record.readAt = at;
++  }
++
++  public async markAllRead(_userId: string, at: Date) {
++    this.records.forEach((record) => (record.readAt = at));
++  }
++
++  public async remove(id: string) {
++    const index = this.records.findIndex((record) => record.id === id);
++    if (index >= 0) this.records.splice(index, 1);
++  }
++
++  public async getSettings() {
++    return this.settings;
++  }
++
++  public async setSetting(
++    _userId: string,
++    type: keyof NotificationSettingsMap,
++    enabled: boolean,
++  ) {
++    this.settings[type] = enabled;
++  }
++
++  public async deleteOlderThan() {
++    return 0;
++  }
++}
++
++describe('NotificationService', () => {
++  it('Создаёт уведомление и не дублирует по ключу', async () => {
++    const repository = new FakeRepository();
++    const service = new NotificationService(repository);
++
++    await service.notify('u1', 'friend_request', 'Заявка', 'Текст', 'friend:u2:u1');
++    await service.notify('u1', 'friend_request', 'Заявка', 'Текст', 'friend:u2:u1');
++
++    expect(repository.records).toHaveLength(1);
++    expect(await service.unreadCount('u1')).toBe(1);
++  });
++
++  it('Один ключ у разных пользователей создаёт два уведомления', async () => {
++    const repository = new FakeRepository();
++    const service = new NotificationService(repository);
++
++    await service.notify('u1', 'game_start', 'Старт', 'Текст', 'game-start:g1');
++    await service.notify('u2', 'game_start', 'Старт', 'Текст', 'game-start:g1');
++
++    expect(repository.records).toHaveLength(2);
++  });
++
++  it('Не создаёт уведомление, если тип выключен', async () => {
++    const repository = new FakeRepository();
++    repository.settings.draw = false;
++    const service = new NotificationService(repository);
++
++    await service.notify('u1', 'draw', 'Ничья', 'Текст');
++
++    expect(repository.records).toHaveLength(0);
++  });
++
++  it('Не отдаёт чужое уведомление', async () => {
++    const repository = new FakeRepository();
++    const service = new NotificationService(repository);
++    await service.notify('u1', 'admin', 'Блок', 'Текст', 'admin:1');
++    const id = repository.records[0].id;
++
++    await expect(service.read('u2', id)).rejects.toBeInstanceOf(ForbiddenException);
++    await expect(service.remove('u2', id)).rejects.toBeInstanceOf(ForbiddenException);
++  });
++});
+```
+### `apps/server/src/notifications/application/notification.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,110 @@
++import { randomUUID } from 'node:crypto';
++
++import type {
++  NotificationDto,
++  NotificationPageDto,
++  NotificationSettingsDto,
++  NotificationType,
++} from '@chess/shared';
++import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
++import { Cron } from '@nestjs/schedule';
++
++import { INotificationRepository, NotificationRecord } from '@/notifications/domain';
++
++import { NOTIFICATION_REPOSITORY } from './constants';
++
++export const NOTIFICATION_TYPES: NotificationType[] = [
++  'friend_request',
++  'friend_accept',
++  'game_start',
++  'draw',
++  'takeback',
++  'rematch',
++  'admin',
++];
++
++@Injectable()
++export class NotificationService {
++  constructor(
++    @Inject(NOTIFICATION_REPOSITORY)
++    private readonly repository: INotificationRepository,
++  ) {}
++
++  public async list(userId: string, page: number): Promise<NotificationPageDto> {
++    return this.repository.list(userId, page, 20);
++  }
++
++  public unreadCount(userId: string): Promise<number> {
++    return this.repository.unreadCount(userId);
++  }
++
++  public async notify(
++    userId: string,
++    type: NotificationType,
++    title: string,
++    body: string,
++    key?: string,
++  ): Promise<void> {
++    const settings = await this.repository.getSettings(userId);
++    if (settings[type] === false) return;
++
++    const record: NotificationRecord = {
++      id: randomUUID(),
++      userId,
++      type,
++      title,
++      body,
++      ...(key ? { key } : {}),
++      createdAt: new Date(),
++    };
++    await this.repository.create(record);
++  }
++
++  public async read(userId: string, id: string): Promise<NotificationDto> {
++    const record = await this.owned(userId, id);
++    const readAt = record.readAt ?? new Date();
++    if (!record.readAt) await this.repository.markRead(id, readAt);
++    return {
++      id: record.id,
++      type: record.type,
++      title: record.title,
++      body: record.body,
++      read: true,
++      createdAt: record.createdAt.toISOString(),
++    };
++  }
++
++  public readAll(userId: string): Promise<void> {
++    return this.repository.markAllRead(userId, new Date());
++  }
++
++  public async remove(userId: string, id: string): Promise<void> {
++    await this.owned(userId, id);
++    await this.repository.remove(id);
++  }
++
++  public async settings(userId: string): Promise<NotificationSettingsDto> {
++    return this.repository.getSettings(userId);
++  }
++
++  public updateSettings(userId: string, updates: Partial<NotificationSettingsDto>): Promise<void[]> {
++    return Promise.all(
++      Object.entries(updates).map(([type, enabled]) =>
++        this.repository.setSetting(userId, type as NotificationType, enabled),
++      ),
++    );
++  }
++
++  @Cron('0 3 * * *')
++  public cleanup(): Promise<number> {
++    return this.repository.deleteOlderThan(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
++  }
++
++  private async owned(userId: string, id: string): Promise<NotificationRecord> {
++    const record = await this.repository.findById(id);
++    if (!record || record.userId !== userId) {
++      throw new ForbiddenException('Notification not found');
++    }
++    return record;
++  }
++}
+```
+### `apps/server/src/notifications/application/notification.subscriber.ts` — новый файл
+
+```diff
+@@ -0,0 +1,147 @@
++import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
++
++import {
++  AdminGameTerminatedEvent,
++  UserBlockedEvent,
++  UserUnblockedEvent,
++} from '@/admin/domain/events';
++import {
++  FriendRequestAcceptedEvent,
++  FriendRequestSentEvent,
++} from '@/friends/domain/events';
++import { DrawOfferedEvent, TakebackRequestedEvent } from '@/game/domain/events';
++import {
++  RematchAcceptedEvent,
++  RematchRequestedEvent,
++  RoomGameStartedEvent,
++} from '@/room/domain/events';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
++
++import { NotificationService } from './notification.service';
++
++@Injectable()
++export class NotificationEventSubscriber implements OnModuleInit {
++  constructor(
++    @Inject(EVENT_BUS)
++    private readonly eventBus: IEventBus,
++    private readonly notifications: NotificationService,
++  ) {}
++
++  public onModuleInit(): void {
++    this.eventBus.subscribe<FriendRequestSentEvent>(
++      FriendRequestSentEvent.name,
++      (event) =>
++        this.notifications.notify(
++          event.addresseeId,
++          'friend_request',
++          'Заявка в друзья',
++          `${event.requesterName} хочет добавить вас в друзья`,
++          `friend:${event.aggregateId}`,
++        ),
++    );
++
++    this.eventBus.subscribe<FriendRequestAcceptedEvent>(
++      FriendRequestAcceptedEvent.name,
++      (event) =>
++        this.notifications.notify(
++          event.requesterId,
++          'friend_accept',
++          'Заявка принята',
++          `${event.acceptorName} принял вашу заявку в друзья`,
++          `friend-accept:${event.aggregateId}`,
++        ),
++    );
++
++    this.eventBus.subscribe<UserBlockedEvent>(UserBlockedEvent.name, (event) =>
++      this.notifications.notify(
++        event.aggregateId,
++        'admin',
++        'Учётная запись заблокирована',
++        event.reason,
++        `admin:block:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<AdminGameTerminatedEvent>(
++      AdminGameTerminatedEvent.name,
++      (event) =>
++        this.notifications.notify(
++          event.opponentId,
++          'admin',
++          'Партия завершена администратором',
++          'Соперник заблокирован, партия завершена',
++          `admin-game:${event.aggregateId}:${event.opponentId}`,
++        ),
++    );
++
++    this.eventBus.subscribe<UserUnblockedEvent>(UserUnblockedEvent.name, (event) =>
++      this.notifications.notify(
++        event.aggregateId,
++        'admin',
++        'Учётная запись разблокирована',
++        event.reason,
++        `admin:unblock:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<RoomGameStartedEvent>(RoomGameStartedEvent.name, async (event) => {
++      if (!event.whitePlayerId || !event.blackPlayerId) return;
++      await Promise.all([
++        this.notifications.notify(
++          event.whitePlayerId,
++          'game_start',
++          'Партия началась',
++          'Ваша партия началась',
++          `game-start:${event.aggregateId}`,
++        ),
++        this.notifications.notify(
++          event.blackPlayerId,
++          'game_start',
++          'Партия началась',
++          'Ваша партия началась',
++          `game-start:${event.aggregateId}`,
++        ),
++      ]);
++    });
++
++    this.eventBus.subscribe<RematchRequestedEvent>(RematchRequestedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'rematch',
++        'Предложение реванша',
++        'Соперник предлагает реванш',
++        `rematch:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<RematchAcceptedEvent>(RematchAcceptedEvent.name, (event) =>
++      this.notifications.notify(
++        event.requesterId,
++        'rematch',
++        'Реванш принят',
++        'Соперник принял реванш',
++        `rematch-accept:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<DrawOfferedEvent>(DrawOfferedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'draw',
++        'Предложение ничьи',
++        'Соперник предлагает ничью',
++        `draw:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<TakebackRequestedEvent>(TakebackRequestedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'takeback',
++        'Запрос отмены хода',
++        'Соперник просит отменить ход',
++        `takeback:${event.aggregateId}`,
++      ),
++    );
++  }
++}
+```
+### `apps/server/src/notifications/infrastructure/prisma-notification.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,143 @@
++import type {
++  NotificationDto,
++  NotificationType,
++} from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import { NOTIFICATION_TYPES } from '@/notifications/application';
++import {
++  INotificationRepository,
++  NotificationRecord,
++  NotificationSettingsMap,
++} from '@/notifications/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type Row = {
++  id: string;
++  userId: string;
++  type: string;
++  title: string;
++  body: string;
++  key: string | null;
++  readAt: Date | null;
++  createdAt: Date;
++};
++
++@Injectable()
++export class PrismaNotificationRepository implements INotificationRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async list(
++    userId: string,
++    page: number,
++    limit: number,
++  ): Promise<{ items: NotificationDto[]; total: number }> {
++    const [rows, total] = await this.prisma.$transaction([
++      this.prisma.notification.findMany({
++        where: { userId },
++        skip: (page - 1) * limit,
++        take: limit,
++        orderBy: { createdAt: 'desc' },
++      }),
++      this.prisma.notification.count({ where: { userId } }),
++    ]);
++    return { items: rows.map((row) => this.toDto(row)), total };
++  }
++
++  public async findById(id: string): Promise<NotificationRecord | null> {
++    const row = await this.prisma.notification.findUnique({ where: { id } });
++    return row ? this.toRecord(row) : null;
++  }
++
++  public unreadCount(userId: string): Promise<number> {
++    return this.prisma.notification.count({ where: { userId, readAt: null } });
++  }
++
++  public async create(record: NotificationRecord): Promise<void> {
++    const data = {
++      userId: record.userId,
++      type: record.type,
++      title: record.title,
++      body: record.body,
++      key: record.key,
++      createdAt: record.createdAt,
++    };
++    if (record.key) {
++      await this.prisma.notification.upsert({
++        where: {
++          userId_key: { userId: record.userId, key: record.key },
++        },
++        create: data,
++        update: {},
++      });
++    } else {
++      await this.prisma.notification.create({ data });
++    }
++  }
++
++  public async markRead(id: string, at: Date): Promise<void> {
++    await this.prisma.notification.update({ where: { id }, data: { readAt: at } });
++  }
++
++  public async markAllRead(userId: string, at: Date): Promise<void> {
++    await this.prisma.notification.updateMany({
++      where: { userId, readAt: null },
++      data: { readAt: at },
++    });
++  }
++
++  public async remove(id: string): Promise<void> {
++    await this.prisma.notification.delete({ where: { id } });
++  }
++
++  public async getSettings(userId: string): Promise<NotificationSettingsMap> {
++    const rows = await this.prisma.notificationSetting.findMany({ where: { userId } });
++    const values = Object.fromEntries(rows.map((row) => [row.type, row.enabled]));
++    return Object.fromEntries(
++      NOTIFICATION_TYPES.map((type) => [type, values[type] ?? true]),
++    ) as NotificationSettingsMap;
++  }
++
++  public async setSetting(
++    userId: string,
++    type: NotificationType,
++    enabled: boolean,
++  ): Promise<void> {
++    await this.prisma.notificationSetting.upsert({
++      where: { userId_type: { userId, type } },
++      create: { userId, type, enabled },
++      update: { enabled },
++    });
++  }
++
++  public async deleteOlderThan(before: Date): Promise<number> {
++    const result = await this.prisma.notification.deleteMany({
++      where: { createdAt: { lt: before } },
++    });
++    return result.count;
++  }
++
++  private toDto(row: Row): NotificationDto {
++    return {
++      id: row.id,
++      type: row.type as NotificationType,
++      title: row.title,
++      body: row.body,
++      read: Boolean(row.readAt),
++      createdAt: row.createdAt.toISOString(),
++    };
++  }
++
++  private toRecord(row: Row): NotificationRecord {
++    return {
++      id: row.id,
++      userId: row.userId,
++      type: row.type as NotificationType,
++      title: row.title,
++      body: row.body,
++      key: row.key ?? undefined,
++      readAt: row.readAt ?? undefined,
++      createdAt: row.createdAt,
++    };
++  }
++}
+```
+
+## 2026-11-29 — Observer вместо прямых вызовов уведомлений
+
+Порт `NOTIFICATION_CLIENT` удалён. Источники публикуют доменные события в существующий `EVENT_BUS`, подписчик `NotificationEventSubscriber` превращает их в уведомления. События друзей, админки, комнат и игры экспортируются через event-barrels модулей; ключ идемпотентности берётся из `aggregateId`. Добавлен skill `observer-pattern` с триггерами Observer/pub-sub/event bus.
+
+Проверки: `pnpm --filter @chess/server test` — 156/156, `typecheck`, сборка, `pnpm lint`, клиент 4/4 — без ошибок.
+
+### `.opencode/skills/observer-pattern/SKILL.md` — новый файл
+
+```diff
+@@ -0,0 +1,42 @@
++---
++name: observer-pattern
++description: >-
++  Observer / pub-sub для NestJS-бэкенда Chess Application: event bus, domain
++  events, publish/subscribe, подписчики, уведомления, реакции на действия
++  других модулей. Применять, когда модуль должен отреагировать на событие,
++  не завися от его источника.
++---
++
++# Observer
++
++Связывать модули через события, а не прямые вызовы сервисов.
++
++## Когда применять
++
++- Нужна реакция одного модуля на действие другого: уведомления, аудит, логирование.
++- Есть несколько потребителей одного и того же факта.
++- Прямой вызов создаёт циклическую зависимость между модулями.
++
++## Порядок
++
++1. Прочитай `apps/server/src/shared/application/event-bus.interface.ts` и `apps/server/src/shared/domain/domain-event.base.ts`.
++2. Объяви событие в `domain/events/` модуля-источника: класс расширяет `DomainEvent`, экспортируй его через `events/index.ts` и публичный баррель модуля.
++3. В сервисе-источнике внедри `EVENT_BUS` и вызови `publish(new SomeEvent(...))` после сохранения агрегата. Не импортируй модуль-потребитель.
++4. В модуле-потребителе создай подписчика с `OnModuleInit`, вызови `eventBus.subscribe(SomeEvent.name, handler)`. Ключ идемпотентности бери из `aggregateId`.
++5. Удали старый порт прямого вызова, если переходил с него на события.
++6. Добавь тест: подписчик регистрируется, обработчик получает событие, потребитель вызван с нужными аргументами.
++
++## Правила
++
++- Используй существующий `IEventBus`; не создавай второй `EventEmitter`, шину или адаптер.
++- Событие — факт в прошлом времени, имя в прошедшем залоге: `FriendRequestSentEvent`, `UserBlockedEvent`.
++- Потребитель импортирует события через barrel `domain/events` источника, не через его сервисы.
++- Домен не знает о шине и о потребителях; публикация — только в application-слое.
++- Обработчик не должен бросать исключение в издателя: `InMemoryEventBus` логирует ошибки.
++- Один факт — одно событие; не публикуй событие ради одного действия внутри того же модуля.
++
++## Проверка
++
++- `pnpm --filter @chess/server test`, `typecheck`, `pnpm lint` — без ошибок.
++- `grep` по старому порту/прямому вызову: совпадений нет.
++- Тест подписчика создаёт событие и проверяет вызов потребителя.
+```
+### `apps/server/src/admin/application/admin.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,117 @@
++import type { AdminSettingsDto, AdminUserDto } from '@chess/shared';
++import { BadRequestException, ForbiddenException } from '@nestjs/common';
++
++import type { IAdminRepository } from '@/admin/domain';
++import type { IEventBus } from '@/shared/application';
++
++import { AdminService } from './admin.service';
++
++class FakeRepository implements IAdminRepository {
++  public readonly calls: string[] = [];
++  public target: AdminUserDto = {
++    id: 'target',
++    username: 'player',
++    role: 'player',
++    active: true,
++  };
++
++  public async listUsers() {
++    return { items: [this.target], total: 1 };
++  }
++
++  public async findUser() {
++    return this.target;
++  }
++
++  public async setBlocked() {
++    this.calls.push('blocked');
++  }
++
++  public async revokeSessions() {
++    this.calls.push('sessions');
++  }
++
++  public async finishActiveGame() {
++    this.calls.push('game');
++  }
++
++  public async removeRooms() {
++    this.calls.push('rooms');
++  }
++
++  public async removeFriendships() {
++    this.calls.push('friends');
++  }
++
++  public async writeAudit() {
++    this.calls.push('audit');
++  }
++
++  public async listAudit() {
++    return [];
++  }
++
++  public async getSettings(): Promise<AdminSettingsDto> {
++    return {
++      maxObservers: 20,
++      roomTtlMinutes: 30,
++      notificationRetentionDays: 30,
++      mailDailyLimit: 300,
++    };
++  }
++
++  public async setSetting() {
++    this.calls.push('setting');
++  }
++
++  public async stats() {
++    return { registrations: 1, games: 2, blocked: 0 };
++  }
++}
++
++const eventBus = {
++  publish: async () => undefined,
++  publishAll: async () => undefined,
++  subscribe: () => undefined,
++} as unknown as IEventBus;
++
++describe('AdminService', () => {
++  it('Блокировка выполняет все побочные эффекты и пишет аудит', async () => {
++    const repository = new FakeRepository();
++    const result = await new AdminService(repository, eventBus).block('admin', 'target', 'spam');
++
++    expect(result.active).toBe(false);
++    expect(repository.calls).toEqual([
++      'blocked',
++      'sessions',
++      'game',
++      'rooms',
++      'friends',
++      'audit',
++    ]);
++  });
++
++  it('Запрещает блокировать себя и админа, проверяет период статистики', async () => {
++    const repository = new FakeRepository();
++    const service = new AdminService(repository, eventBus);
++
++    await expect(service.block('admin', 'admin', 'x')).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++    repository.target.role = 'admin';
++    await expect(service.block('admin', 'target', 'x')).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++    repository.target.role = 'player';
++    expect(() => service.stats(14)).toThrow(BadRequestException);
++    await expect(service.unblock('admin', 'missing', 'x')).resolves.toBeUndefined();
++  });
++
++  it('Проверяет пределы настроек', async () => {
++    const service = new AdminService(new FakeRepository(), eventBus);
++    await expect(service.setSetting('maxObservers', 51)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++    await expect(service.setSetting('roomTtlMinutes', 30)).resolves.toBeUndefined();
++  });
++});
+```
+### `apps/server/src/admin/application/admin.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,114 @@
++import type {
++  AdminSettingsDto,
++  AdminStatsDto,
++  AdminUserDto,
++  AuditLogDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ForbiddenException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import {
++  AdminUserFilter,
++  IAdminRepository,
++  UserBlockedEvent,
++  UserUnblockedEvent,
++} from '@/admin/domain';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
++
++import { ADMIN_REPOSITORY } from './constants';
++
++const SETTING_LIMITS: Record<keyof AdminSettingsDto, [number, number]> = {
++  maxObservers: [0, 50],
++  roomTtlMinutes: [5, 240],
++  notificationRetentionDays: [30, 365],
++  mailDailyLimit: [10, 1000],
++};
++
++@Injectable()
++export class AdminService {
++  constructor(
++    @Inject(ADMIN_REPOSITORY)
++    private readonly repository: IAdminRepository,
++    @Inject(EVENT_BUS)
++    private readonly eventBus: IEventBus,
++  ) {}
++
++  public async listUsers(
++    filter: AdminUserFilter,
++  ): Promise<{ items: AdminUserDto[]; total: number; page: number; pages: number }> {
++    const { items, total } = await this.repository.listUsers(filter);
++    return {
++      items,
++      total,
++      page: filter.page,
++      pages: Math.max(1, Math.ceil(total / filter.limit)),
++    };
++  }
++
++  public async block(
++    actorId: string,
++    targetId: string,
++    reason: string,
++  ): Promise<AdminUserDto> {
++    const target = await this.findTarget(actorId, targetId);
++    const at = new Date();
++    await this.repository.setBlocked(targetId, reason, at);
++    await this.repository.revokeSessions(targetId, at);
++    await this.repository.finishActiveGame(targetId, at);
++    await this.repository.removeRooms(targetId);
++    await this.repository.removeFriendships(targetId);
++    await this.repository.writeAudit(actorId, 'block', targetId, reason);
++    await this.eventBus.publish(new UserBlockedEvent(targetId, reason));
++    return { ...target, blockedReason: reason, active: false };
++  }
++
++  public async unblock(actorId: string, targetId: string, reason: string): Promise<void> {
++    await this.findTarget(actorId, targetId);
++    const at = new Date();
++    await this.repository.setBlocked(targetId, null, at);
++    await this.repository.writeAudit(actorId, 'unblock', targetId, reason);
++    await this.eventBus.publish(new UserUnblockedEvent(targetId, reason));
++  }
++
++  public async logout(actorId: string, targetId: string, reason: string): Promise<void> {
++    await this.findTarget(actorId, targetId);
++    await this.repository.revokeSessions(targetId, new Date());
++    await this.repository.writeAudit(actorId, 'logout', targetId, reason);
++  }
++
++  public async listAudit(page: number, limit: number): Promise<AuditLogDto[]> {
++    return this.repository.listAudit(page, limit);
++  }
++
++  public getSettings(): Promise<AdminSettingsDto> {
++    return this.repository.getSettings();
++  }
++
++  public async setSetting(key: keyof AdminSettingsDto, value: number): Promise<void> {
++    const [min, max] = SETTING_LIMITS[key];
++    if (!Number.isInteger(value) || value < min || value > max) {
++      throw new BadRequestException(`Setting ${key} must be between ${min} and ${max}`);
++    }
++    await this.repository.setSetting(key, value);
++  }
++
++  public stats(days: number): Promise<AdminStatsDto> {
++    if (![7, 30, 90].includes(days)) {
++      throw new BadRequestException('days must be 7, 30 or 90');
++    }
++    return this.repository.stats(days);
++  }
++
++  private async findTarget(actorId: string, targetId: string): Promise<AdminUserDto> {
++    if (actorId === targetId) throw new ForbiddenException('Cannot block yourself');
++    const target = await this.repository.findUser(targetId);
++    if (!target) throw new NotFoundException('User not found');
++    if (target.role === 'admin') throw new ForbiddenException('Cannot block an administrator');
++    return target;
++  }
++}
+```
+### `apps/server/src/admin/domain/events/admin.events.ts` — новый файл
+
+```diff
+@@ -0,0 +1,19 @@
++import { DomainEvent } from '@/shared/domain';
++
++export class UserBlockedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly reason: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class UserUnblockedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly reason: string,
++  ) {
++    super(aggregateId);
++  }
++}
+```
+### `apps/server/src/admin/domain/events/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './admin.events';
+```
+### `apps/server/src/admin/domain/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './admin.repository.interface';
++export * from './events';
+```
+### `apps/server/src/admin/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './admin.module';
++export * from './domain';
+```
+### `apps/server/src/friends/application/friend.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,200 @@
++import {
++  BadRequestException,
++  ConflictException,
++  NotFoundException,
++} from '@nestjs/common';
++
++import { FriendRequest, IFriendRepository, RequestDirection } from '@/friends/domain';
++import type { IEventBus } from '@/shared/application';
++
++import { FriendService } from './friend.service';
++import type { IHistoryClient } from './history-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++class FakeRepository implements IFriendRepository {
++  public readonly requests: FriendRequest[] = [];
++  public readonly friendships = new Set<string>();
++  public readonly blocks = new Set<string>();
++
++  private pair(a: string, b: string): string {
++    return `${a}:${b}`;
++  }
++
++  public async findRequestById(id: string): Promise<FriendRequest | null> {
++    return this.requests.find((request) => request.id === id) ?? null;
++  }
++
++  public async findRequestBetween(
++    requesterId: string,
++    addresseeId: string,
++  ): Promise<FriendRequest | null> {
++    return (
++      this.requests.find(
++        (request) =>
++          request.requesterId === requesterId && request.addresseeId === addresseeId,
++      ) ?? null
++    );
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequest[]> {
++    return this.requests.filter((request) =>
++      direction === 'incoming'
++        ? request.addresseeId === userId
++        : request.requesterId === userId,
++    );
++  }
++
++  public async countOutgoing(userId: string): Promise<number> {
++    return this.requests.filter(
++      (request) => request.requesterId === userId && request.status === 'pending',
++    ).length;
++  }
++
++  public async saveRequest(request: FriendRequest): Promise<void> {
++    const index = this.requests.findIndex((item) => item.id === request.id);
++    if (index < 0) this.requests.push(request);
++    else this.requests[index] = request;
++  }
++
++  public async areFriends(userId: string, friendId: string): Promise<boolean> {
++    return this.friendships.has(this.pair(userId, friendId));
++  }
++
++  public async listFriendIds(userId: string): Promise<string[]> {
++    return [...this.friendships]
++      .filter((key) => key.startsWith(`${userId}:`))
++      .map((key) => key.split(':')[1]);
++  }
++
++  public async addFriendship(userId: string, friendId: string): Promise<void> {
++    this.friendships.add(this.pair(userId, friendId));
++  }
++
++  public async removeFriendship(userId: string, friendId: string): Promise<void> {
++    this.friendships.delete(this.pair(userId, friendId));
++  }
++
++  public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {
++    this.requests.splice(
++      0,
++      this.requests.length,
++      ...this.requests.filter(
++        (request) =>
++          !(
++            (request.requesterId === userId && request.addresseeId === otherId) ||
++            (request.requesterId === otherId && request.addresseeId === userId)
++          ),
++      ),
++    );
++  }
++
++  public async isBlocked(userId: string, blockedId: string): Promise<boolean> {
++    return this.blocks.has(this.pair(userId, blockedId));
++  }
++
++  public async listBlockedIds(userId: string): Promise<string[]> {
++    return [...this.blocks]
++      .filter((key) => key.startsWith(`${userId}:`))
++      .map((key) => key.split(':')[1]);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    this.blocks.add(this.pair(userId, blockedId));
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    this.blocks.delete(this.pair(userId, blockedId));
++  }
++}
++
++const users: IUserDirectory = {
++  search: async (prefix, limit, excludeIds) =>
++    [
++      { id: 'u2', username: 'alice', online: true },
++      { id: 'u3', username: 'alicia', online: false },
++    ].filter((entry) => !excludeIds.includes(entry.id) && entry.username.startsWith(prefix))
++      .slice(0, limit),
++  displayNames: async (ids) => Object.fromEntries(ids.map((id) => [id, `name-${id}`])),
++  onlineByIds: async (ids) => Object.fromEntries(ids.map((id) => [id, true])),
++  isVisible: async () => true,
++};
++
++const history: IHistoryClient = {
++  listWithOpponent: async () => [],
++};
++
++const eventBus = {
++  publish: async () => undefined,
++  publishAll: async () => undefined,
++  subscribe: () => undefined,
++} as unknown as IEventBus;
++
++describe('FriendService', () => {
++  it('Отправляет заявку и запрещает дубль', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus);
++
++    const request = await service.sendRequest('u1', 'u2');
++    expect(request.status).toBe('pending');
++    expect(request.requesterName).toBe('name-u1');
++    await expect(service.sendRequest('u1', 'u2')).rejects.toBeInstanceOf(ConflictException);
++  });
++
++  it('Запрещает заявку самому себе', async () => {
++    const service = new FriendService(new FakeRepository(), users, history, eventBus);
++    await expect(service.sendRequest('u1', 'u1')).rejects.toBeInstanceOf(BadRequestException);
++  });
++
++  it('Принятие создаёт дружбу в обе стороны', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus);
++    const request = await service.sendRequest('u1', 'u2');
++
++    await expect(service.acceptRequest('u1', request.id)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++    await service.acceptRequest('u2', request.id);
++
++    expect(await repository.areFriends('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u2', 'u1')).toBe(true);
++    expect(repository.requests).toHaveLength(0);
++  });
++
++  it('Удаление друга и блокировка снимают дружбу', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus);
++    const request = await service.sendRequest('u1', 'u2');
++    await service.acceptRequest('u2', request.id);
++
++    await service.removeFriend('u1', 'u2');
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++
++    await repository.addFriendship('u1', 'u2');
++    await service.block('u1', 'u2');
++    expect(await repository.isBlocked('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++    await service.unblock('u1', 'u2');
++    expect(await repository.isBlocked('u1', 'u2')).toBe(false);
++  });
++
++  it('Проверяет длину поиска и excludes себя', async () => {
++    const service = new FriendService(new FakeRepository(), users, history, eventBus);
++    await expect(service.search('u1', 'a')).rejects.toBeInstanceOf(BadRequestException);
++
++    const result = await service.search('u1', 'al');
++    expect(result.items.map((item) => item.id)).toEqual(['u2', 'u3']);
++    expect(result.items[0].online).toBe(true);
++  });
++
++  it('Отдаёт партии друга и закрывает чужой доступ', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, eventBus);
++    await expect(service.friendGames('u1', 'u2')).rejects.toBeInstanceOf(NotFoundException);
++
++    await repository.addFriendship('u1', 'u2');
++    await expect(service.friendGames('u1', 'u2')).resolves.toEqual([]);
++  });
++});
+```
+### `apps/server/src/friends/application/friend.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,211 @@
++import { randomUUID } from 'node:crypto';
++
++import type {
++  FriendListDto,
++  FriendRequestDto,
++  GameHistoryItemDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ConflictException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import {
++  FriendRequest,
++  FriendRequestAcceptedEvent,
++  FriendRequestSentEvent,
++  IFriendRepository,
++  RequestDirection,
++} from '@/friends/domain';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
++
++import { FRIEND_REPOSITORY, HISTORY_CLIENT, USER_DIRECTORY } from './constants';
++import type { IHistoryClient } from './history-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++const MAX_OUTGOING = 50;
++const SEARCH_MIN_LENGTH = 2;
++const SEARCH_LIMIT = 20;
++
++@Injectable()
++export class FriendService {
++  constructor(
++    @Inject(FRIEND_REPOSITORY)
++    private readonly repository: IFriendRepository,
++    @Inject(USER_DIRECTORY)
++    private readonly users: IUserDirectory,
++    @Inject(HISTORY_CLIENT)
++    private readonly history: IHistoryClient,
++    @Inject(EVENT_BUS)
++    private readonly eventBus: IEventBus,
++  ) {}
++
++  public async search(userId: string, query: string): Promise<FriendListDto> {
++    if (query.trim().length < SEARCH_MIN_LENGTH) {
++      throw new BadRequestException('Search query must contain at least 2 characters');
++    }
++    const blocked = await this.repository.listBlockedIds(userId);
++    const entries = await this.users.search(query.trim(), SEARCH_LIMIT, [userId, ...blocked]);
++    return { items: entries.map((entry) => ({ ...entry })) };
++  }
++
++  public async listFriends(userId: string): Promise<FriendListDto> {
++    const ids = await this.repository.listFriendIds(userId);
++    const names = await this.users.displayNames(ids);
++    const online = await this.users.onlineByIds(ids);
++    return {
++      items: ids.map((id) => ({
++        id,
++        username: names[id] ?? id,
++        online: online[id] ?? false,
++      })),
++    };
++  }
++
++  public async sendRequest(userId: string, addresseeId: string): Promise<FriendRequestDto> {
++    if (userId === addresseeId) {
++      throw new BadRequestException('Cannot send a friend request to yourself');
++    }
++    if (!(await this.users.isVisible(addresseeId))) {
++      throw new NotFoundException('User not found');
++    }
++    if (await this.repository.isBlocked(userId, addresseeId)) {
++      throw new ConflictException('User is blocked');
++    }
++    if (await this.repository.isBlocked(addresseeId, userId)) {
++      throw new ConflictException('User has blocked you');
++    }
++    if (await this.repository.areFriends(userId, addresseeId)) {
++      throw new ConflictException('Already friends');
++    }
++    if (await this.repository.findRequestBetween(userId, addresseeId)) {
++      throw new ConflictException('Friend request already exists');
++    }
++    if ((await this.repository.countOutgoing(userId)) >= MAX_OUTGOING) {
++      throw new ConflictException('Too many outgoing friend requests');
++    }
++
++    const request = this.runDomain(() =>
++      FriendRequest.create(randomUUID(), userId, addresseeId),
++    );
++    await this.repository.saveRequest(request);
++    const names = await this.users.displayNames([userId, addresseeId]);
++    await this.eventBus.publish(
++      new FriendRequestSentEvent(request.id, userId, addresseeId, names[userId] ?? userId),
++    );
++    return this.toDto([request], names)[0];
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequestDto[]> {
++    const requests = await this.repository.listRequests(userId, direction);
++    const ids = requests.flatMap((request) => [request.requesterId, request.addresseeId]);
++    return this.toDto(requests, await this.users.displayNames(ids));
++  }
++
++  public async acceptRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.accept(userId));
++    await this.repository.saveRequest(request);
++    await this.repository.removeRequestsBetween(userId, request.requesterId);
++    await this.repository.addFriendship(userId, request.requesterId);
++    await this.repository.addFriendship(request.requesterId, userId);
++    const names = await this.users.displayNames([request.requesterId, userId]);
++    await this.eventBus.publish(
++      new FriendRequestAcceptedEvent(
++        request.id,
++        request.requesterId,
++        userId,
++        names[userId] ?? userId,
++      ),
++    );
++    return this.toDto([request], names)[0];
++  }
++
++  public async declineRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.decline(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([request.requesterId, userId]))[0];
++  }
++
++  public async cancelRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.cancel(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([userId, request.addresseeId]))[0];
++  }
++
++  public async removeFriend(userId: string, friendId: string): Promise<void> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    await this.repository.removeFriendship(userId, friendId);
++    await this.repository.removeFriendship(friendId, userId);
++    await this.repository.removeRequestsBetween(userId, friendId);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    if (userId === blockedId) throw new BadRequestException('Cannot block yourself');
++    if (!(await this.users.isVisible(blockedId))) throw new NotFoundException('User not found');
++
++    await this.repository.removeFriendship(userId, blockedId);
++    await this.repository.removeFriendship(blockedId, userId);
++    await this.repository.removeRequestsBetween(userId, blockedId);
++    await this.repository.block(userId, blockedId);
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    await this.repository.unblock(userId, blockedId);
++  }
++
++  public async areFriends(userId: string, otherId: string): Promise<boolean> {
++    return this.repository.areFriends(userId, otherId);
++  }
++
++  public async friendGames(
++    userId: string,
++    friendId: string,
++  ): Promise<GameHistoryItemDto[]> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    return this.history.listWithOpponent(userId, friendId);
++  }
++
++  private async findRequest(id: string): Promise<FriendRequest> {
++    const request = await this.repository.findRequestById(id);
++    if (!request) throw new NotFoundException('Friend request not found');
++    return request;
++  }
++
++  private runDomain<T>(action: () => T): T {
++    try {
++      return action();
++    } catch (error) {
++      throw new BadRequestException(
++        error instanceof Error ? error.message : 'Invalid friend action',
++      );
++    }
++  }
++
++  private toDto(
++    requests: FriendRequest[],
++    names: Record<string, string>,
++  ): FriendRequestDto[] {
++    return requests.map((request) => ({
++      id: request.id,
++      requesterId: request.requesterId,
++      addresseeId: request.addresseeId,
++      status: request.status,
++      createdAt: request.createdAt.toISOString(),
++      requesterName: names[request.requesterId],
++      addresseeName: names[request.addresseeId],
++    }));
++  }
++}
+```
+### `apps/server/src/friends/domain/events/friend.events.ts` — новый файл
+
+```diff
+@@ -0,0 +1,23 @@
++import { DomainEvent } from '@/shared/domain';
++
++export class FriendRequestSentEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly requesterId: string,
++    public readonly addresseeId: string,
++    public readonly requesterName: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class FriendRequestAcceptedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly requesterId: string,
++    public readonly acceptorId: string,
++    public readonly acceptorName: string,
++  ) {
++    super(aggregateId);
++  }
++}
+```
+### `apps/server/src/friends/domain/events/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './friend.events';
+```
+### `apps/server/src/friends/domain/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './events';
++export * from './friend.repository.interface';
++export * from './friend-request.entity';
+```
+### `apps/server/src/friends/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './domain';
++export * from './friends.module';
+```
+### `apps/server/src/game/application/game.service.ts` — изменён
+
+```diff
+@@ -1,12 +1,10 @@
+ import { ChessMoveDto, Color, DrawReason } from '@chess/shared';
+ import {
+   BadRequestException,
+-  ConflictException,
+   ForbiddenException,
+   Inject,
+   Injectable,
+   NotFoundException,
+-  Optional,
+ } from '@nestjs/common';
+ import { Chess } from 'chess.js';
+ 
+@@ -21,13 +19,10 @@ import {
+   MoveOutcome,
+   Player,
+ } from '@/game/domain';
+-import { ABANDONMENT_MS } from '@/game/domain/constants';
+-import { EVENT_BUS, IEventBus, REDIS_SERVICE } from '@/shared/application';
+-import type { RedisService } from '@/shared/infrastructure/redis.service';
++import { DrawOfferedEvent, TakebackRequestedEvent } from '@/game/domain/events';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
+ 
+-import { MOVE_LOCK_TTL_MS } from './constants';
+ import { GameSnapshot, MoveTiming } from './game.types';
+-import { PresenceService } from './presence.service';
+ 
+ @Injectable()
+ export class GameService {
+@@ -36,8 +31,6 @@ export class GameService {
+     private readonly gameRepository: IGameRepository,
+     @Inject(EVENT_BUS)
+     private readonly eventBus: IEventBus,
+-    @Optional() @Inject(REDIS_SERVICE) private readonly redis?: RedisService,
+-    @Optional() private readonly presence?: PresenceService,
+   ) {}
+ 
+   public async createGame(
+@@ -76,27 +69,13 @@ export class GameService {
+     return game;
+   }
+ 
+-  public async makeMove(
++  public makeMove(
+     gameIdStr: string,
+     userId: string,
+     moveDto: ChessMoveDto,
+     timing: MoveTiming = {},
+   ): Promise<Game> {
+-    const lockKey = `game:lock:${gameIdStr}`;
+-    const acquired = this.redis
+-      ? await this.redis.setNx(lockKey, userId, MOVE_LOCK_TTL_MS)
+-      : true;
+-    if (!acquired) {
+-      throw new ConflictException('Another move is being processed');
+-    }
+-
+-    try {
+-      return await this.applyMove(gameIdStr, userId, moveDto, timing);
+-    } finally {
+-      if (this.redis) {
+-        await this.redis.del(lockKey);
+-      }
+-    }
++    return this.applyMove(gameIdStr, userId, moveDto, timing);
+   }
+ 
+   private async applyMove(
+@@ -172,34 +151,18 @@ export class GameService {
+     return this.actAsPlayer(gameIdStr, userId, (game) => game.abort());
+   }
+ 
+-  public async claimAbandonment(gameIdStr: string, userId: string): Promise<Game> {
+-    const game = await this.getGame(gameIdStr);
+-    const color = this.playerColor(game, userId);
+-    const opponentId = color === 'w' ? game.blackPlayer?.userId : game.whitePlayer.userId;
+-
+-    if (!opponentId) {
+-      throw new BadRequestException('Game has no opponent');
+-    }
+-    if (this.presence) {
+-      if (await this.presence.hasConnection(game.id, opponentId)) {
+-        throw new BadRequestException('Opponent is still connected');
+-      }
+-      if (
+-        Date.now() - (await this.presence.lastSeen(game.id, opponentId)) < ABANDONMENT_MS
+-      ) {
+-        throw new BadRequestException('Opponent has not been disconnected long enough');
+-      }
++  public async offerDraw(gameIdStr: string, userId: string): Promise<Game> {
++    const game = await this.actAsPlayer(gameIdStr, userId, (item, color) => item.offerDraw(color));
++    const opponent =
++      game.whitePlayer.userId === userId
++        ? game.blackPlayer?.userId
++        : game.whitePlayer.userId;
++    if (opponent) {
++      await this.eventBus.publish(new DrawOfferedEvent(game.id, opponent));
+     }
+-
+-    this.runDomain(() => game.claimAbandonment(color));
+-    await this.commit(game);
+     return game;
+   }
+ 
+-  public offerDraw(gameIdStr: string, userId: string): Promise<Game> {
+-    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.offerDraw(color));
+-  }
+-
+   public acceptDraw(gameIdStr: string, userId: string): Promise<Game> {
+     return this.actAsPlayer(gameIdStr, userId, (game, color) => game.acceptDraw(color));
+   }
+@@ -208,8 +171,18 @@ export class GameService {
+     return this.actAsPlayer(gameIdStr, userId, (game, color) => game.declineDraw(color));
+   }
+ 
+-  public requestTakeback(gameIdStr: string, userId: string): Promise<Game> {
+-    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.requestTakeback(color));
++  public async requestTakeback(gameIdStr: string, userId: string): Promise<Game> {
++    const game = await this.actAsPlayer(gameIdStr, userId, (item, color) =>
++      item.requestTakeback(color),
++    );
++    const opponent =
++      game.whitePlayer.userId === userId
++        ? game.blackPlayer?.userId
++        : game.whitePlayer.userId;
++    if (opponent) {
++      await this.eventBus.publish(new TakebackRequestedEvent(game.id, opponent));
++    }
++    return game;
+   }
+ 
+   public acceptTakeback(gameIdStr: string, userId: string): Promise<Game> {
+```
+### `apps/server/src/game/domain/events/game.events.ts` — изменён
+
+```diff
+@@ -24,3 +24,21 @@ export class GameFinishedEvent extends DomainEvent {
+     super(aggregateId);
+   }
+ }
++
++export class DrawOfferedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly opponentId: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class TakebackRequestedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly opponentId: string,
++  ) {
++    super(aggregateId);
++  }
++}
+```
+### `apps/server/src/game/index.ts` — изменён
+
+```diff
+@@ -1,3 +1,4 @@
+ export * from './application';
+ export { FenString, GameId, Move } from './domain';
++export { DrawOfferedEvent, TakebackRequestedEvent } from './domain/events';
+ export * from './game.module';
+```
+### `apps/server/src/notifications/application/constants.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export const NOTIFICATION_REPOSITORY = Symbol('NOTIFICATION_REPOSITORY');
+```
+### `apps/server/src/notifications/application/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './constants';
++export * from './notification.service';
++export * from './notification.subscriber';
+```
+### `apps/server/src/notifications/application/notification.subscriber.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,33 @@
++import { FriendRequestSentEvent } from '@/friends/domain/events';
++import type { EventHandler, IEventBus } from '@/shared/application';
++import type { IDomainEvent } from '@/shared/domain';
++
++import { NotificationService } from './notification.service';
++import { NotificationEventSubscriber } from './notification.subscriber';
++
++describe('NotificationEventSubscriber', () => {
++  it('Подписывается на доменные события и создаёт уведомление', async () => {
++    const handlers = new Map<string, EventHandler>();
++    const eventBus = {
++      subscribe: (name: string, handler: EventHandler) => handlers.set(name, handler),
++      publish: async () => undefined,
++      publishAll: async () => undefined,
++    } as unknown as IEventBus;
++    const notify = jest.fn().mockResolvedValue(undefined);
++    const service = { notify } as unknown as NotificationService;
++
++    new NotificationEventSubscriber(eventBus, service).onModuleInit();
++    expect(handlers.has(FriendRequestSentEvent.name)).toBe(true);
++
++    const event = new FriendRequestSentEvent('r1', 'u1', 'u2', 'Alice');
++    await handlers.get(FriendRequestSentEvent.name)!(event as IDomainEvent);
++
++    expect(notify).toHaveBeenCalledWith(
++      'u2',
++      'friend_request',
++      'Заявка в друзья',
++      'Alice хочет добавить вас в друзья',
++      'friend:r1',
++    );
++  });
++});
+```
+### `apps/server/src/notifications/application/notification.subscriber.ts` — новый файл
+
+```diff
+@@ -0,0 +1,131 @@
++import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
++
++import { UserBlockedEvent, UserUnblockedEvent } from '@/admin/domain/events';
++import {
++  FriendRequestAcceptedEvent,
++  FriendRequestSentEvent,
++} from '@/friends/domain/events';
++import { DrawOfferedEvent, TakebackRequestedEvent } from '@/game/domain/events';
++import {
++  RematchAcceptedEvent,
++  RematchRequestedEvent,
++  RoomGameStartedEvent,
++} from '@/room/domain/events';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
++
++import { NotificationService } from './notification.service';
++
++@Injectable()
++export class NotificationEventSubscriber implements OnModuleInit {
++  constructor(
++    @Inject(EVENT_BUS)
++    private readonly eventBus: IEventBus,
++    private readonly notifications: NotificationService,
++  ) {}
++
++  public onModuleInit(): void {
++    this.eventBus.subscribe<FriendRequestSentEvent>(
++      FriendRequestSentEvent.name,
++      (event) =>
++        this.notifications.notify(
++          event.addresseeId,
++          'friend_request',
++          'Заявка в друзья',
++          `${event.requesterName} хочет добавить вас в друзья`,
++          `friend:${event.aggregateId}`,
++        ),
++    );
++
++    this.eventBus.subscribe<FriendRequestAcceptedEvent>(
++      FriendRequestAcceptedEvent.name,
++      (event) =>
++        this.notifications.notify(
++          event.requesterId,
++          'friend_accept',
++          'Заявка принята',
++          `${event.acceptorName} принял вашу заявку в друзья`,
++          `friend-accept:${event.aggregateId}`,
++        ),
++    );
++
++    this.eventBus.subscribe<UserBlockedEvent>(UserBlockedEvent.name, (event) =>
++      this.notifications.notify(
++        event.aggregateId,
++        'admin',
++        'Учётная запись заблокирована',
++        event.reason,
++        `admin:block:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<UserUnblockedEvent>(UserUnblockedEvent.name, (event) =>
++      this.notifications.notify(
++        event.aggregateId,
++        'admin',
++        'Учётная запись разблокирована',
++        event.reason,
++        `admin:unblock:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<RoomGameStartedEvent>(RoomGameStartedEvent.name, async (event) => {
++      if (!event.whitePlayerId || !event.blackPlayerId) return;
++      await Promise.all([
++        this.notifications.notify(
++          event.whitePlayerId,
++          'game_start',
++          'Партия началась',
++          'Ваша партия началась',
++          `game-start:${event.aggregateId}`,
++        ),
++        this.notifications.notify(
++          event.blackPlayerId,
++          'game_start',
++          'Партия началась',
++          'Ваша партия началась',
++          `game-start:${event.aggregateId}`,
++        ),
++      ]);
++    });
++
++    this.eventBus.subscribe<RematchRequestedEvent>(RematchRequestedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'rematch',
++        'Предложение реванша',
++        'Соперник предлагает реванш',
++        `rematch:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<RematchAcceptedEvent>(RematchAcceptedEvent.name, (event) =>
++      this.notifications.notify(
++        event.requesterId,
++        'rematch',
++        'Реванш принят',
++        'Соперник принял реванш',
++        `rematch-accept:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<DrawOfferedEvent>(DrawOfferedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'draw',
++        'Предложение ничьи',
++        'Соперник предлагает ничью',
++        `draw:${event.aggregateId}`,
++      ),
++    );
++
++    this.eventBus.subscribe<TakebackRequestedEvent>(TakebackRequestedEvent.name, (event) =>
++      this.notifications.notify(
++        event.opponentId,
++        'takeback',
++        'Запрос отмены хода',
++        'Соперник просит отменить ход',
++        `takeback:${event.aggregateId}`,
++      ),
++    );
++  }
++}
+```
+### `apps/server/src/notifications/infrastructure/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './prisma-notification.repository';
+```
+### `apps/server/src/notifications/notifications.module.ts` — новый файл
+
+```diff
+@@ -0,0 +1,21 @@
++import { Global, Module } from '@nestjs/common';
++
++import {
++  NOTIFICATION_REPOSITORY,
++  NotificationEventSubscriber,
++  NotificationService,
++} from '@/notifications/application';
++import { PrismaNotificationRepository } from '@/notifications/infrastructure';
++import { NotificationController } from '@/notifications/presentation';
++
++@Global()
++@Module({
++  controllers: [NotificationController],
++  providers: [
++    NotificationService,
++    NotificationEventSubscriber,
++    { provide: NOTIFICATION_REPOSITORY, useClass: PrismaNotificationRepository },
++  ],
++  exports: [NotificationService],
++})
++export class NotificationsModule {}
+```
+### `apps/server/src/room/application/room.service.ts` — изменён
+
+```diff
+@@ -21,6 +21,11 @@ import {
+   RoomCreationOptions,
+   RoomId,
+ } from '@/room/domain';
++import {
++  RematchAcceptedEvent,
++  RematchRequestedEvent,
++  RoomGameStartedEvent,
++} from '@/room/domain/events';
+ import { EVENT_BUS, IEventBus } from '@/shared/application';
+ 
+ export interface JoinRoomResult {
+@@ -108,6 +113,15 @@ export class RoomService {
+     }
+     this.runDomain(() => room.requestRematch(UserId.create(userIdStr)));
+     await this.persist(room);
++    const opponentId =
++      room.whitePlayerId?.value === userIdStr
++        ? room.blackPlayerId?.value
++        : room.whitePlayerId?.value;
++    if (opponentId) {
++      await this.eventBus.publish(
++        new RematchRequestedEvent(room.id, userIdStr, opponentId),
++      );
++    }
+     return room;
+   }
+ 
+@@ -126,8 +140,12 @@ export class RoomService {
+         timeControl: room.timeControl,
+       },
+     );
++    const requesterId = room.rematchRequestedBy?.value;
+     this.runDomain(() => room.startRematch(GameId.create(gameId), white, black));
+     await this.persist(room);
++    if (requesterId) {
++      await this.eventBus.publish(new RematchAcceptedEvent(room.id, requesterId, gameId));
++    }
+     return { room, gameId };
+   }
+ 
+@@ -152,6 +170,9 @@ export class RoomService {
+       { timeControl: room.timeControl },
+     );
+     room.startGame(GameId.create(gameId));
++    await this.eventBus.publish(
++      new RoomGameStartedEvent(gameId, white.value, black.value),
++    );
+     return gameId;
+   }
+ 
+```
+### `apps/server/src/room/domain/events/room.events.ts` — изменён
+
+```diff
+@@ -31,6 +31,28 @@ export class RoomGameStartedEvent extends DomainEvent {
+   constructor(
+     aggregateId: string,
+     public readonly gameId: string,
++    public readonly whitePlayerId?: string,
++    public readonly blackPlayerId?: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class RematchRequestedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly requesterId: string,
++    public readonly opponentId: string,
++  ) {
++    super(aggregateId);
++  }
++}
++
++export class RematchAcceptedEvent extends DomainEvent {
++  constructor(
++    aggregateId: string,
++    public readonly requesterId: string,
++    public readonly gameId: string,
+   ) {
+     super(aggregateId);
+   }
+```
+### `apps/server/src/room/index.ts` — изменён
+
+```diff
+@@ -1,2 +1,3 @@
+ export * from './application';
++export { RematchAcceptedEvent,RematchRequestedEvent, RoomGameStartedEvent } from './domain/events';
+ export * from './room.module';
+```
+### `docs/notifications-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,38 @@
++# Уведомления — kursach
++
++Согласовано 29 ноября 2026 года.Backend + UI, без RabbitMQ и Web Notifications.
++
++## Данные
++
++- `notifications`: id, userId, type, title, body, `key` (уникальный для идемпотентности), readAt, createdAt.
++- `notification_settings`: userId + type → enabled; типы: friend_request, friend_accept, game_start, draw, takeback, rematch, admin.
++- Хранение 30 дней; очистка фоновой задачей раз в сутки.
++
++## Backend
++
++Модуль `notifications` в четырёх слоях, `@Global()`, экспортирует `NotificationService` и порт `NOTIFICATION_CLIENT`.
++
++- `GET /notifications` — список по 20, до и после ID; `GET /notifications/unread-count`.
++- `POST /notifications/:id/read`, `POST /notifications/read-all`, `DELETE /notifications/:id`.
++- `GET /notifications/settings`, `PATCH /notifications/settings` — включение по типам.
++- `INotificationClient.notify(userId, type, title, body, key?)` — идемпотентная вставка по `key`, respected настроек получателя.
++
++Источники событий: заявки и ответы друзей, блокировка/разблокировка администратором, старт партии и реванш из комнат, предложение ничьи/takeback из игры. Приглашения и события анализа не реализованы — их нет в урезанной версии.
++
++## Ошибки
++
++Чужое уведомление — `404`; невалидный тип настройки — `400`. Дубли по `key` не создают копий.
++
++## Observer
++
++Уведомления не вызываются напрямую из других модулей. Источники публикуют доменные события в `EVENT_BUS` (`IEventBus.publish`), а `NotificationEventSubscriber` подписывается на них при старте приложения и превращает событие в уведомление через `NotificationService.notify`. Порт `NOTIFICATION_CLIENT` удалён.
++
++События: `FriendRequestSentEvent`, `FriendRequestAcceptedEvent` (friends), `UserBlockedEvent`, `UserUnblockedEvent` (admin), `RoomGameStartedEvent` и новые `RematchRequestedEvent`/`RematchAcceptedEvent` (room), `DrawOfferedEvent`, `TakebackRequestedEvent` (game). Подписчик импортирует события только через публичные баррели модулей. Ключ идемпотентности берётся из `aggregateId` события.
++
++## Frontend
++
++Экран `/notifications`: список, счётчик непрочитанных, «прочитать всё», удаление, настройки по типам. В шапке значок с числом непрочитанных; обновление раз в 15 секунд через React Query.
++
++## Тесты
++
++Идемпотентность по `key`, настройки, права доступа, прочтение и очистка; API контракт и экран на демо-данных. Проверки: тесты, typecheck, сборка, lint, prisma validate.
+```
+
+## 2026-11-29 — Kursach: уведомления, backend и frontend
+
+Модуль `notifications` с лентой, счётчиком непрочитанных, прочтением, удалением и настройками по типам. События приходят из друзей, админки, комнат и игры через порт `INotificationClient`; дубли по `key` не создаются, записи старше 30 суток удаляются cron-задачей. Клиент: экран `/notifications`, значок в шапке, обновление раз в 15 секунд. Миграция `20261129150000_notifications` применена (11/11).
+
+Проверки: `pnpm --filter @chess/server test` — 155/155, клиент 4/4, typecheck, сборки, lint, prisma validate — без ошибок; экран проверен скриншотами 1440×900 и 390×844.
+
+### `apps/client/src/app/layouts/PrivateLayout.tsx` — изменён
+
+```diff
+@@ -1,6 +1,7 @@
+ import { Link, Outlet } from 'react-router-dom';
+ 
+ import { useSession } from '@/entities/user';
++import { NotificationBell } from '@/features/notifications';
+ import { ru } from '@/shared/i18n';
+ import { LanguageToggle, ThemeToggle } from '@/shared/ui';
+ 
+@@ -15,6 +16,7 @@ export function PrivateLayout() {
+         </Link>
+         <div className="header__side">
+           <span className="header__user">{user?.username}</span>
++          <NotificationBell />
+           <LanguageToggle />
+           <ThemeToggle />
+         </div>
+```
+### `apps/client/src/app/router.tsx` — изменён
+
+```diff
+@@ -3,11 +3,18 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
+ import { RequireSession } from '@/app/guards/RequireSession';
+ import { PrivateLayout } from '@/app/layouts/PrivateLayout';
+ import { PublicLayout } from '@/app/layouts/PublicLayout';
++import { AdminPage } from '@/pages/admin';
+ import { ConfirmEmailPage } from '@/pages/confirm-email';
+ import { ForgotPasswordPage } from '@/pages/forgot-password';
++import { FriendsPage } from '@/pages/friends';
++import { HistoryPage } from '@/pages/history';
++import { HistoryDetailPage } from '@/pages/history-detail';
+ import { HomePage } from '@/pages/home';
+ import { LoginPage } from '@/pages/login';
++import { NotificationsPage } from '@/pages/notifications';
+ import { PrivacyPage } from '@/pages/privacy';
++import { ProfilePage } from '@/pages/profile';
++import { PublicProfilePage } from '@/pages/profile-public';
+ import { RegisterPage } from '@/pages/register';
+ import { ResetPasswordPage } from '@/pages/reset-password';
+ import { RoomPage } from '@/pages/room';
+@@ -34,6 +41,13 @@ export const router = createBrowserRouter([
+           { path: '/', element: <HomePage /> },
+           { path: '/room', element: <RoomPage /> },
+           { path: '/room/:id', element: <RoomDetailPage /> },
++          { path: '/history', element: <HistoryPage /> },
++          { path: '/history/:id', element: <HistoryDetailPage /> },
++          { path: '/friends', element: <FriendsPage /> },
++          { path: '/profile', element: <ProfilePage /> },
++          { path: '/profiles/:id', element: <PublicProfilePage /> },
++          { path: '/admin', element: <AdminPage /> },
++          { path: '/notifications', element: <NotificationsPage /> },
+         ],
+       },
+     ],
+```
+### `apps/client/src/entities/notification/api/notifications.ts` — новый файл
+
+```diff
+@@ -0,0 +1,40 @@
++import type {
++  NotificationDto,
++  NotificationPageDto,
++  NotificationSettingsDto,
++} from '@chess/shared';
++
++import { apiRequest } from '@/shared/api';
++
++export function getNotifications(page = 1): Promise<NotificationPageDto> {
++  return apiRequest<NotificationPageDto>(`/notifications?page=${page}`);
++}
++
++export function getUnreadCount(): Promise<{ count: number }> {
++  return apiRequest<{ count: number }>('/notifications/unread-count');
++}
++
++export function markRead(id: string): Promise<NotificationDto> {
++  return apiRequest<NotificationDto>(`/notifications/${id}/read`, { method: 'POST' });
++}
++
++export function markAllRead(): Promise<void> {
++  return apiRequest<void>('/notifications/read-all', { method: 'POST' });
++}
++
++export function removeNotification(id: string): Promise<void> {
++  return apiRequest<void>(`/notifications/${id}`, { method: 'DELETE' });
++}
++
++export function getNotificationSettings(): Promise<NotificationSettingsDto> {
++  return apiRequest<NotificationSettingsDto>('/notifications/settings');
++}
++
++export function updateNotificationSettings(
++  input: Partial<NotificationSettingsDto>,
++): Promise<void> {
++  return apiRequest<void>('/notifications/settings', {
++    method: 'PATCH',
++    body: JSON.stringify(input),
++  });
++}
+```
+### `apps/client/src/entities/notification/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './api/notifications';
+```
+### `apps/client/src/features/notifications/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './ui/NotificationBell';
++export * from './ui/NotificationsPanel';
+```
+### `apps/client/src/features/notifications/model/use-notifications.ts` — новый файл
+
+```diff
+@@ -0,0 +1,48 @@
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++
++import {
++  getNotifications,
++  getNotificationSettings,
++  getUnreadCount,
++  markAllRead,
++  markRead,
++  removeNotification,
++  updateNotificationSettings,
++} from '@/entities/notification';
++
++const REFRESH_MS = 15_000;
++
++export function useNotifications(page = 1) {
++  return useQuery({
++    queryKey: ['notifications', page],
++    queryFn: () => getNotifications(page),
++    refetchInterval: REFRESH_MS,
++  });
++}
++
++export function useUnreadCount() {
++  return useQuery({
++    queryKey: ['notifications', 'unread'],
++    queryFn: getUnreadCount,
++    refetchInterval: REFRESH_MS,
++  });
++}
++
++export function useNotificationSettings() {
++  return useQuery({
++    queryKey: ['notifications', 'settings'],
++    queryFn: getNotificationSettings,
++  });
++}
++
++export function useNotificationActions() {
++  const queryClient = useQueryClient();
++  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['notifications'] });
++
++  return {
++    read: useMutation({ mutationFn: markRead, onSuccess: invalidate }),
++    readAll: useMutation({ mutationFn: markAllRead, onSuccess: invalidate }),
++    remove: useMutation({ mutationFn: removeNotification, onSuccess: invalidate }),
++    settings: useMutation({ mutationFn: updateNotificationSettings, onSuccess: invalidate }),
++  };
++}
+```
+### `apps/client/src/features/notifications/ui/NotificationBell.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,16 @@
++import { Link } from 'react-router-dom';
++
++import { useUnreadCount } from '@/features/notifications/model/use-notifications';
++import { ru } from '@/shared/i18n';
++
++export function NotificationBell() {
++  const { data } = useUnreadCount();
++  const count = data?.count ?? 0;
++
++  return (
++    <Link className="notification-bell" to="/notifications">
++      {ru.notifications.title}
++      {count > 0 && <span className="badge">{count}</span>}
++    </Link>
++  );
++}
+```
+### `apps/client/src/features/notifications/ui/NotificationsPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,87 @@
++import type { NotificationSettingsDto, NotificationType } from '@chess/shared';
++
++import {
++  useNotificationActions,
++  useNotifications,
++  useNotificationSettings,
++} from '@/features/notifications/model/use-notifications';
++import { ru } from '@/shared/i18n';
++
++const TYPES: NotificationType[] = [
++  'friend_request',
++  'friend_accept',
++  'game_start',
++  'draw',
++  'takeback',
++  'rematch',
++  'admin',
++];
++
++export function NotificationsPanel() {
++  const { data, isLoading } = useNotifications();
++  const settings = useNotificationSettings();
++  const actions = useNotificationActions();
++
++  return (
++    <div className="notifications">
++      <section className="panel">
++        <div className="match-panel__head">
++          <h2 className="panel__title">{ru.notifications.title}</h2>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={actions.readAll.isPending}
++            onClick={() => actions.readAll.mutate()}
++          >
++            {ru.notifications.readAll}
++          </button>
++        </div>
++        {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++        {data?.items.length === 0 && <p className="room-hint">{ru.notifications.empty}</p>}
++        {data?.items.map((item) => (
++          <div className={`notification${item.read ? '' : ' notification--unread'}`} key={item.id}>
++            <div>
++              <strong>{ru.notifications.types[item.type]}</strong>
++              <p>{item.body}</p>
++              <span className="sessions__date">{item.createdAt.slice(0, 16).replace('T', ' ')}</span>
++            </div>
++            <div className="actions">
++              {!item.read && (
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.read.mutate(item.id)}
++                >
++                  {ru.notifications.read}
++                </button>
++              )}
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => actions.remove.mutate(item.id)}
++              >
++                {ru.notifications.remove}
++              </button>
++            </div>
++          </div>
++        ))}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.notifications.settings}</h2>
++        {TYPES.map((type) => (
++          <label className="checkbox" key={type}>
++            <input
++              type="checkbox"
++              checked={settings.data?.[type] ?? true}
++              onChange={(event) =>
++                actions.settings.mutate({ [type]: event.target.checked } as Partial<NotificationSettingsDto>)
++              }
++            />
++            {ru.notifications.types[type]}
++          </label>
++        ))}
++      </section>
++    </div>
++  );
++}
+```
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -749,6 +749,163 @@ select {
+   }
+ }
+ 
++.filter-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
++  gap: 12px;
++}
++
++.filter-form .actions {
++  grid-column: 1 / -1;
++  flex-direction: row;
++}
++
++.history-list,
++.friend-list {
++  display: grid;
++  gap: 8px;
++}
++
++.history-item,
++.friend-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 12px;
++  padding: 12px 16px;
++  color: var(--text);
++  text-decoration: none;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.history-item:hover {
++  border-color: var(--accent);
++  text-decoration: none;
++}
++
++.history-item__date {
++  min-width: 96px;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.history-item__result {
++  font-weight: 600;
++}
++
++.history-item__meta {
++  margin-left: auto;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.history-page {
++  align-self: center;
++  font-variant-numeric: tabular-nums;
++}
++
++.history-import {
++  min-height: 120px;
++  resize: vertical;
++  font-family: ui-monospace, 'SFMono-Regular', monospace;
++  font-size: 0.85rem;
++}
++
++.friend-row__name {
++  font-weight: 600;
++}
++
++.friend-row__status {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-row__status--on {
++  color: var(--success);
++}
++
++.profile-layout {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  gap: 24px;
++}
++
++.profile-card {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.profile-categories {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.moves button {
++  padding: 2px 6px;
++  font: inherit;
++  color: inherit;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.moves button:hover,
++.moves button.moves__active {
++  color: var(--primary-text);
++  background: var(--primary);
++}
++
++.admin,
++.notifications {
++  display: grid;
++  gap: 16px;
++}
++
++.notification {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 12px 16px;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.notification--unread {
++  border-color: var(--accent);
++  background: var(--accent-soft);
++}
++
++.notification p {
++  margin: 4px 0;
++}
++
++.notification-bell {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-weight: 600;
++  color: var(--text);
++  text-decoration: none;
++}
++
++@media (max-width: 900px) {
++  .profile-layout {
++    grid-template-columns: 1fr;
++  }
++}
++
+ @media (max-width: 520px) {
+   .header {
+     padding: 12px 16px;
+```
+### `apps/client/src/pages/home/ui/HomePage.tsx` — изменён
+
+```diff
+@@ -30,6 +30,23 @@ export function HomePage() {
+           <Link className="button" to="/room">
+             {ru.home.play}
+           </Link>
++          <Link className="button button--ghost" to="/history">
++            {ru.home.history}
++          </Link>
++          <Link className="button button--ghost" to="/friends">
++            {ru.home.friends}
++          </Link>
++          <Link className="button button--ghost" to="/profile">
++            {ru.home.profile}
++          </Link>
++          <Link className="button button--ghost" to="/notifications">
++            {ru.home.notifications}
++          </Link>
++          {user.role === 'admin' && (
++            <Link className="button button--ghost" to="/admin">
++              {ru.home.admin}
++            </Link>
++          )}
+           <LogoutButton />
+           <LogoutAllButton />
+         </div>
+```
+### `apps/client/src/pages/notifications/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { NotificationsPage } from './ui/NotificationsPage';
+```
+### `apps/client/src/pages/notifications/ui/NotificationsPage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++import { NotificationsPanel } from '@/features/notifications';
++import { ru } from '@/shared/i18n';
++
++export function NotificationsPage() {
++  return (
++    <div className="page page--wide">
++      <h1 className="page-title">{ru.notifications.title}</h1>
++      <NotificationsPanel />
++    </div>
++  );
++}
+```
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -69,6 +69,11 @@ export const en = {
+     logout: 'Sign out',
+     logoutAll: 'Sign out everywhere',
+     play: 'Play',
++    history: 'History',
++    friends: 'Friends',
++    profile: 'Profile',
++    admin: 'Administration',
++    notifications: 'Notifications',
+   },
+   sessions: {
+     title: 'Active sessions',
+@@ -135,7 +140,6 @@ export const en = {
+       timeout: 'Time out',
+       draw_agreement: 'Draw by agreement',
+       aborted: 'Game aborted',
+-      abandonment: 'Player left',
+       administrative: 'Administrative decision',
+       stalemate: 'Stalemate',
+       repetition: 'Threefold repetition',
+@@ -143,6 +147,109 @@ export const en = {
+       insufficient_material: 'Insufficient material',
+     },
+   },
++  history: {
++    title: 'Game history',
++    all: 'All',
++    result: 'Result',
++    win: 'Win',
++    loss: 'Loss',
++    draw: 'Draw',
++    category: 'Category',
++    color: 'Color',
++    opponent: 'Opponent',
++    from: 'From',
++    to: 'To',
++    apply: 'Apply',
++    reset: 'Reset',
++    exportAll: 'Export all to PGN',
++    exportOne: 'Export game to PGN',
++    importTitle: 'Import PGN',
++    importHint: 'Paste PGN or choose a file',
++    import: 'Import',
++    importedCount: 'Games imported',
++    imported: 'Import',
++    empty: 'No games',
++    prev: 'Previous',
++    next: 'Next',
++    back: 'Back to history',
++    start: 'Start',
++    backMove: 'Previous move',
++    nextMove: 'Next move',
++    play: 'Play',
++    pause: 'Pause',
++    viewer: 'Game viewer',
++    plies: 'plies',
++  },
++  friends: {
++    title: 'Friends',
++    list: 'My friends',
++    search: 'Find players',
++    requests: 'Requests',
++    add: 'Add friend',
++    accept: 'Accept',
++    decline: 'Decline',
++    cancel: 'Cancel',
++    remove: 'Remove friend',
++    block: 'Block',
++    games: 'Games',
++    friendGames: 'Friend games',
++    empty: 'Nobody here',
++    online: 'Online',
++    offline: 'Offline',
++    incoming: 'Incoming',
++    outgoing: 'Outgoing',
++  },
++  profile: {
++    title: 'My profile',
++    public: 'Player profile',
++    country: 'Country',
++    games: 'Games',
++    wins: 'Wins',
++    losses: 'Losses',
++    draws: 'Draws',
++    edit: 'Edit profile',
++    save: 'Save',
++    saved: 'Saved',
++    notFound: 'Profile not found',
++  },
++  admin: {
++    title: 'Administration',
++    forbidden: 'Administrator role required',
++    users: 'Users',
++    reason: 'Reason',
++    active: 'Active',
++    blocked: 'Blocked',
++    block: 'Block',
++    unblock: 'Unblock',
++    logout: 'Revoke sessions',
++    settings: 'System settings',
++    settingKeys: {
++      maxObservers: 'Max observers',
++      roomTtlMinutes: 'Room TTL, min',
++      notificationRetentionDays: 'Notification retention, days',
++      mailDailyLimit: 'Mails per day',
++    },
++    stats: 'Statistics',
++    registrations: 'Registrations',
++    audit: 'Audit log',
++  },
++  notifications: {
++    title: 'Notifications',
++    empty: 'No notifications yet',
++    read: 'Mark read',
++    readAll: 'Read all',
++    remove: 'Delete',
++    settings: 'Notification settings',
++    types: {
++      friend_request: 'Friend request',
++      friend_accept: 'Friend request accepted',
++      game_start: 'Game started',
++      draw: 'Draw offer',
++      takeback: 'Takeback request',
++      rematch: 'Rematch',
++      admin: 'Administrator',
++    },
++  },
+   privacy: {
+     title: 'Privacy policy',
+     updated: 'Version of November 13, 2026',
+```
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -67,6 +67,11 @@ export const ru = {
+     logout: 'Выйти',
+     logoutAll: 'Выйти везде',
+     play: 'Играть',
++    history: 'История',
++    friends: 'Друзья',
++    profile: 'Профиль',
++    admin: 'Админка',
++    notifications: 'Уведомления',
+   },
+   sessions: {
+     title: 'Активные сессии',
+@@ -133,7 +138,6 @@ export const ru = {
+       timeout: 'Просрочка времени',
+       draw_agreement: 'Ничья по соглашению',
+       aborted: 'Партия отменена',
+-      abandonment: 'Уход игрока',
+       administrative: 'Решение администрации',
+       stalemate: 'Пат',
+       repetition: 'Троекратное повторение',
+@@ -141,6 +145,109 @@ export const ru = {
+       insufficient_material: 'Недостаточно материала',
+     },
+   },
++  history: {
++    title: 'История партий',
++    all: 'Все',
++    result: 'Результат',
++    win: 'Победа',
++    loss: 'Поражение',
++    draw: 'Ничья',
++    category: 'Категория',
++    color: 'Цвет',
++    opponent: 'Соперник',
++    from: 'С',
++    to: 'По',
++    apply: 'Применить',
++    reset: 'Сбросить',
++    exportAll: 'Экспорт всех в PGN',
++    exportOne: 'Экспорт партии в PGN',
++    importTitle: 'Импорт PGN',
++    importHint: 'Вставьте PGN или выберите файл',
++    import: 'Импортировать',
++    importedCount: 'Импортировано партий',
++    imported: 'Импорт',
++    empty: 'Партий нет',
++    prev: 'Назад',
++    next: 'Вперёд',
++    back: 'К истории',
++    start: 'В начало',
++    backMove: 'Предыдущий ход',
++    nextMove: 'Следующий ход',
++    play: 'Проиграть',
++    pause: 'Пауза',
++    viewer: 'Просмотр партии',
++    plies: 'полуходов',
++  },
++  friends: {
++    title: 'Друзья',
++    list: 'Мои друзья',
++    search: 'Поиск игроков',
++    requests: 'Заявки',
++    add: 'Добавить в друзья',
++    accept: 'Принять',
++    decline: 'Отклонить',
++    cancel: 'Отменить',
++    remove: 'Удалить из друзей',
++    block: 'Заблокировать',
++    games: 'Партии',
++    friendGames: 'Партии друга',
++    empty: 'Никого нет',
++    online: 'В сети',
++    offline: 'Не в сети',
++    incoming: 'Входящие',
++    outgoing: 'Исходящие',
++  },
++  profile: {
++    title: 'Мой профиль',
++    public: 'Профиль игрока',
++    country: 'Страна',
++    games: 'Партий',
++    wins: 'Побед',
++    losses: 'Поражений',
++    draws: 'Ничьих',
++    edit: 'Изменить профиль',
++    save: 'Сохранить',
++    saved: 'Сохранено',
++    notFound: 'Профиль не найден',
++  },
++  admin: {
++    title: 'Администрирование',
++    forbidden: 'Раздел доступен только администратору',
++    users: 'Учётные записи',
++    reason: 'Причина',
++    active: 'Активна',
++    blocked: 'Заблокирована',
++    block: 'Заблокировать',
++    unblock: 'Разблокировать',
++    logout: 'Завершить сессии',
++    settings: 'Системные настройки',
++    settingKeys: {
++      maxObservers: 'Максимум наблюдателей',
++      roomTtlMinutes: 'Срок комнаты, мин',
++      notificationRetentionDays: 'Хранение уведомлений, сут',
++      mailDailyLimit: 'Писем в сутки',
++    },
++    stats: 'Статистика',
++    registrations: 'Регистраций',
++    audit: 'Журнал аудита',
++  },
++  notifications: {
++    title: 'Уведомления',
++    empty: 'Уведомлений пока нет',
++    read: 'Прочитать',
++    readAll: 'Прочитать все',
++    remove: 'Удалить',
++    settings: 'Настройки уведомлений',
++    types: {
++      friend_request: 'Заявка в друзья',
++      friend_accept: 'Заявка принята',
++      game_start: 'Начало партии',
++      draw: 'Предложение ничьи',
++      takeback: 'Запрос отмены хода',
++      rematch: 'Реванш',
++      admin: 'Администратор',
++    },
++  },
+   privacy: {
+     title: 'Политика конфиденциальности',
+     updated: 'Редакция от 13 ноября 2026 года',
+```
+### `apps/server/prisma/migrations/20261129150000_notifications/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++-- Уведомления: лента и настройки по типам
++CREATE TABLE "notifications" (
++  "id" TEXT NOT NULL,
++  "user_id" TEXT NOT NULL,
++  "type" TEXT NOT NULL,
++  "title" TEXT NOT NULL,
++  "body" TEXT NOT NULL,
++  "key" TEXT,
++  "read_at" TIMESTAMP(3),
++  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++
++  CONSTRAINT "notifications_pkey" PRIMARY KEY ("id")
++);
++
++CREATE UNIQUE INDEX "notifications_key_key" ON "notifications"("key");
++CREATE INDEX "notifications_user_id_created_at_idx" ON "notifications"("user_id", "created_at");
++
++CREATE TABLE "notification_settings" (
++  "user_id" TEXT NOT NULL,
++  "type" TEXT NOT NULL,
++  "enabled" BOOLEAN NOT NULL DEFAULT true,
++
++  CONSTRAINT "notification_settings_pkey" PRIMARY KEY ("user_id", "type")
++);
+```
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -17,6 +17,7 @@ model User {
+   consentAt          DateTime  @default(now()) @map("consent_at")
+   emailVerifiedAt    DateTime? @map("email_verified_at")
+   blockedReason      String?   @map("blocked_reason")
++  countryCode        String?   @map("country_code")
+   createdAt          DateTime  @default(now()) @map("created_at")
+   updatedAt          DateTime  @updatedAt @map("updated_at")
+ 
+@@ -126,3 +127,88 @@ model Game {
+   @@index([importBatchId])
+   @@map("games")
+ }
++
++model FriendRequest {
++  id           String    @id @default(uuid())
++  requesterId  String    @map("requester_id")
++  addresseeId  String    @map("addressee_id")
++  status       String    @default("pending")
++  createdAt    DateTime  @default(now()) @map("created_at")
++  respondedAt  DateTime? @map("responded_at")
++
++  @@unique([requesterId, addresseeId])
++  @@index([addresseeId])
++  @@map("friend_requests")
++}
++
++model Friendship {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  friendId  String   @map("friend_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, friendId])
++  @@index([friendId])
++  @@map("friendships")
++}
++
++model Block {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  blockedId String   @map("blocked_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, blockedId])
++  @@map("blocks")
++}
++
++model Country {
++  code    String @id
++  nameEn  String @map("name_en")
++  nameRu  String @map("name_ru")
++
++  @@map("countries")
++}
++
++model AuditLog {
++  id        String   @id @default(uuid())
++  actorId   String   @map("actor_id")
++  action    String
++  targetId  String?  @map("target_id")
++  reason    String?
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@index([createdAt])
++  @@map("audit_logs")
++}
++
++model SystemSetting {
++  key       String   @id
++  value     Int
++  updatedAt DateTime @default(now()) @map("updated_at")
++
++  @@map("system_settings")
++}
++
++model Notification {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  type      String
++  title     String
++  body      String
++  key       String?  @unique
++  readAt    DateTime? @map("read_at")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@index([userId, createdAt])
++  @@map("notifications")
++}
++
++model NotificationSetting {
++  userId  String  @map("user_id")
++  type    String
++  enabled Boolean @default(true)
++
++  @@id([userId, type])
++  @@map("notification_settings")
++}
+```
+### `apps/server/src/admin/application/admin.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,112 @@
++import type { AdminSettingsDto, AdminUserDto } from '@chess/shared';
++import { BadRequestException, ForbiddenException } from '@nestjs/common';
++
++import type { IAdminRepository } from '@/admin/domain';
++
++import { AdminService } from './admin.service';
++
++class FakeRepository implements IAdminRepository {
++  public readonly calls: string[] = [];
++  public target: AdminUserDto = {
++    id: 'target',
++    username: 'player',
++    role: 'player',
++    active: true,
++  };
++
++  public async listUsers() {
++    return { items: [this.target], total: 1 };
++  }
++
++  public async findUser() {
++    return this.target;
++  }
++
++  public async setBlocked() {
++    this.calls.push('blocked');
++  }
++
++  public async revokeSessions() {
++    this.calls.push('sessions');
++  }
++
++  public async finishActiveGame() {
++    this.calls.push('game');
++  }
++
++  public async removeRooms() {
++    this.calls.push('rooms');
++  }
++
++  public async removeFriendships() {
++    this.calls.push('friends');
++  }
++
++  public async writeAudit() {
++    this.calls.push('audit');
++  }
++
++  public async listAudit() {
++    return [];
++  }
++
++  public async getSettings(): Promise<AdminSettingsDto> {
++    return {
++      maxObservers: 20,
++      roomTtlMinutes: 30,
++      notificationRetentionDays: 30,
++      mailDailyLimit: 300,
++    };
++  }
++
++  public async setSetting() {
++    this.calls.push('setting');
++  }
++
++  public async stats() {
++    return { registrations: 1, games: 2, blocked: 0 };
++  }
++}
++
++const notifications = { notify: async () => undefined };
++
++describe('AdminService', () => {
++  it('Блокировка выполняет все побочные эффекты и пишет аудит', async () => {
++    const repository = new FakeRepository();
++    const result = await new AdminService(repository, notifications).block('admin', 'target', 'spam');
++
++    expect(result.active).toBe(false);
++    expect(repository.calls).toEqual([
++      'blocked',
++      'sessions',
++      'game',
++      'rooms',
++      'friends',
++      'audit',
++    ]);
++  });
++
++  it('Запрещает блокировать себя и админа, проверяет период статистики', async () => {
++    const repository = new FakeRepository();
++    const service = new AdminService(repository, notifications);
++
++    await expect(service.block('admin', 'admin', 'x')).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++    repository.target.role = 'admin';
++    await expect(service.block('admin', 'target', 'x')).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++    repository.target.role = 'player';
++    expect(() => service.stats(14)).toThrow(BadRequestException);
++    await expect(service.unblock('admin', 'missing', 'x')).resolves.toBeUndefined();
++  });
++
++  it('Проверяет пределы настроек', async () => {
++    const service = new AdminService(new FakeRepository(), notifications);
++    await expect(service.setSetting('maxObservers', 51)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++    await expect(service.setSetting('roomTtlMinutes', 30)).resolves.toBeUndefined();
++  });
++});
+```
+### `apps/server/src/admin/application/admin.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,121 @@
++import type {
++  AdminSettingsDto,
++  AdminStatsDto,
++  AdminUserDto,
++  AuditLogDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ForbiddenException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import { AdminUserFilter, IAdminRepository } from '@/admin/domain';
++import { type INotificationClient,NOTIFICATION_CLIENT } from '@/notifications/application';
++
++import { ADMIN_REPOSITORY } from './constants';
++
++const SETTING_LIMITS: Record<keyof AdminSettingsDto, [number, number]> = {
++  maxObservers: [0, 50],
++  roomTtlMinutes: [5, 240],
++  notificationRetentionDays: [30, 365],
++  mailDailyLimit: [10, 1000],
++};
++
++@Injectable()
++export class AdminService {
++  constructor(
++    @Inject(ADMIN_REPOSITORY)
++    private readonly repository: IAdminRepository,
++    @Inject(NOTIFICATION_CLIENT)
++    private readonly notifications: INotificationClient,
++  ) {}
++
++  public async listUsers(
++    filter: AdminUserFilter,
++  ): Promise<{ items: AdminUserDto[]; total: number; page: number; pages: number }> {
++    const { items, total } = await this.repository.listUsers(filter);
++    return {
++      items,
++      total,
++      page: filter.page,
++      pages: Math.max(1, Math.ceil(total / filter.limit)),
++    };
++  }
++
++  public async block(
++    actorId: string,
++    targetId: string,
++    reason: string,
++  ): Promise<AdminUserDto> {
++    const target = await this.findTarget(actorId, targetId);
++    const at = new Date();
++    await this.repository.setBlocked(targetId, reason, at);
++    await this.repository.revokeSessions(targetId, at);
++    await this.repository.finishActiveGame(targetId, at);
++    await this.repository.removeRooms(targetId);
++    await this.repository.removeFriendships(targetId);
++    await this.repository.writeAudit(actorId, 'block', targetId, reason);
++    await this.notifications.notify(
++      targetId,
++      'admin',
++      'Учётная запись заблокирована',
++      reason,
++      `admin:block:${targetId}:${at.getTime()}`,
++    );
++    return { ...target, blockedReason: reason, active: false };
++  }
++
++  public async unblock(actorId: string, targetId: string, reason: string): Promise<void> {
++    await this.findTarget(actorId, targetId);
++    const at = new Date();
++    await this.repository.setBlocked(targetId, null, at);
++    await this.repository.writeAudit(actorId, 'unblock', targetId, reason);
++    await this.notifications.notify(
++      targetId,
++      'admin',
++      'Учётная запись разблокирована',
++      reason,
++      `admin:unblock:${targetId}:${at.getTime()}`,
++    );
++  }
++
++  public async logout(actorId: string, targetId: string, reason: string): Promise<void> {
++    await this.findTarget(actorId, targetId);
++    await this.repository.revokeSessions(targetId, new Date());
++    await this.repository.writeAudit(actorId, 'logout', targetId, reason);
++  }
++
++  public async listAudit(page: number, limit: number): Promise<AuditLogDto[]> {
++    return this.repository.listAudit(page, limit);
++  }
++
++  public getSettings(): Promise<AdminSettingsDto> {
++    return this.repository.getSettings();
++  }
++
++  public async setSetting(key: keyof AdminSettingsDto, value: number): Promise<void> {
++    const [min, max] = SETTING_LIMITS[key];
++    if (!Number.isInteger(value) || value < min || value > max) {
++      throw new BadRequestException(`Setting ${key} must be between ${min} and ${max}`);
++    }
++    await this.repository.setSetting(key, value);
++  }
++
++  public stats(days: number): Promise<AdminStatsDto> {
++    if (![7, 30, 90].includes(days)) {
++      throw new BadRequestException('days must be 7, 30 or 90');
++    }
++    return this.repository.stats(days);
++  }
++
++  private async findTarget(actorId: string, targetId: string): Promise<AdminUserDto> {
++    if (actorId === targetId) throw new ForbiddenException('Cannot block yourself');
++    const target = await this.repository.findUser(targetId);
++    if (!target) throw new NotFoundException('User not found');
++    if (target.role === 'admin') throw new ForbiddenException('Cannot block an administrator');
++    return target;
++  }
++}
+```
+### `apps/server/src/app.module.ts` — изменён
+
+```diff
+@@ -2,11 +2,15 @@ import { Module } from '@nestjs/common';
+ import { ConfigModule } from '@nestjs/config';
+ import { ScheduleModule } from '@nestjs/schedule';
+ 
++import { AdminModule } from '@/admin';
+ import { AppController } from '@/app.controller';
+ import { AppService } from '@/app.service';
+ import { AuthModule } from '@/auth';
++import { FriendsModule } from '@/friends';
+ import { GameModule } from '@/game';
+ import { HistoryModule } from '@/history';
++import { NotificationsModule } from '@/notifications';
++import { ProfileModule } from '@/profile';
+ import { RoomModule } from '@/room';
+ import { appConfig } from '@/shared/config';
+ import { SharedModule } from '@/shared/shared.module';
+@@ -23,6 +27,10 @@ import { SharedModule } from '@/shared/shared.module';
+     GameModule,
+     RoomModule,
+     HistoryModule,
++    FriendsModule,
++    ProfileModule,
++    AdminModule,
++    NotificationsModule,
+   ],
+   controllers: [AppController],
+   providers: [AppService],
+```
+### `apps/server/src/friends/application/friend.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,197 @@
++import {
++  BadRequestException,
++  ConflictException,
++  NotFoundException,
++} from '@nestjs/common';
++
++import { FriendRequest, IFriendRepository, RequestDirection } from '@/friends/domain';
++
++import { FriendService } from './friend.service';
++import type { IHistoryClient } from './history-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++class FakeRepository implements IFriendRepository {
++  public readonly requests: FriendRequest[] = [];
++  public readonly friendships = new Set<string>();
++  public readonly blocks = new Set<string>();
++
++  private pair(a: string, b: string): string {
++    return `${a}:${b}`;
++  }
++
++  public async findRequestById(id: string): Promise<FriendRequest | null> {
++    return this.requests.find((request) => request.id === id) ?? null;
++  }
++
++  public async findRequestBetween(
++    requesterId: string,
++    addresseeId: string,
++  ): Promise<FriendRequest | null> {
++    return (
++      this.requests.find(
++        (request) =>
++          request.requesterId === requesterId && request.addresseeId === addresseeId,
++      ) ?? null
++    );
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequest[]> {
++    return this.requests.filter((request) =>
++      direction === 'incoming'
++        ? request.addresseeId === userId
++        : request.requesterId === userId,
++    );
++  }
++
++  public async countOutgoing(userId: string): Promise<number> {
++    return this.requests.filter(
++      (request) => request.requesterId === userId && request.status === 'pending',
++    ).length;
++  }
++
++  public async saveRequest(request: FriendRequest): Promise<void> {
++    const index = this.requests.findIndex((item) => item.id === request.id);
++    if (index < 0) this.requests.push(request);
++    else this.requests[index] = request;
++  }
++
++  public async areFriends(userId: string, friendId: string): Promise<boolean> {
++    return this.friendships.has(this.pair(userId, friendId));
++  }
++
++  public async listFriendIds(userId: string): Promise<string[]> {
++    return [...this.friendships]
++      .filter((key) => key.startsWith(`${userId}:`))
++      .map((key) => key.split(':')[1]);
++  }
++
++  public async addFriendship(userId: string, friendId: string): Promise<void> {
++    this.friendships.add(this.pair(userId, friendId));
++  }
++
++  public async removeFriendship(userId: string, friendId: string): Promise<void> {
++    this.friendships.delete(this.pair(userId, friendId));
++  }
++
++  public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {
++    this.requests.splice(
++      0,
++      this.requests.length,
++      ...this.requests.filter(
++        (request) =>
++          !(
++            (request.requesterId === userId && request.addresseeId === otherId) ||
++            (request.requesterId === otherId && request.addresseeId === userId)
++          ),
++      ),
++    );
++  }
++
++  public async isBlocked(userId: string, blockedId: string): Promise<boolean> {
++    return this.blocks.has(this.pair(userId, blockedId));
++  }
++
++  public async listBlockedIds(userId: string): Promise<string[]> {
++    return [...this.blocks]
++      .filter((key) => key.startsWith(`${userId}:`))
++      .map((key) => key.split(':')[1]);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    this.blocks.add(this.pair(userId, blockedId));
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    this.blocks.delete(this.pair(userId, blockedId));
++  }
++}
++
++const users: IUserDirectory = {
++  search: async (prefix, limit, excludeIds) =>
++    [
++      { id: 'u2', username: 'alice', online: true },
++      { id: 'u3', username: 'alicia', online: false },
++    ].filter((entry) => !excludeIds.includes(entry.id) && entry.username.startsWith(prefix))
++      .slice(0, limit),
++  displayNames: async (ids) => Object.fromEntries(ids.map((id) => [id, `name-${id}`])),
++  onlineByIds: async (ids) => Object.fromEntries(ids.map((id) => [id, true])),
++  isVisible: async () => true,
++};
++
++const history: IHistoryClient = {
++  listWithOpponent: async () => [],
++};
++
++const notifications = {
++  notify: async () => undefined,
++};
++
++describe('FriendService', () => {
++  it('Отправляет заявку и запрещает дубль', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, notifications);
++
++    const request = await service.sendRequest('u1', 'u2');
++    expect(request.status).toBe('pending');
++    expect(request.requesterName).toBe('name-u1');
++    await expect(service.sendRequest('u1', 'u2')).rejects.toBeInstanceOf(ConflictException);
++  });
++
++  it('Запрещает заявку самому себе', async () => {
++    const service = new FriendService(new FakeRepository(), users, history, notifications);
++    await expect(service.sendRequest('u1', 'u1')).rejects.toBeInstanceOf(BadRequestException);
++  });
++
++  it('Принятие создаёт дружбу в обе стороны', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, notifications);
++    const request = await service.sendRequest('u1', 'u2');
++
++    await expect(service.acceptRequest('u1', request.id)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++    await service.acceptRequest('u2', request.id);
++
++    expect(await repository.areFriends('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u2', 'u1')).toBe(true);
++    expect(repository.requests).toHaveLength(0);
++  });
++
++  it('Удаление друга и блокировка снимают дружбу', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, notifications);
++    const request = await service.sendRequest('u1', 'u2');
++    await service.acceptRequest('u2', request.id);
++
++    await service.removeFriend('u1', 'u2');
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++
++    await repository.addFriendship('u1', 'u2');
++    await service.block('u1', 'u2');
++    expect(await repository.isBlocked('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++    await service.unblock('u1', 'u2');
++    expect(await repository.isBlocked('u1', 'u2')).toBe(false);
++  });
++
++  it('Проверяет длину поиска и excludes себя', async () => {
++    const service = new FriendService(new FakeRepository(), users, history, notifications);
++    await expect(service.search('u1', 'a')).rejects.toBeInstanceOf(BadRequestException);
++
++    const result = await service.search('u1', 'al');
++    expect(result.items.map((item) => item.id)).toEqual(['u2', 'u3']);
++    expect(result.items[0].online).toBe(true);
++  });
++
++  it('Отдаёт партии друга и закрывает чужой доступ', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history, notifications);
++    await expect(service.friendGames('u1', 'u2')).rejects.toBeInstanceOf(NotFoundException);
++
++    await repository.addFriendship('u1', 'u2');
++    await expect(service.friendGames('u1', 'u2')).resolves.toEqual([]);
++  });
++});
+```
+### `apps/server/src/friends/application/friend.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,208 @@
++import { randomUUID } from 'node:crypto';
++
++import type {
++  FriendListDto,
++  FriendRequestDto,
++  GameHistoryItemDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ConflictException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import { FriendRequest, IFriendRepository, RequestDirection } from '@/friends/domain';
++import { type INotificationClient,NOTIFICATION_CLIENT } from '@/notifications/application';
++
++import { FRIEND_REPOSITORY, HISTORY_CLIENT, USER_DIRECTORY } from './constants';
++import type { IHistoryClient } from './history-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++const MAX_OUTGOING = 50;
++const SEARCH_MIN_LENGTH = 2;
++const SEARCH_LIMIT = 20;
++
++@Injectable()
++export class FriendService {
++  constructor(
++    @Inject(FRIEND_REPOSITORY)
++    private readonly repository: IFriendRepository,
++    @Inject(USER_DIRECTORY)
++    private readonly users: IUserDirectory,
++    @Inject(HISTORY_CLIENT)
++    private readonly history: IHistoryClient,
++    @Inject(NOTIFICATION_CLIENT)
++    private readonly notifications: INotificationClient,
++  ) {}
++
++  public async search(userId: string, query: string): Promise<FriendListDto> {
++    if (query.trim().length < SEARCH_MIN_LENGTH) {
++      throw new BadRequestException('Search query must contain at least 2 characters');
++    }
++    const blocked = await this.repository.listBlockedIds(userId);
++    const entries = await this.users.search(query.trim(), SEARCH_LIMIT, [userId, ...blocked]);
++    return { items: entries.map((entry) => ({ ...entry })) };
++  }
++
++  public async listFriends(userId: string): Promise<FriendListDto> {
++    const ids = await this.repository.listFriendIds(userId);
++    const names = await this.users.displayNames(ids);
++    const online = await this.users.onlineByIds(ids);
++    return {
++      items: ids.map((id) => ({
++        id,
++        username: names[id] ?? id,
++        online: online[id] ?? false,
++      })),
++    };
++  }
++
++  public async sendRequest(userId: string, addresseeId: string): Promise<FriendRequestDto> {
++    if (userId === addresseeId) {
++      throw new BadRequestException('Cannot send a friend request to yourself');
++    }
++    if (!(await this.users.isVisible(addresseeId))) {
++      throw new NotFoundException('User not found');
++    }
++    if (await this.repository.isBlocked(userId, addresseeId)) {
++      throw new ConflictException('User is blocked');
++    }
++    if (await this.repository.isBlocked(addresseeId, userId)) {
++      throw new ConflictException('User has blocked you');
++    }
++    if (await this.repository.areFriends(userId, addresseeId)) {
++      throw new ConflictException('Already friends');
++    }
++    if (await this.repository.findRequestBetween(userId, addresseeId)) {
++      throw new ConflictException('Friend request already exists');
++    }
++    if ((await this.repository.countOutgoing(userId)) >= MAX_OUTGOING) {
++      throw new ConflictException('Too many outgoing friend requests');
++    }
++
++    const request = this.runDomain(() =>
++      FriendRequest.create(randomUUID(), userId, addresseeId),
++    );
++    await this.repository.saveRequest(request);
++    const names = await this.users.displayNames([userId, addresseeId]);
++    await this.notifications.notify(
++      addresseeId,
++      'friend_request',
++      'Заявка в друзья',
++      `${names[userId] ?? userId} хочет добавить вас в друзья`,
++      `friend:${userId}:${addresseeId}`,
++    );
++    return this.toDto([request], names)[0];
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequestDto[]> {
++    const requests = await this.repository.listRequests(userId, direction);
++    const ids = requests.flatMap((request) => [request.requesterId, request.addresseeId]);
++    return this.toDto(requests, await this.users.displayNames(ids));
++  }
++
++  public async acceptRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.accept(userId));
++    await this.repository.saveRequest(request);
++    await this.repository.removeRequestsBetween(userId, request.requesterId);
++    await this.repository.addFriendship(userId, request.requesterId);
++    await this.repository.addFriendship(request.requesterId, userId);
++    const names = await this.users.displayNames([request.requesterId, userId]);
++    await this.notifications.notify(
++      request.requesterId,
++      'friend_accept',
++      'Заявка принята',
++      `${names[userId] ?? userId} принял вашу заявку в друзья`,
++      `friend-accept:${request.id}`,
++    );
++    return this.toDto([request], names)[0];
++  }
++
++  public async declineRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.decline(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([request.requesterId, userId]))[0];
++  }
++
++  public async cancelRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.cancel(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([userId, request.addresseeId]))[0];
++  }
++
++  public async removeFriend(userId: string, friendId: string): Promise<void> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    await this.repository.removeFriendship(userId, friendId);
++    await this.repository.removeFriendship(friendId, userId);
++    await this.repository.removeRequestsBetween(userId, friendId);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    if (userId === blockedId) throw new BadRequestException('Cannot block yourself');
++    if (!(await this.users.isVisible(blockedId))) throw new NotFoundException('User not found');
++
++    await this.repository.removeFriendship(userId, blockedId);
++    await this.repository.removeFriendship(blockedId, userId);
++    await this.repository.removeRequestsBetween(userId, blockedId);
++    await this.repository.block(userId, blockedId);
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    await this.repository.unblock(userId, blockedId);
++  }
++
++  public async areFriends(userId: string, otherId: string): Promise<boolean> {
++    return this.repository.areFriends(userId, otherId);
++  }
++
++  public async friendGames(
++    userId: string,
++    friendId: string,
++  ): Promise<GameHistoryItemDto[]> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    return this.history.listWithOpponent(userId, friendId);
++  }
++
++  private async findRequest(id: string): Promise<FriendRequest> {
++    const request = await this.repository.findRequestById(id);
++    if (!request) throw new NotFoundException('Friend request not found');
++    return request;
++  }
++
++  private runDomain<T>(action: () => T): T {
++    try {
++      return action();
++    } catch (error) {
++      throw new BadRequestException(
++        error instanceof Error ? error.message : 'Invalid friend action',
++      );
++    }
++  }
++
++  private toDto(
++    requests: FriendRequest[],
++    names: Record<string, string>,
++  ): FriendRequestDto[] {
++    return requests.map((request) => ({
++      id: request.id,
++      requesterId: request.requesterId,
++      addresseeId: request.addresseeId,
++      status: request.status,
++      createdAt: request.createdAt.toISOString(),
++      requesterName: names[request.requesterId],
++      addresseeName: names[request.addresseeId],
++    }));
++  }
++}
+```
+### `apps/server/src/game/application/game.service.ts` — изменён
+
+```diff
+@@ -1,7 +1,6 @@
+ import { ChessMoveDto, Color, DrawReason } from '@chess/shared';
+ import {
+   BadRequestException,
+-  ConflictException,
+   ForbiddenException,
+   Inject,
+   Injectable,
+@@ -21,13 +20,10 @@ import {
+   MoveOutcome,
+   Player,
+ } from '@/game/domain';
+-import { ABANDONMENT_MS } from '@/game/domain/constants';
+-import { EVENT_BUS, IEventBus, REDIS_SERVICE } from '@/shared/application';
+-import type { RedisService } from '@/shared/infrastructure/redis.service';
++import { type INotificationClient,NOTIFICATION_CLIENT } from '@/notifications/application';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
+ 
+-import { MOVE_LOCK_TTL_MS } from './constants';
+ import { GameSnapshot, MoveTiming } from './game.types';
+-import { PresenceService } from './presence.service';
+ 
+ @Injectable()
+ export class GameService {
+@@ -36,8 +32,7 @@ export class GameService {
+     private readonly gameRepository: IGameRepository,
+     @Inject(EVENT_BUS)
+     private readonly eventBus: IEventBus,
+-    @Optional() @Inject(REDIS_SERVICE) private readonly redis?: RedisService,
+-    @Optional() private readonly presence?: PresenceService,
++    @Optional() @Inject(NOTIFICATION_CLIENT) private readonly notifications?: INotificationClient,
+   ) {}
+ 
+   public async createGame(
+@@ -76,27 +71,13 @@ export class GameService {
+     return game;
+   }
+ 
+-  public async makeMove(
++  public makeMove(
+     gameIdStr: string,
+     userId: string,
+     moveDto: ChessMoveDto,
+     timing: MoveTiming = {},
+   ): Promise<Game> {
+-    const lockKey = `game:lock:${gameIdStr}`;
+-    const acquired = this.redis
+-      ? await this.redis.setNx(lockKey, userId, MOVE_LOCK_TTL_MS)
+-      : true;
+-    if (!acquired) {
+-      throw new ConflictException('Another move is being processed');
+-    }
+-
+-    try {
+-      return await this.applyMove(gameIdStr, userId, moveDto, timing);
+-    } finally {
+-      if (this.redis) {
+-        await this.redis.del(lockKey);
+-      }
+-    }
++    return this.applyMove(gameIdStr, userId, moveDto, timing);
+   }
+ 
+   private async applyMove(
+@@ -172,34 +153,24 @@ export class GameService {
+     return this.actAsPlayer(gameIdStr, userId, (game) => game.abort());
+   }
+ 
+-  public async claimAbandonment(gameIdStr: string, userId: string): Promise<Game> {
+-    const game = await this.getGame(gameIdStr);
+-    const color = this.playerColor(game, userId);
+-    const opponentId = color === 'w' ? game.blackPlayer?.userId : game.whitePlayer.userId;
+-
+-    if (!opponentId) {
+-      throw new BadRequestException('Game has no opponent');
+-    }
+-    if (this.presence) {
+-      if (await this.presence.hasConnection(game.id, opponentId)) {
+-        throw new BadRequestException('Opponent is still connected');
+-      }
+-      if (
+-        Date.now() - (await this.presence.lastSeen(game.id, opponentId)) < ABANDONMENT_MS
+-      ) {
+-        throw new BadRequestException('Opponent has not been disconnected long enough');
+-      }
++  public async offerDraw(gameIdStr: string, userId: string): Promise<Game> {
++    const game = await this.actAsPlayer(gameIdStr, userId, (item, color) => item.offerDraw(color));
++    const opponent =
++      game.whitePlayer.userId === userId
++        ? game.blackPlayer?.userId
++        : game.whitePlayer.userId;
++    if (opponent) {
++      await this.notifications?.notify(
++        opponent,
++        'draw',
++        'Предложение ничьи',
++        'Соперник предлагает ничью',
++        `draw:${game.id}:${game.moves.length}`,
++      );
+     }
+-
+-    this.runDomain(() => game.claimAbandonment(color));
+-    await this.commit(game);
+     return game;
+   }
+ 
+-  public offerDraw(gameIdStr: string, userId: string): Promise<Game> {
+-    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.offerDraw(color));
+-  }
+-
+   public acceptDraw(gameIdStr: string, userId: string): Promise<Game> {
+     return this.actAsPlayer(gameIdStr, userId, (game, color) => game.acceptDraw(color));
+   }
+@@ -208,8 +179,24 @@ export class GameService {
+     return this.actAsPlayer(gameIdStr, userId, (game, color) => game.declineDraw(color));
+   }
+ 
+-  public requestTakeback(gameIdStr: string, userId: string): Promise<Game> {
+-    return this.actAsPlayer(gameIdStr, userId, (game, color) => game.requestTakeback(color));
++  public async requestTakeback(gameIdStr: string, userId: string): Promise<Game> {
++    const game = await this.actAsPlayer(gameIdStr, userId, (item, color) =>
++      item.requestTakeback(color),
++    );
++    const opponent =
++      game.whitePlayer.userId === userId
++        ? game.blackPlayer?.userId
++        : game.whitePlayer.userId;
++    if (opponent) {
++      await this.notifications?.notify(
++        opponent,
++        'takeback',
++        'Запрос отмены хода',
++        'Соперник просит отменить ход',
++        `takeback:${game.id}:${game.moves.length}`,
++      );
++    }
++    return game;
+   }
+ 
+   public acceptTakeback(gameIdStr: string, userId: string): Promise<Game> {
+```
+### `apps/server/src/notifications/application/constants.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export const NOTIFICATION_REPOSITORY = Symbol('NOTIFICATION_REPOSITORY');
++export const NOTIFICATION_CLIENT = Symbol('NOTIFICATION_CLIENT');
+```
+### `apps/server/src/notifications/application/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './constants';
++export * from './notification.service';
++export * from './notification-client.interface';
+```
+### `apps/server/src/notifications/application/notification-client.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++import type { NotificationType } from '@chess/shared';
++
++export interface INotificationClient {
++  notify(
++    userId: string,
++    type: NotificationType,
++    title: string,
++    body: string,
++    key?: string,
++  ): Promise<void>;
++}
+```
+### `apps/server/src/notifications/application/notification.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,102 @@
++import { ForbiddenException } from '@nestjs/common';
++
++import type {
++  INotificationRepository,
++  NotificationRecord,
++  NotificationSettingsMap,
++} from '@/notifications/domain';
++
++import { NotificationService } from './notification.service';
++
++class FakeRepository implements INotificationRepository {
++  public readonly records: NotificationRecord[] = [];
++  public settings: NotificationSettingsMap = {
++    friend_request: true,
++    friend_accept: true,
++    game_start: true,
++    draw: true,
++    takeback: true,
++    rematch: true,
++    admin: true,
++  };
++
++  public async list() {
++    return { items: [], total: 0 };
++  }
++
++  public async findById(id: string) {
++    return this.records.find((record) => record.id === id) ?? null;
++  }
++
++  public async unreadCount() {
++    return this.records.filter((record) => !record.readAt).length;
++  }
++
++  public async create(record: NotificationRecord) {
++    if (record.key && this.records.some((item) => item.key === record.key)) return;
++    this.records.push(record);
++  }
++
++  public async markRead(id: string, at: Date) {
++    const record = await this.findById(id);
++    if (record) record.readAt = at;
++  }
++
++  public async markAllRead(_userId: string, at: Date) {
++    this.records.forEach((record) => (record.readAt = at));
++  }
++
++  public async remove(id: string) {
++    const index = this.records.findIndex((record) => record.id === id);
++    if (index >= 0) this.records.splice(index, 1);
++  }
++
++  public async getSettings() {
++    return this.settings;
++  }
++
++  public async setSetting(
++    _userId: string,
++    type: keyof NotificationSettingsMap,
++    enabled: boolean,
++  ) {
++    this.settings[type] = enabled;
++  }
++
++  public async deleteOlderThan() {
++    return 0;
++  }
++}
++
++describe('NotificationService', () => {
++  it('Создаёт уведомление и не дублирует по ключу', async () => {
++    const repository = new FakeRepository();
++    const service = new NotificationService(repository);
++
++    await service.notify('u1', 'friend_request', 'Заявка', 'Текст', 'friend:u2:u1');
++    await service.notify('u1', 'friend_request', 'Заявка', 'Текст', 'friend:u2:u1');
++
++    expect(repository.records).toHaveLength(1);
++    expect(await service.unreadCount('u1')).toBe(1);
++  });
++
++  it('Не создаёт уведомление, если тип выключен', async () => {
++    const repository = new FakeRepository();
++    repository.settings.draw = false;
++    const service = new NotificationService(repository);
++
++    await service.notify('u1', 'draw', 'Ничья', 'Текст');
++
++    expect(repository.records).toHaveLength(0);
++  });
++
++  it('Не отдаёт чужое уведомление', async () => {
++    const repository = new FakeRepository();
++    const service = new NotificationService(repository);
++    await service.notify('u1', 'admin', 'Блок', 'Текст', 'admin:1');
++    const id = repository.records[0].id;
++
++    await expect(service.read('u2', id)).rejects.toBeInstanceOf(ForbiddenException);
++    await expect(service.remove('u2', id)).rejects.toBeInstanceOf(ForbiddenException);
++  });
++});
+```
+### `apps/server/src/notifications/application/notification.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,109 @@
++import { randomUUID } from 'node:crypto';
++
++import type {
++  NotificationDto,
++  NotificationPageDto,
++  NotificationSettingsDto,
++  NotificationType,
++} from '@chess/shared';
++import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
++import { Cron } from '@nestjs/schedule';
++
++import { INotificationRepository, NotificationRecord } from '@/notifications/domain';
++
++import { NOTIFICATION_REPOSITORY } from './constants';
++
++export const NOTIFICATION_TYPES: NotificationType[] = [
++  'friend_request',
++  'friend_accept',
++  'game_start',
++  'draw',
++  'takeback',
++  'rematch',
++  'admin',
++];
++
++@Injectable()
++export class NotificationService {
++  constructor(
++    @Inject(NOTIFICATION_REPOSITORY)
++    private readonly repository: INotificationRepository,
++  ) {}
++
++  public async list(userId: string, page: number): Promise<NotificationPageDto> {
++    return this.repository.list(userId, page, 20);
++  }
++
++  public unreadCount(userId: string): Promise<number> {
++    return this.repository.unreadCount(userId);
++  }
++
++  public async notify(
++    userId: string,
++    type: NotificationType,
++    title: string,
++    body: string,
++    key?: string,
++  ): Promise<void> {
++    const settings = await this.repository.getSettings(userId);
++    if (settings[type] === false) return;
++
++    const record: NotificationRecord = {
++      id: randomUUID(),
++      userId,
++      type,
++      title,
++      body,
++      ...(key ? { key } : {}),
++      createdAt: new Date(),
++    };
++    await this.repository.create(record);
++  }
++
++  public async read(userId: string, id: string): Promise<NotificationDto> {
++    const record = await this.owned(userId, id);
++    if (!record.readAt) await this.repository.markRead(id, new Date());
++    return {
++      id: record.id,
++      type: record.type,
++      title: record.title,
++      body: record.body,
++      read: Boolean(record.readAt),
++      createdAt: record.createdAt.toISOString(),
++    };
++  }
++
++  public readAll(userId: string): Promise<void> {
++    return this.repository.markAllRead(userId, new Date());
++  }
++
++  public async remove(userId: string, id: string): Promise<void> {
++    await this.owned(userId, id);
++    await this.repository.remove(id);
++  }
++
++  public async settings(userId: string): Promise<NotificationSettingsDto> {
++    return this.repository.getSettings(userId);
++  }
++
++  public updateSettings(userId: string, updates: Partial<NotificationSettingsDto>): Promise<void[]> {
++    return Promise.all(
++      Object.entries(updates).map(([type, enabled]) =>
++        this.repository.setSetting(userId, type as NotificationType, enabled),
++      ),
++    );
++  }
++
++  @Cron('0 3 * * *')
++  public cleanup(): Promise<number> {
++    return this.repository.deleteOlderThan(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
++  }
++
++  private async owned(userId: string, id: string): Promise<NotificationRecord> {
++    const record = await this.repository.findById(id);
++    if (!record || record.userId !== userId) {
++      throw new ForbiddenException('Notification not found');
++    }
++    return record;
++  }
++}
+```
+### `apps/server/src/notifications/domain/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './notification.repository.interface';
+```
+### `apps/server/src/notifications/domain/notification.repository.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,27 @@
++import type { NotificationDto, NotificationType } from '@chess/shared';
++
++export interface NotificationRecord {
++  id: string;
++  userId: string;
++  type: NotificationType;
++  title: string;
++  body: string;
++  key?: string;
++  readAt?: Date;
++  createdAt: Date;
++}
++
++export type NotificationSettingsMap = Record<NotificationType, boolean>;
++
++export interface INotificationRepository {
++  list(userId: string, page: number, limit: number): Promise<{ items: NotificationDto[]; total: number }>;
++  findById(id: string): Promise<NotificationRecord | null>;
++  unreadCount(userId: string): Promise<number>;
++  create(record: NotificationRecord): Promise<void>;
++  markRead(id: string, at: Date): Promise<void>;
++  markAllRead(userId: string, at: Date): Promise<void>;
++  remove(id: string): Promise<void>;
++  getSettings(userId: string): Promise<NotificationSettingsMap>;
++  setSetting(userId: string, type: NotificationType, enabled: boolean): Promise<void>;
++  deleteOlderThan(before: Date): Promise<number>;
++}
+```
+### `apps/server/src/notifications/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './notifications.module';
+```
+### `apps/server/src/notifications/infrastructure/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './monolith-notification.client';
++export * from './prisma-notification.repository';
+```
+### `apps/server/src/notifications/infrastructure/monolith-notification.client.ts` — новый файл
+
+```diff
+@@ -0,0 +1,20 @@
++import type { NotificationType } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { INotificationClient } from '@/notifications/application';
++import { NotificationService } from '@/notifications/application';
++
++@Injectable()
++export class MonolithNotificationClient implements INotificationClient {
++  constructor(private readonly notifications: NotificationService) {}
++
++  public notify(
++    userId: string,
++    type: NotificationType,
++    title: string,
++    body: string,
++    key?: string,
++  ): Promise<void> {
++    return this.notifications.notify(userId, type, title, body, key);
++  }
++}
+```
+### `apps/server/src/notifications/infrastructure/prisma-notification.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,141 @@
++import type {
++  NotificationDto,
++  NotificationType,
++} from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import { NOTIFICATION_TYPES } from '@/notifications/application';
++import {
++  INotificationRepository,
++  NotificationRecord,
++  NotificationSettingsMap,
++} from '@/notifications/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type Row = {
++  id: string;
++  userId: string;
++  type: string;
++  title: string;
++  body: string;
++  key: string | null;
++  readAt: Date | null;
++  createdAt: Date;
++};
++
++@Injectable()
++export class PrismaNotificationRepository implements INotificationRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async list(
++    userId: string,
++    page: number,
++    limit: number,
++  ): Promise<{ items: NotificationDto[]; total: number }> {
++    const [rows, total] = await this.prisma.$transaction([
++      this.prisma.notification.findMany({
++        where: { userId },
++        skip: (page - 1) * limit,
++        take: limit,
++        orderBy: { createdAt: 'desc' },
++      }),
++      this.prisma.notification.count({ where: { userId } }),
++    ]);
++    return { items: rows.map((row) => this.toDto(row)), total };
++  }
++
++  public async findById(id: string): Promise<NotificationRecord | null> {
++    const row = await this.prisma.notification.findUnique({ where: { id } });
++    return row ? this.toRecord(row) : null;
++  }
++
++  public unreadCount(userId: string): Promise<number> {
++    return this.prisma.notification.count({ where: { userId, readAt: null } });
++  }
++
++  public async create(record: NotificationRecord): Promise<void> {
++    const data = {
++      userId: record.userId,
++      type: record.type,
++      title: record.title,
++      body: record.body,
++      key: record.key,
++      createdAt: record.createdAt,
++    };
++    if (record.key) {
++      await this.prisma.notification.upsert({
++        where: { key: record.key },
++        create: data,
++        update: {},
++      });
++    } else {
++      await this.prisma.notification.create({ data });
++    }
++  }
++
++  public async markRead(id: string, at: Date): Promise<void> {
++    await this.prisma.notification.update({ where: { id }, data: { readAt: at } });
++  }
++
++  public async markAllRead(userId: string, at: Date): Promise<void> {
++    await this.prisma.notification.updateMany({
++      where: { userId, readAt: null },
++      data: { readAt: at },
++    });
++  }
++
++  public async remove(id: string): Promise<void> {
++    await this.prisma.notification.delete({ where: { id } });
++  }
++
++  public async getSettings(userId: string): Promise<NotificationSettingsMap> {
++    const rows = await this.prisma.notificationSetting.findMany({ where: { userId } });
++    const values = Object.fromEntries(rows.map((row) => [row.type, row.enabled]));
++    return Object.fromEntries(
++      NOTIFICATION_TYPES.map((type) => [type, values[type] ?? true]),
++    ) as NotificationSettingsMap;
++  }
++
++  public async setSetting(
++    userId: string,
++    type: NotificationType,
++    enabled: boolean,
++  ): Promise<void> {
++    await this.prisma.notificationSetting.upsert({
++      where: { userId_type: { userId, type } },
++      create: { userId, type, enabled },
++      update: { enabled },
++    });
++  }
++
++  public async deleteOlderThan(before: Date): Promise<number> {
++    const result = await this.prisma.notification.deleteMany({
++      where: { createdAt: { lt: before } },
++    });
++    return result.count;
++  }
++
++  private toDto(row: Row): NotificationDto {
++    return {
++      id: row.id,
++      type: row.type as NotificationType,
++      title: row.title,
++      body: row.body,
++      read: Boolean(row.readAt),
++      createdAt: row.createdAt.toISOString(),
++    };
++  }
++
++  private toRecord(row: Row): NotificationRecord {
++    return {
++      id: row.id,
++      userId: row.userId,
++      type: row.type as NotificationType,
++      title: row.title,
++      body: row.body,
++      key: row.key ?? undefined,
++      readAt: row.readAt ?? undefined,
++      createdAt: row.createdAt,
++    };
++  }
++}
+```
+### `apps/server/src/notifications/notifications.module.ts` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++import { Global, Module } from '@nestjs/common';
++
++import {
++  NOTIFICATION_CLIENT,
++  NOTIFICATION_REPOSITORY,
++  NotificationService,
++} from '@/notifications/application';
++import {
++  MonolithNotificationClient,
++  PrismaNotificationRepository,
++} from '@/notifications/infrastructure';
++import { NotificationController } from '@/notifications/presentation';
++
++@Global()
++@Module({
++  controllers: [NotificationController],
++  providers: [
++    NotificationService,
++    { provide: NOTIFICATION_REPOSITORY, useClass: PrismaNotificationRepository },
++    { provide: NOTIFICATION_CLIENT, useClass: MonolithNotificationClient },
++  ],
++  exports: [NotificationService, NOTIFICATION_CLIENT],
++})
++export class NotificationsModule {}
+```
+### `apps/server/src/notifications/presentation/dto/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './notification.dto';
+```
+### `apps/server/src/notifications/presentation/dto/notification.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,53 @@
++import { ApiPropertyOptional } from '@nestjs/swagger';
++import { Type } from 'class-transformer';
++import { IsBoolean, IsInt, IsOptional, Min } from 'class-validator';
++
++import { NOTIFICATION_TYPES } from '@/notifications/application';
++
++export class NotificationQueryDto {
++  @ApiPropertyOptional({ minimum: 1, default: 1 })
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(1)
++  page?: number;
++}
++
++export class NotificationSettingsInputDto {
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsBoolean()
++  friend_request?: boolean;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsBoolean()
++  friend_accept?: boolean;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsBoolean()
++  game_start?: boolean;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsBoolean()
++  draw?: boolean;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsBoolean()
++  takeback?: boolean;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsBoolean()
++  rematch?: boolean;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsBoolean()
++  admin?: boolean;
++}
++
++export const notificationTypes = NOTIFICATION_TYPES;
+```
+### `apps/server/src/notifications/presentation/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './dto';
++export * from './notification.controller';
+```
+### `apps/server/src/notifications/presentation/notification.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,71 @@
++import type {
++  NotificationDto,
++  NotificationPageDto,
++  NotificationSettingsDto,
++} from '@chess/shared';
++import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
++import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
++
++import { CurrentUser, UseAuth } from '@/auth';
++import { NotificationService } from '@/notifications/application';
++
++import { NotificationQueryDto, NotificationSettingsInputDto } from './dto';
++
++@ApiTags('notifications')
++@ApiBearerAuth()
++@UseAuth()
++@Controller('notifications')
++export class NotificationController {
++  constructor(private readonly notifications: NotificationService) {}
++
++  @Get()
++  @ApiOperation({ summary: 'Список уведомлений, 20 на страницу' })
++  public list(
++    @CurrentUser('sub') userId: string,
++    @Query() query: NotificationQueryDto,
++  ): Promise<NotificationPageDto> {
++    return this.notifications.list(userId, query.page ?? 1);
++  }
++
++  @Get('unread-count')
++  @ApiOperation({ summary: 'Число непрочитанных уведомлений' })
++  public unread(@CurrentUser('sub') userId: string): Promise<{ count: number }> {
++    return this.notifications.unreadCount(userId).then((count) => ({ count }));
++  }
++
++  @Get('settings')
++  @ApiOperation({ summary: 'Настройки по типам' })
++  public settings(@CurrentUser('sub') userId: string): Promise<NotificationSettingsDto> {
++    return this.notifications.settings(userId);
++  }
++
++  @Patch('settings')
++  @ApiOperation({ summary: 'Изменить настройки' })
++  public updateSettings(
++    @CurrentUser('sub') userId: string,
++    @Body() body: NotificationSettingsInputDto,
++  ): Promise<void[]> {
++    return this.notifications.updateSettings(userId, body);
++  }
++
++  @Post(':id/read')
++  @ApiOperation({ summary: 'Отметить уведомление прочитанным' })
++  public read(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<NotificationDto> {
++    return this.notifications.read(userId, id);
++  }
++
++  @Post('read-all')
++  @ApiOperation({ summary: 'Прочитать все уведомления' })
++  public readAll(@CurrentUser('sub') userId: string): Promise<void> {
++    return this.notifications.readAll(userId);
++  }
++
++  @Delete(':id')
++  @ApiOperation({ summary: 'Удалить уведомление' })
++  public remove(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<void> {
++    return this.notifications.remove(userId, id);
++  }
++}
+```
+### `apps/server/src/room/application/room.service.ts` — изменён
+
+```diff
+@@ -5,10 +5,12 @@ import {
+   Inject,
+   Injectable,
+   NotFoundException,
++  Optional,
+ } from '@nestjs/common';
+ 
+ import { UserId } from '@/auth/domain';
+ import { GameId } from '@/game/domain';
++import { type INotificationClient,NOTIFICATION_CLIENT } from '@/notifications/application';
+ import {
+   GAME_CLIENT,
+   IGameClient,
+@@ -37,6 +39,7 @@ export class RoomService {
+     private readonly gameClient: IGameClient,
+     @Inject(EVENT_BUS)
+     private readonly eventBus: IEventBus,
++    @Optional() @Inject(NOTIFICATION_CLIENT) private readonly notifications?: INotificationClient,
+   ) {}
+ 
+   public async createRoom(userIdStr: string, options: RoomCreationOptions): Promise<Room> {
+@@ -108,6 +111,19 @@ export class RoomService {
+     }
+     this.runDomain(() => room.requestRematch(UserId.create(userIdStr)));
+     await this.persist(room);
++    const opponentId =
++      room.whitePlayerId?.value === userIdStr
++        ? room.blackPlayerId?.value
++        : room.whitePlayerId?.value;
++    if (opponentId) {
++      await this.notifications?.notify(
++        opponentId,
++        'rematch',
++        'Предложение реванша',
++        'Соперник предлагает реванш',
++        `rematch:${room.id}:${userIdStr}`,
++      );
++    }
+     return room;
+   }
+ 
+@@ -126,8 +142,18 @@ export class RoomService {
+         timeControl: room.timeControl,
+       },
+     );
++    const requesterId = room.rematchRequestedBy?.value;
+     this.runDomain(() => room.startRematch(GameId.create(gameId), white, black));
+     await this.persist(room);
++    if (requesterId) {
++      await this.notifications?.notify(
++        requesterId,
++        'rematch',
++        'Реванш принят',
++        'Соперник принял реванш',
++        `rematch-accept:${gameId}`,
++      );
++    }
+     return { room, gameId };
+   }
+ 
+@@ -152,6 +178,20 @@ export class RoomService {
+       { timeControl: room.timeControl },
+     );
+     room.startGame(GameId.create(gameId));
++    await this.notifications?.notify(
++      white.value,
++      'game_start',
++      'Партия началась',
++      'Ваша партия началась',
++      `game-start:${gameId}`,
++    );
++    await this.notifications?.notify(
++      black.value,
++      'game_start',
++      'Партия началась',
++      'Ваша партия началась',
++      `game-start:${gameId}`,
++    );
+     return gameId;
+   }
+ 
+```
+### `docs/notifications-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,32 @@
++# Уведомления — kursach
++
++Согласовано 29 ноября 2026 года.Backend + UI, без RabbitMQ и Web Notifications.
++
++## Данные
++
++- `notifications`: id, userId, type, title, body, `key` (уникальный для идемпотентности), readAt, createdAt.
++- `notification_settings`: userId + type → enabled; типы: friend_request, friend_accept, game_start, draw, takeback, rematch, admin.
++- Хранение 30 дней; очистка фоновой задачей раз в сутки.
++
++## Backend
++
++Модуль `notifications` в четырёх слоях, `@Global()`, экспортирует `NotificationService` и порт `NOTIFICATION_CLIENT`.
++
++- `GET /notifications` — список по 20, до и после ID; `GET /notifications/unread-count`.
++- `POST /notifications/:id/read`, `POST /notifications/read-all`, `DELETE /notifications/:id`.
++- `GET /notifications/settings`, `PATCH /notifications/settings` — включение по типам.
++- `INotificationClient.notify(userId, type, title, body, key?)` — идемпотентная вставка по `key`, respected настроек получателя.
++
++Источники событий: заявки и ответы друзей, блокировка/разблокировка администратором, старт партии и реванш из комнат, предложение ничьи/takeback из игры. Приглашения и события анализа не реализованы — их нет в урезанной версии.
++
++## Ошибки
++
++Чужое уведомление — `404`; невалидный тип настройки — `400`. Дубли по `key` не создают копий.
++
++## Frontend
++
++Экран `/notifications`: список, счётчик непрочитанных, «прочитать всё», удаление, настройки по типам. В шапке значок с числом непрочитанных; обновление раз в 15 секунд через React Query.
++
++## Тесты
++
++Идемпотентность по `key`, настройки, права доступа, прочтение и очистка; API контракт и экран на демо-данных. Проверки: тесты, typecheck, сборка, lint, prisma validate.
+```
+### `kursach/README.md` — изменён
+
+```diff
+@@ -11,8 +11,8 @@
+ 
+ ## Что осталось от `diplom`
+ 
+-Авторизация и сессии, комнаты (вход по коду, цвет, контроль времени, наблюдатели), игровое ядро, Socket.IO-партия, история с фильтрами, просмотр, экспорт и импорт PGN, Swagger, визуальный мир «Клубный стол».
++Авторизация и сессии, профиль со странами и статистикой, комнаты (вход по коду, цвет, контроль времени, наблюдатели), игровое ядро, Socket.IO-партия, история с фильтрами, просмотр, экспорт и импорт PGN, друзья, уведомления, администрирование с CLI `admin:create`/`admin:disable`, Swagger, визуальный мир «Клубный стол». Фронтенд есть для всех перечисленных модулей.
+ 
+ ## Пункты плана, которые пока не реализованы
+ 
+-Профиль и страны, друзья, уведомления, администрирование, CLI `admin:create`/`admin:disable`, RabbitMQ, e2e и нагрузочные тесты. Они описаны в `chess-platform-plan.md` и остаются следующими этапами kursach.
++Приглашения друзьям на 5 минут, уведомления о приглашениях, RabbitMQ, e2e и нагрузочные тесты, полная приёмка этапа 10 (AsyncAPI, OWASP-чек-лист, бэкапы). Они описаны в `chess-platform-plan.md` и остаются следующими этапами kursach.
+```
+### `packages/shared/src/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,8 @@
+ export * from './events';
++export * from './types/admin';
+ export * from './types/auth';
+ export * from './types/chess';
++export * from './types/friends';
+ export * from './types/history';
++export * from './types/notifications';
++export * from './types/profile';
+```
+### `packages/shared/src/types/notifications.ts` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++export type NotificationType =
++  | 'friend_request'
++  | 'friend_accept'
++  | 'game_start'
++  | 'draw'
++  | 'takeback'
++  | 'rematch'
++  | 'admin';
++
++export interface NotificationDto {
++  id: string;
++  type: NotificationType;
++  title: string;
++  body: string;
++  read: boolean;
++  createdAt: string;
++}
++
++export interface NotificationPageDto {
++  items: NotificationDto[];
++  total: number;
++}
++
++export type NotificationSettingsDto = Record<NotificationType, boolean>;
+```
+
+## 2026-11-29 — Kursach: frontend для всех backend-модулей
+
+Добавлены экраны истории (фильтры, список, PGN-импорт/экспорт, просмотр по полуходам с автопроигрыванием), друзей (список, поиск, заявки, блокировки, партии друга), профиля (своя страница, публичная страница, редактирование имени и страны) и админки (пользователи, блокировки, настройки, статистика, аудит). Помощники доски перенесены в `entities/game`, добавлен `apiRequestText` для PGN.
+
+Миграции применены: `prisma migrate deploy`, база `chess_db` актуальна (10/10).
+
+Проверки: `pnpm --filter @chess/client test` — 4/4, `typecheck`, `build`, `pnpm lint` — без ошибок; рендер проверен скриншотами 1440×900 и 390×844, исправлена вёрстка кнопок фильтра.
+
+### `apps/client/package.json` — изменён
+
+```diff
+@@ -7,7 +7,7 @@
+     "dev": "vite",
+     "build": "tsc -b && vite build",
+     "typecheck": "tsc --noEmit -p tsconfig.json",
+-    "test": "node --test src/features/game/model/board.test.ts",
++    "test": "node --test src/entities/game/model/board-view.test.ts",
+     "preview": "vite preview",
+     "clean": "rimraf dist"
+   },
+```
+### `apps/client/src/app/router.tsx` — изменён
+
+```diff
+@@ -3,11 +3,17 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
+ import { RequireSession } from '@/app/guards/RequireSession';
+ import { PrivateLayout } from '@/app/layouts/PrivateLayout';
+ import { PublicLayout } from '@/app/layouts/PublicLayout';
++import { AdminPage } from '@/pages/admin';
+ import { ConfirmEmailPage } from '@/pages/confirm-email';
+ import { ForgotPasswordPage } from '@/pages/forgot-password';
++import { FriendsPage } from '@/pages/friends';
++import { HistoryPage } from '@/pages/history';
++import { HistoryDetailPage } from '@/pages/history-detail';
+ import { HomePage } from '@/pages/home';
+ import { LoginPage } from '@/pages/login';
+ import { PrivacyPage } from '@/pages/privacy';
++import { ProfilePage } from '@/pages/profile';
++import { PublicProfilePage } from '@/pages/profile-public';
+ import { RegisterPage } from '@/pages/register';
+ import { ResetPasswordPage } from '@/pages/reset-password';
+ import { RoomPage } from '@/pages/room';
+@@ -34,6 +40,12 @@ export const router = createBrowserRouter([
+           { path: '/', element: <HomePage /> },
+           { path: '/room', element: <RoomPage /> },
+           { path: '/room/:id', element: <RoomDetailPage /> },
++          { path: '/history', element: <HistoryPage /> },
++          { path: '/history/:id', element: <HistoryDetailPage /> },
++          { path: '/friends', element: <FriendsPage /> },
++          { path: '/profile', element: <ProfilePage /> },
++          { path: '/profiles/:id', element: <PublicProfilePage /> },
++          { path: '/admin', element: <AdminPage /> },
+         ],
+       },
+     ],
+```
+### `apps/client/src/entities/admin/api/admin.ts` — новый файл
+
+```diff
+@@ -0,0 +1,67 @@
++import type {
++  AdminSettingsDto,
++  AdminStatsDto,
++  AdminUserPageDto,
++  AuditLogDto,
++} from '@chess/shared';
++
++import { apiRequest } from '@/shared/api';
++
++export interface AdminListParams {
++  page?: number;
++  query?: string;
++  blocked?: boolean;
++}
++
++function query(params: AdminListParams): string {
++  const search = new URLSearchParams();
++  if (params.page) search.set('page', String(params.page));
++  if (params.query) search.set('query', params.query);
++  if (params.blocked !== undefined) search.set('blocked', String(params.blocked));
++  const result = search.toString();
++  return result ? `?${result}` : '';
++}
++
++export function listAdminUsers(params: AdminListParams = {}): Promise<AdminUserPageDto> {
++  return apiRequest<AdminUserPageDto>(`/admin/users${query(params)}`);
++}
++
++export function blockUser(id: string, reason: string): Promise<void> {
++  return apiRequest<void>(`/admin/users/${id}/block`, {
++    method: 'POST',
++    body: JSON.stringify({ reason }),
++  });
++}
++
++export function unblockUser(id: string, reason: string): Promise<void> {
++  return apiRequest<void>(`/admin/users/${id}/unblock`, {
++    method: 'POST',
++    body: JSON.stringify({ reason }),
++  });
++}
++
++export function forceLogout(id: string, reason: string): Promise<void> {
++  return apiRequest<void>(`/admin/users/${id}/logout`, {
++    method: 'POST',
++    body: JSON.stringify({ reason }),
++  });
++}
++
++export function getAudit(page = 1): Promise<AuditLogDto[]> {
++  return apiRequest<AuditLogDto[]>(`/admin/audit?page=${page}`);
++}
++
++export function getSettings(): Promise<AdminSettingsDto> {
++  return apiRequest<AdminSettingsDto>('/admin/settings');
++}
++
++export function updateSettings(input: Partial<AdminSettingsDto>): Promise<AdminSettingsDto> {
++  return apiRequest<AdminSettingsDto>('/admin/settings', {
++    method: 'PATCH',
++    body: JSON.stringify(input),
++  });
++}
++
++export function getAdminStats(days: 7 | 30 | 90): Promise<AdminStatsDto> {
++  return apiRequest<AdminStatsDto>(`/admin/stats?days=${days}`);
++}
+```
+### `apps/client/src/entities/admin/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './api/admin';
+```
+### `apps/client/src/entities/friend/api/friends.ts` — новый файл
+
+```diff
+@@ -0,0 +1,46 @@
++import type {
++  FriendListDto,
++  FriendRequestDto,
++  GameHistoryItemDto,
++} from '@chess/shared';
++
++import { apiRequest } from '@/shared/api';
++
++export function searchFriends(query: string): Promise<FriendListDto> {
++  return apiRequest<FriendListDto>(`/friends/search?q=${encodeURIComponent(query)}`);
++}
++
++export function listFriends(): Promise<FriendListDto> {
++  return apiRequest<FriendListDto>('/friends');
++}
++
++export function listRequests(direction: 'incoming' | 'outgoing'): Promise<FriendRequestDto[]> {
++  return apiRequest<FriendRequestDto[]>(`/friends/requests?direction=${direction}`);
++}
++
++export function sendFriendRequest(userId: string): Promise<FriendRequestDto> {
++  return apiRequest<FriendRequestDto>('/friends/requests', {
++    method: 'POST',
++    body: JSON.stringify({ userId }),
++  });
++}
++
++export function answerRequest(id: string, action: 'accept' | 'decline' | 'cancel'): Promise<FriendRequestDto> {
++  return apiRequest<FriendRequestDto>(`/friends/requests/${id}/${action}`, { method: 'POST' });
++}
++
++export function removeFriend(id: string): Promise<void> {
++  return apiRequest<void>(`/friends/${id}`, { method: 'DELETE' });
++}
++
++export function blockFriend(id: string): Promise<void> {
++  return apiRequest<void>(`/friends/${id}/block`, { method: 'POST' });
++}
++
++export function unblockFriend(id: string): Promise<void> {
++  return apiRequest<void>(`/friends/${id}/block`, { method: 'DELETE' });
++}
++
++export function friendGames(id: string): Promise<GameHistoryItemDto[]> {
++  return apiRequest<GameHistoryItemDto[]>(`/friends/${id}/games`);
++}
+```
+### `apps/client/src/entities/friend/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './api/friends';
+```
+### `apps/client/src/entities/game/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
++export * from './model/board-view';
+ export { gameKey, useGame } from './model/use-game';
+```
+### `apps/client/src/entities/game/model/board-view.test.ts` — новый файл
+
+```diff
+@@ -0,0 +1,53 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++
++import type { GameStateDto } from '@chess/shared';
++
++import {
++  formatClock,
++  isLegalMove,
++  legalTargets,
++  parseBoard,
++  remainingMs,
++  squareName,
++} from './board-view.ts';
++
++const INITIAL = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++
++test('FEN разбирается в 64 клетки и точные фигуры', () => {
++  const board = parseBoard(INITIAL);
++  assert.equal(board.length, 64);
++  assert.deepEqual(board[4], { color: 'b', type: 'k' });
++  assert.deepEqual(board[0], { color: 'b', type: 'r' });
++  assert.deepEqual(board[60], { color: 'w', type: 'k' });
++  assert.deepEqual(board[8], { color: 'b', type: 'p' });
++});
++
++test('координаты переворачиваются вместе с доской', () => {
++  assert.equal(squareName(0, false), 'a8');
++  assert.equal(squareName(0, true), 'h1');
++  assert.equal(squareName(63, true), 'a8');
++});
++
++test('доступные ходы считаются из FEN', () => {
++  assert.deepEqual(legalTargets(INITIAL, 'e2').sort(), ['e3', 'e4']);
++  assert.equal(isLegalMove(INITIAL, 'e2', 'e4'), true);
++  assert.equal(isLegalMove(INITIAL, 'e2', 'e5'), false);
++});
++
++test('часы идут только у стороны, которая сейчас думает', () => {
++  const state = {
++    fen: INITIAL,
++    turn: 'w',
++    status: 'in_progress',
++    whiteTimeMs: 300_000,
++    blackTimeMs: 180_000,
++    serverTime: '2026-11-28T12:00:00.000Z',
++  } as GameStateDto;
++  const now = Date.parse(state.serverTime) + 1_000;
++
++  assert.equal(remainingMs(state, 'w', now), 299_000);
++  assert.equal(remainingMs(state, 'b', now), 180_000);
++  assert.equal(formatClock(59_500), '1:00');
++  assert.equal(formatClock(undefined), '—');
++});
+```
+### `apps/client/src/entities/game/model/board-view.ts` — новый файл
+
+```diff
+@@ -0,0 +1,79 @@
++import type { Color, GameStateDto, Piece, PieceType, Square } from '@chess/shared';
++import { Chess } from 'chess.js';
++
++const FILES = 'abcdefgh';
++
++export const PIECE_GLYPH: Record<Color, Record<PieceType, string>> = {
++  w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
++  b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
++};
++
++export function parseBoard(fen: string): Array<Piece | null> {
++  const [placement] = fen.split(' ');
++  const squares: Array<Piece | null> = [];
++
++  for (const row of placement.split('/')) {
++    for (const char of row) {
++      if (/\d/.test(char)) {
++        for (let empty = 0; empty < Number(char); empty += 1) squares.push(null);
++      } else {
++        squares.push({
++          color: char === char.toUpperCase() ? 'w' : 'b',
++          type: char.toLowerCase() as PieceType,
++        });
++      }
++    }
++  }
++
++  return squares;
++}
++
++export function squareName(index: number, flipped: boolean): Square {
++  const row = Math.floor(index / 8);
++  const column = index % 8;
++  const rank = flipped ? row + 1 : 8 - row;
++  const file = FILES[flipped ? 7 - column : column];
++  return `${file}${rank}` as Square;
++}
++
++export function pieceAt(fen: string, square: Square): Piece | null {
++  const file = FILES.indexOf(square[0]);
++  const rank = Number(square[1]);
++  return parseBoard(fen)[(8 - rank) * 8 + file] ?? null;
++}
++
++export function legalTargets(fen: string, from: Square): Square[] {
++  return new Chess(fen)
++    .moves({ square: from, verbose: true })
++    .map((move) => move.to as Square);
++}
++
++export function isLegalMove(fen: string, from: Square, to: Square): boolean {
++  return new Chess(fen)
++    .moves({ square: from, verbose: true })
++    .some((move) => move.to === to);
++}
++
++export function kingSquare(fen: string, color: Color): Square | null {
++  const index = parseBoard(fen).findIndex(
++    (piece) => piece?.type === 'k' && piece.color === color,
++  );
++  return index < 0 ? null : squareName(index, false);
++}
++
++export function formatClock(ms: number | undefined): string {
++  if (ms === undefined) return '—';
++  const seconds = Math.max(0, Math.ceil(ms / 1000));
++  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
++}
++
++// Клиент показывает часы, но не принимает решения о просрочке — сервер авторитетен.
++export function remainingMs(state: GameStateDto, color: Color, now: number): number | undefined {
++  const base = color === 'w' ? state.whiteTimeMs : state.blackTimeMs;
++  if (base === undefined) return undefined;
++  if (state.status !== 'in_progress' || state.turn !== color) return base;
++
++  const anchor = Date.parse(state.serverTime);
++  const elapsed = Number.isFinite(anchor) ? Math.max(0, now - anchor) : 0;
++  return Math.max(0, base - elapsed);
++}
+```
+### `apps/client/src/entities/history/api/history.ts` — новый файл
+
+```diff
+@@ -0,0 +1,49 @@
++import type {
++  GameHistoryDetailDto,
++  GameHistoryPageDto,
++  GameImportResultDto,
++} from '@chess/shared';
++
++import { apiRequest, apiRequestText } from '@/shared/api';
++
++export interface HistoryListParams {
++  page?: number;
++  result?: 'win' | 'loss' | 'draw';
++  from?: string;
++  to?: string;
++  color?: 'w' | 'b';
++  opponent?: string;
++  category?: 'bullet' | 'blitz' | 'rapid';
++}
++
++function query(params: HistoryListParams): string {
++  const search = new URLSearchParams();
++  for (const [key, value] of Object.entries(params)) {
++    if (value !== undefined && value !== '') search.set(key, String(value));
++  }
++  const result = search.toString();
++  return result ? `?${result}` : '';
++}
++
++export function getHistory(params: HistoryListParams = {}): Promise<GameHistoryPageDto> {
++  return apiRequest<GameHistoryPageDto>(`/games${query(params)}`);
++}
++
++export function getGameHistory(id: string): Promise<GameHistoryDetailDto> {
++  return apiRequest<GameHistoryDetailDto>(`/games/${id}`);
++}
++
++export function exportPgn(id: string): Promise<string> {
++  return apiRequestText(`/games/${id}/pgn`);
++}
++
++export function exportAllPgn(params: HistoryListParams = {}): Promise<string> {
++  return apiRequestText(`/games/export${query(params)}`);
++}
++
++export function importPgn(pgn: string): Promise<GameImportResultDto> {
++  return apiRequest<GameImportResultDto>('/games/import', {
++    method: 'POST',
++    body: JSON.stringify({ pgn }),
++  });
++}
+```
+### `apps/client/src/entities/history/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './api/history';
+```
+### `apps/client/src/entities/profile/api/profile.ts` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++import type { CountryDto, ProfileDto, UpdateProfileDto } from '@chess/shared';
++
++import { apiRequest } from '@/shared/api';
++
++export function getMyProfile(): Promise<ProfileDto> {
++  return apiRequest<ProfileDto>('/profile/me');
++}
++
++export function getPublicProfile(id: string): Promise<ProfileDto> {
++  return apiRequest<ProfileDto>(`/profiles/${id}`);
++}
++
++export function updateProfile(input: UpdateProfileDto): Promise<ProfileDto> {
++  return apiRequest<ProfileDto>('/profile/me', {
++    method: 'PATCH',
++    body: JSON.stringify(input),
++  });
++}
++
++export function getCountries(): Promise<CountryDto[]> {
++  return apiRequest<CountryDto[]>('/countries');
++}
+```
+### `apps/client/src/entities/profile/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './api/profile';
+```
+### `apps/client/src/features/admin/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './ui/AdminPanel';
+```
+### `apps/client/src/features/admin/model/use-admin.ts` — новый файл
+
+```diff
+@@ -0,0 +1,58 @@
++import type { AdminSettingsDto } from '@chess/shared';
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++
++import {
++  type AdminListParams,
++  blockUser,
++  forceLogout,
++  getAdminStats,
++  getAudit,
++  getSettings,
++  listAdminUsers,
++  unblockUser,
++  updateSettings,
++} from '@/entities/admin';
++
++export function useAdminUsers(params: AdminListParams) {
++  return useQuery({ queryKey: ['admin-users', params], queryFn: () => listAdminUsers(params) });
++}
++
++export function useAudit() {
++  return useQuery({ queryKey: ['admin-audit'], queryFn: () => getAudit() });
++}
++
++export function useSettings() {
++  return useQuery({ queryKey: ['admin-settings'], queryFn: getSettings });
++}
++
++export function useAdminStats() {
++  return useQuery({ queryKey: ['admin-stats'], queryFn: () => getAdminStats(7) });
++}
++
++export function useAdminActions() {
++  const queryClient = useQueryClient();
++  const invalidate = () => {
++    queryClient.invalidateQueries({ queryKey: ['admin-users'] });
++    queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
++  };
++  return {
++    block: useMutation({
++      mutationFn: ({ id, reason }: { id: string; reason: string }) => blockUser(id, reason),
++      onSuccess: invalidate,
++    }),
++    unblock: useMutation({
++      mutationFn: ({ id, reason }: { id: string; reason: string }) => unblockUser(id, reason),
++      onSuccess: invalidate,
++    }),
++    logout: useMutation({
++      mutationFn: ({ id, reason }: { id: string; reason: string }) => forceLogout(id, reason),
++      onSuccess: invalidate,
++    }),
++    settings: useMutation({
++      mutationFn: updateSettings,
++      onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-settings'] }),
++    }),
++  };
++}
++
++export type { AdminSettingsDto };
+```
+### `apps/client/src/features/admin/ui/AdminPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,134 @@
++import { useState } from 'react';
++import { useForm } from 'react-hook-form';
++
++import { useSession } from '@/entities/user';
++import {
++  useAdminActions,
++  useAdminStats,
++  useAdminUsers,
++  useAudit,
++  useSettings,
++} from '@/features/admin/model/use-admin';
++import { ru } from '@/shared/i18n';
++
++type SettingsForm = {
++  maxObservers: number;
++  roomTtlMinutes: number;
++  notificationRetentionDays: number;
++  mailDailyLimit: number;
++};
++
++export function AdminPanel() {
++  const { data: user } = useSession();
++  const [reason, setReason] = useState('');
++  const users = useAdminUsers({ page: 1 });
++  const audit = useAudit();
++  const settings = useSettings();
++  const stats = useAdminStats();
++  const actions = useAdminActions();
++  const { register, handleSubmit } = useForm<SettingsForm>();
++
++  if (user?.role !== 'admin') {
++    return <p className="alert alert--error">{ru.admin.forbidden}</p>;
++  }
++
++  return (
++    <div className="admin">
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.users}</h2>
++        <label className="field">
++          <span className="field__label">{ru.admin.reason}</span>
++          <input
++            className="field__input"
++            value={reason}
++            onChange={(event) => setReason(event.target.value)}
++            maxLength={500}
++          />
++        </label>
++        {users.data?.items.map((item) => (
++          <div className="friend-row" key={item.id}>
++            <span className="friend-row__name">{item.username}</span>
++            <span className="friend-row__status">{item.active ? ru.admin.active : ru.admin.blocked}</span>
++            <div className="actions">
++              {item.active ? (
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  disabled={!reason}
++                  onClick={() => actions.block.mutate({ id: item.id, reason })}
++                >
++                  {ru.admin.block}
++                </button>
++              ) : (
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  disabled={!reason}
++                  onClick={() => actions.unblock.mutate({ id: item.id, reason })}
++                >
++                  {ru.admin.unblock}
++                </button>
++              )}
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                disabled={!reason}
++                onClick={() => actions.logout.mutate({ id: item.id, reason })}
++              >
++                {ru.admin.logout}
++              </button>
++            </div>
++          </div>
++        ))}
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.settings}</h2>
++        <form
++          className="form"
++          onSubmit={handleSubmit((values) => actions.settings.mutate(values))}
++        >
++          {(['maxObservers', 'roomTtlMinutes', 'notificationRetentionDays', 'mailDailyLimit'] as const).map(
++            (key) => (
++              <label className="field" key={key}>
++                <span className="field__label">{ru.admin.settingKeys[key]}</span>
++                <input
++                  className="field__input"
++                  type="number"
++                  defaultValue={settings.data?.[key]}
++                  {...register(key, { valueAsNumber: true })}
++                />
++              </label>
++            ),
++          )}
++          <button className="button" type="submit" disabled={actions.settings.isPending}>
++            {ru.profile.save}
++          </button>
++        </form>
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.stats}</h2>
++        <dl className="profile">
++          <dt>{ru.admin.registrations}</dt>
++          <dd>{stats.data?.registrations ?? '—'}</dd>
++          <dt>{ru.profile.games}</dt>
++          <dd>{stats.data?.games ?? '—'}</dd>
++          <dt>{ru.admin.blocked}</dt>
++          <dd>{stats.data?.blocked ?? '—'}</dd>
++        </dl>
++      </section>
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.admin.audit}</h2>
++        {audit.data?.map((entry) => (
++          <div className="history-item" key={entry.id}>
++            <span className="history-item__date">{entry.createdAt.slice(0, 10)}</span>
++            <span>{entry.action}</span>
++            <span className="history-item__meta">{entry.reason}</span>
++          </div>
++        ))}
++      </section>
++    </div>
++  );
++}
+```
+### `apps/client/src/features/friends/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './ui/FriendsPanel';
+```
+### `apps/client/src/features/friends/model/use-friends.ts` — новый файл
+
+```diff
+@@ -0,0 +1,62 @@
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++
++import {
++  answerRequest,
++  blockFriend,
++  friendGames,
++  listFriends,
++  listRequests,
++  removeFriend,
++  searchFriends,
++  sendFriendRequest,
++  unblockFriend,
++} from '@/entities/friend';
++
++export function useFriends() {
++  return useQuery({ queryKey: ['friends'], queryFn: listFriends });
++}
++
++export function useRequests(direction: 'incoming' | 'outgoing') {
++  return useQuery({
++    queryKey: ['friend-requests', direction],
++    queryFn: () => listRequests(direction),
++  });
++}
++
++export function useFriendSearch(query: string) {
++  return useQuery({
++    queryKey: ['friend-search', query],
++    queryFn: () => searchFriends(query),
++    enabled: query.length >= 2,
++  });
++}
++
++export function useFriendGames(id: string | null) {
++  return useQuery({
++    queryKey: ['friend-games', id],
++    queryFn: () => friendGames(id!),
++    enabled: Boolean(id),
++  });
++}
++
++export function useFriendActions() {
++  const queryClient = useQueryClient();
++  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['friends'] });
++  const invalidateRequests = () =>
++    queryClient.invalidateQueries({ queryKey: ['friend-requests'] });
++
++  return {
++    send: useMutation({ mutationFn: sendFriendRequest, onSuccess: invalidateRequests }),
++    answer: useMutation({
++      mutationFn: ({ id, action }: { id: string; action: 'accept' | 'decline' | 'cancel' }) =>
++        answerRequest(id, action),
++      onSuccess: () => {
++        invalidate();
++        invalidateRequests();
++      },
++    }),
++    remove: useMutation({ mutationFn: removeFriend, onSuccess: invalidate }),
++    block: useMutation({ mutationFn: blockFriend, onSuccess: invalidate }),
++    unblock: useMutation({ mutationFn: unblockFriend, onSuccess: invalidate }),
++  };
++}
+```
+### `apps/client/src/features/friends/ui/FriendsPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,180 @@
++import { useState } from 'react';
++
++import { useSession } from '@/entities/user';
++import {
++  useFriendActions,
++  useFriendGames,
++  useFriends,
++  useFriendSearch,
++  useRequests,
++} from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++type Tab = 'friends' | 'search' | 'requests';
++
++export function FriendsPanel() {
++  const [tab, setTab] = useState<Tab>('friends');
++  const [query, setQuery] = useState('');
++  const [selected, setSelected] = useState<string | null>(null);
++  const { data: user } = useSession();
++  const friends = useFriends();
++  const incoming = useRequests('incoming');
++  const outgoing = useRequests('outgoing');
++  const search = useFriendSearch(query);
++  const games = useFriendGames(selected);
++  const actions = useFriendActions();
++
++  return (
++    <div className="friends">
++      <div className="actions">
++        <button
++          className={tab === 'friends' ? 'button' : 'button button--ghost'}
++          type="button"
++          onClick={() => setTab('friends')}
++        >
++          {ru.friends.list}
++        </button>
++        <button
++          className={tab === 'search' ? 'button' : 'button button--ghost'}
++          type="button"
++          onClick={() => setTab('search')}
++        >
++          {ru.friends.search}
++        </button>
++        <button
++          className={tab === 'requests' ? 'button' : 'button button--ghost'}
++          type="button"
++          onClick={() => setTab('requests')}
++        >
++          {ru.friends.requests}
++        </button>
++      </div>
++
++      {tab === 'friends' && (
++        <div className="friend-list">
++          {friends.data?.items.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
++          {friends.data?.items.map((friend) => (
++            <div className="friend-row" key={friend.id}>
++              <span className="friend-row__name">{friend.username}</span>
++              <span className={`friend-row__status${friend.online ? ' friend-row__status--on' : ''}`}>
++                {friend.online ? ru.friends.online : ru.friends.offline}
++              </span>
++              <div className="actions">
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => setSelected(friend.id)}
++                >
++                  {ru.friends.games}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.block.mutate(friend.id)}
++                >
++                  {ru.friends.block}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.remove.mutate(friend.id)}
++                >
++                  {ru.friends.remove}
++                </button>
++              </div>
++            </div>
++          ))}
++          {selected && (
++            <div className="panel">
++              <h3 className="panel__title">{ru.friends.friendGames}</h3>
++              {games.data?.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
++              {games.data?.map((game) => (
++                <div key={game.id} className="history-item">
++                  <span className="history-item__date">{game.startedAt?.slice(0, 10)}</span>
++                  <span className="history-item__result">{ru.history[game.result]}</span>
++                  <span className="history-item__meta">{game.category ?? '—'}</span>
++                </div>
++              ))}
++            </div>
++          )}
++        </div>
++      )}
++
++      {tab === 'search' && (
++        <div className="panel">
++          <label className="field">
++            <span className="field__label">{ru.friends.search}</span>
++            <input
++              className="field__input"
++              value={query}
++              onChange={(event) => setQuery(event.target.value)}
++            />
++          </label>
++          {search.data?.items.map((item) => (
++            <div className="friend-row" key={item.id}>
++              <span className="friend-row__name">{item.username}</span>
++              <span className="friend-row__status">
++                {item.online ? ru.friends.online : ru.friends.offline}
++              </span>
++              <button
++                className="button button--small"
++                type="button"
++                disabled={item.id === user?.id}
++                onClick={() => actions.send.mutate(item.id)}
++              >
++                {ru.friends.add}
++              </button>
++            </div>
++          ))}
++          {query.length >= 2 && search.data?.items.length === 0 && (
++            <p className="room-hint">{ru.friends.empty}</p>
++          )}
++        </div>
++      )}
++
++      {tab === 'requests' && (
++        <div className="panel">
++          <h3 className="panel__title">{ru.friends.incoming}</h3>
++          {incoming.data?.map((request) => (
++            <div className="friend-row" key={request.id}>
++              <span className="friend-row__name">
++                {request.requesterName ?? request.requesterId}
++              </span>
++              <div className="actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  onClick={() => actions.answer.mutate({ id: request.id, action: 'accept' })}
++                >
++                  {ru.friends.accept}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() => actions.answer.mutate({ id: request.id, action: 'decline' })}
++                >
++                  {ru.friends.decline}
++                </button>
++              </div>
++            </div>
++          ))}
++          <h3 className="panel__title">{ru.friends.outgoing}</h3>
++          {outgoing.data?.map((request) => (
++            <div className="friend-row" key={request.id}>
++              <span className="friend-row__name">
++                {request.addresseeName ?? request.addresseeId}
++              </span>
++              <button
++                className="button button--ghost button--small"
++                type="button"
++                onClick={() => actions.answer.mutate({ id: request.id, action: 'cancel' })}
++              >
++                {ru.friends.cancel}
++              </button>
++            </div>
++          ))}
++        </div>
++      )}
++    </div>
++  );
++}
+```
+### `apps/client/src/features/game/model/board.test.ts` — удалён
+
+```diff
+@@ -1,53 +0,0 @@
+-import assert from 'node:assert/strict';
+-import test from 'node:test';
+-
+-import type { GameStateDto } from '@chess/shared';
+-
+-import {
+-  formatClock,
+-  isLegalMove,
+-  legalTargets,
+-  parseBoard,
+-  remainingMs,
+-  squareName,
+-} from './board.ts';
+-
+-const INITIAL = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+-
+-test('FEN разбирается в 64 клетки и точные фигуры', () => {
+-  const board = parseBoard(INITIAL);
+-  assert.equal(board.length, 64);
+-  assert.deepEqual(board[4], { color: 'b', type: 'k' });
+-  assert.deepEqual(board[0], { color: 'b', type: 'r' });
+-  assert.deepEqual(board[60], { color: 'w', type: 'k' });
+-  assert.deepEqual(board[8], { color: 'b', type: 'p' });
+-});
+-
+-test('координаты переворачиваются вместе с доской', () => {
+-  assert.equal(squareName(0, false), 'a8');
+-  assert.equal(squareName(0, true), 'h1');
+-  assert.equal(squareName(63, true), 'a8');
+-});
+-
+-test('доступные ходы считаются из FEN', () => {
+-  assert.deepEqual(legalTargets(INITIAL, 'e2').sort(), ['e3', 'e4']);
+-  assert.equal(isLegalMove(INITIAL, 'e2', 'e4'), true);
+-  assert.equal(isLegalMove(INITIAL, 'e2', 'e5'), false);
+-});
+-
+-test('часы идут только у стороны, которая сейчас думает', () => {
+-  const state = {
+-    fen: INITIAL,
+-    turn: 'w',
+-    status: 'in_progress',
+-    whiteTimeMs: 300_000,
+-    blackTimeMs: 180_000,
+-    serverTime: '2026-11-28T12:00:00.000Z',
+-  } as GameStateDto;
+-  const now = Date.parse(state.serverTime) + 1_000;
+-
+-  assert.equal(remainingMs(state, 'w', now), 299_000);
+-  assert.equal(remainingMs(state, 'b', now), 180_000);
+-  assert.equal(formatClock(59_500), '1:00');
+-  assert.equal(formatClock(undefined), '—');
+-});
+```
+### `apps/client/src/features/game/model/board.ts` — изменён
+
+```diff
+@@ -1,79 +1 @@
+-import type { Color, GameStateDto, Piece, PieceType, Square } from '@chess/shared';
+-import { Chess } from 'chess.js';
+-
+-const FILES = 'abcdefgh';
+-
+-export const PIECE_GLYPH: Record<Color, Record<PieceType, string>> = {
+-  w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
+-  b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' },
+-};
+-
+-export function parseBoard(fen: string): Array<Piece | null> {
+-  const [placement] = fen.split(' ');
+-  const squares: Array<Piece | null> = [];
+-
+-  for (const row of placement.split('/')) {
+-    for (const char of row) {
+-      if (/\d/.test(char)) {
+-        for (let empty = 0; empty < Number(char); empty += 1) squares.push(null);
+-      } else {
+-        squares.push({
+-          color: char === char.toUpperCase() ? 'w' : 'b',
+-          type: char.toLowerCase() as PieceType,
+-        });
+-      }
+-    }
+-  }
+-
+-  return squares;
+-}
+-
+-export function squareName(index: number, flipped: boolean): Square {
+-  const row = Math.floor(index / 8);
+-  const column = index % 8;
+-  const rank = flipped ? row + 1 : 8 - row;
+-  const file = FILES[flipped ? 7 - column : column];
+-  return `${file}${rank}` as Square;
+-}
+-
+-export function pieceAt(fen: string, square: Square): Piece | null {
+-  const file = FILES.indexOf(square[0]);
+-  const rank = Number(square[1]);
+-  return parseBoard(fen)[(8 - rank) * 8 + file] ?? null;
+-}
+-
+-export function legalTargets(fen: string, from: Square): Square[] {
+-  return new Chess(fen)
+-    .moves({ square: from, verbose: true })
+-    .map((move) => move.to as Square);
+-}
+-
+-export function isLegalMove(fen: string, from: Square, to: Square): boolean {
+-  return new Chess(fen)
+-    .moves({ square: from, verbose: true })
+-    .some((move) => move.to === to);
+-}
+-
+-export function kingSquare(fen: string, color: Color): Square | null {
+-  const index = parseBoard(fen).findIndex(
+-    (piece) => piece?.type === 'k' && piece.color === color,
+-  );
+-  return index < 0 ? null : squareName(index, false);
+-}
+-
+-export function formatClock(ms: number | undefined): string {
+-  if (ms === undefined) return '—';
+-  const seconds = Math.max(0, Math.ceil(ms / 1000));
+-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+-}
+-
+-// Клиент показывает часы, но не принимает решения о просрочке — сервер авторитетен.
+-export function remainingMs(state: GameStateDto, color: Color, now: number): number | undefined {
+-  const base = color === 'w' ? state.whiteTimeMs : state.blackTimeMs;
+-  if (base === undefined) return undefined;
+-  if (state.status !== 'in_progress' || state.turn !== color) return base;
+-
+-  const anchor = Date.parse(state.serverTime);
+-  const elapsed = Number.isFinite(anchor) ? Math.max(0, now - anchor) : 0;
+-  return Math.max(0, base - elapsed);
+-}
++export * from '@/entities/game/model/board-view';
+```
+### `apps/client/src/features/history/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './model/use-history';
++export * from './ui/HistoryList';
++export * from './ui/HistoryViewer';
+```
+### `apps/client/src/features/history/model/use-history.ts` — новый файл
+
+```diff
+@@ -0,0 +1,34 @@
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++
++import {
++  getGameHistory,
++  getHistory,
++  type HistoryListParams,
++  importPgn,
++} from '@/entities/history';
++
++export const historyKey = (params: HistoryListParams) => ['history', params] as const;
++export const gameHistoryKey = (id: string) => ['game-history', id] as const;
++
++export function useHistory(params: HistoryListParams) {
++  return useQuery({
++    queryKey: historyKey(params),
++    queryFn: () => getHistory(params),
++  });
++}
++
++export function useGameHistory(id: string) {
++  return useQuery({
++    queryKey: gameHistoryKey(id),
++    queryFn: () => getGameHistory(id),
++    enabled: Boolean(id),
++  });
++}
++
++export function useImportPgn() {
++  const queryClient = useQueryClient();
++  return useMutation({
++    mutationFn: importPgn,
++    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['history'] }),
++  });
++}
+```
+### `apps/client/src/features/history/ui/HistoryList.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,204 @@
++import { useState } from 'react';
++import { useForm } from 'react-hook-form';
++import { Link } from 'react-router-dom';
++
++import { exportAllPgn, type HistoryListParams } from '@/entities/history';
++import { useHistory, useImportPgn } from '@/features/history/model/use-history';
++import { ru } from '@/shared/i18n';
++
++type Filters = {
++  result: '' | 'win' | 'loss' | 'draw';
++  category: '' | 'bullet' | 'blitz' | 'rapid';
++  color: '' | 'w' | 'b';
++  opponent: string;
++  from: string;
++  to: string;
++};
++
++function download(text: string, name: string): void {
++  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
++  const anchor = document.createElement('a');
++  anchor.href = url;
++  anchor.download = name;
++  anchor.click();
++  URL.revokeObjectURL(url);
++}
++
++export function HistoryList() {
++  const [params, setParams] = useState<HistoryListParams>({ page: 1 });
++  const { register, handleSubmit, reset } = useForm<Filters>({
++    defaultValues: {
++      result: '',
++      category: '',
++      color: '',
++      opponent: '',
++      from: '',
++      to: '',
++    },
++  });
++  const { data, isLoading, error } = useHistory(params);
++  const importing = useImportPgn();
++  const [pgn, setPgn] = useState('');
++
++  const apply = handleSubmit((values) => {
++    setParams({
++      page: 1,
++      result: values.result || undefined,
++      category: values.category || undefined,
++      color: values.color || undefined,
++      opponent: values.opponent || undefined,
++      from: values.from || undefined,
++      to: values.to || undefined,
++    });
++  });
++
++  return (
++    <div className="history">
++      <form className="filter-form" onSubmit={apply}>
++        <label className="field">
++          <span className="field__label">{ru.history.result}</span>
++          <select className="field__input" {...register('result')}>
++            <option value="">{ru.history.all}</option>
++            <option value="win">{ru.history.win}</option>
++            <option value="loss">{ru.history.loss}</option>
++            <option value="draw">{ru.history.draw}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.category}</span>
++          <select className="field__input" {...register('category')}>
++            <option value="">{ru.history.all}</option>
++            <option value="bullet">Bullet</option>
++            <option value="blitz">Blitz</option>
++            <option value="rapid">Rapid</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.color}</span>
++          <select className="field__input" {...register('color')}>
++            <option value="">{ru.history.all}</option>
++            <option value="w">{ru.room.white}</option>
++            <option value="b">{ru.room.black}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.opponent}</span>
++          <input className="field__input" {...register('opponent')} />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.from}</span>
++          <input className="field__input" type="date" {...register('from')} />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.to}</span>
++          <input className="field__input" type="date" {...register('to')} />
++        </label>
++        <div className="actions">
++          <button className="button" type="submit">
++            {ru.history.apply}
++          </button>
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() => {
++              reset();
++              setParams({ page: 1 });
++            }}
++          >
++            {ru.history.reset}
++          </button>
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() => exportAllPgn(params).then((text) => download(text, 'games.pgn'))}
++          >
++            {ru.history.exportAll}
++          </button>
++        </div>
++      </form>
++
++      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++      {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++
++      {data && (
++        <>
++          <div className="history-list">
++            {data.items.length === 0 && <p className="room-hint">{ru.history.empty}</p>}
++            {data.items.map((game) => (
++              <Link className="history-item" key={game.id} to={`/history/${game.id}`}>
++                <span className="history-item__date">
++                  {game.startedAt ? game.startedAt.slice(0, 10) : '—'}
++                </span>
++                <span className="history-item__side">
++                  {game.myColor === 'w' ? ru.room.white : ru.room.black}
++                </span>
++                <span className="history-item__result">{ru.history[game.result]}</span>
++                <span className="history-item__meta">
++                  {game.category ?? '—'} · {game.plies} {ru.history.plies}
++                </span>
++                {game.isImported && <span className="badge">{ru.history.imported}</span>}
++              </Link>
++            ))}
++          </div>
++          <div className="actions">
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={(params.page ?? 1) === 1}
++              onClick={() => setParams((current) => ({ ...current, page: (current.page ?? 1) - 1 }))}
++            >
++              {ru.history.prev}
++            </button>
++            <span className="history-page">
++              {params.page} / {data.pages}
++            </span>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={(params.page ?? 1) >= data.pages}
++              onClick={() => setParams((current) => ({ ...current, page: (current.page ?? 1) + 1 }))}
++            >
++              {ru.history.next}
++            </button>
++          </div>
++        </>
++      )}
++
++      <section className="panel">
++        <h2 className="panel__title">{ru.history.importTitle}</h2>
++        <textarea
++          className="field__input history-import"
++          value={pgn}
++          onChange={(event) => setPgn(event.target.value)}
++          placeholder={ru.history.importHint}
++          rows={6}
++        />
++        <input
++          className="field__input"
++          type="file"
++          accept=".pgn,.txt,text/plain"
++          onChange={(event) => {
++            const file = event.target.files?.[0];
++            if (file) void file.text().then(setPgn);
++          }}
++        />
++        <button
++          className="button"
++          type="button"
++          disabled={importing.isPending || !pgn.trim()}
++          onClick={() => importing.mutate(pgn)}
++        >
++          {ru.history.import}
++        </button>
++        {importing.data && (
++          <p className="alert alert--success" role="status">
++            {ru.history.importedCount}: {importing.data.imported}
++            {importing.data.errors.length > 0 &&
++              ` · ${importing.data.errors.map((issue) => `${issue.game}${issue.move ? `:${issue.move}` : ''}`).join(', ')}`}
++          </p>
++        )}
++        {importing.error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++      </section>
++    </div>
++  );
++}
+```
+### `apps/client/src/features/history/ui/HistoryViewer.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,169 @@
++import type { Color, GameHistoryDetailDto } from '@chess/shared';
++import { useEffect, useState } from 'react';
++
++import {
++  formatClock,
++  parseBoard,
++  PIECE_GLYPH,
++  squareName,
++} from '@/entities/game';
++import { exportPgn } from '@/entities/history';
++import { ru } from '@/shared/i18n';
++
++const STANDARD_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++
++function download(text: string, name: string): void {
++  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
++  const anchor = document.createElement('a');
++  anchor.href = url;
++  anchor.download = name;
++  anchor.click();
++  URL.revokeObjectURL(url);
++}
++
++interface HistoryViewerProps {
++  detail: GameHistoryDetailDto;
++}
++
++export function HistoryViewer({ detail }: HistoryViewerProps) {
++  const [ply, setPly] = useState(detail.state.moves.length);
++  const [flipped, setFlipped] = useState(false);
++  const [playing, setPlaying] = useState(false);
++  const moves = detail.state.moves;
++
++  useEffect(() => setPly(moves.length), [detail.id, moves.length]);
++  useEffect(() => {
++    if (!playing) return;
++    const timer = window.setInterval(() => {
++      setPly((current) => {
++        if (current >= moves.length) {
++          setPlaying(false);
++          return current;
++        }
++        return current + 1;
++      });
++    }, 1000);
++    return () => window.clearInterval(timer);
++  }, [playing, moves.length]);
++
++  const fen = ply === 0 ? detail.initialFen ?? STANDARD_FEN : moves[ply - 1].fenAfter;
++  const board = parseBoard(fen);
++  const lastMove = ply > 0 ? moves[ply - 1] : undefined;
++  const mover: Color = ply % 2 === 1 ? 'w' : 'b';
++  const clock = ply > 0 ? (mover === 'w' ? lastMove?.whiteTimeMs : lastMove?.blackTimeMs) : undefined;
++  const checkSquare =
++    ply > 0 && moves[ply - 1].san.includes('+')
++      ? (() => {
++          const king = board.findIndex((piece) => piece?.type === 'k' && piece.color !== mover);
++          return king < 0 ? null : squareName(king, flipped);
++        })()
++      : null;
++
++  return (
++    <div className="match-card match-card--live">
++      <div className="match-board-column">
++        <div className="clocks">
++          <div className="clock clock--w">
++            <span className="clock__swatch" />
++            <span className="clock__name">{detail.whiteName ?? detail.whitePlayerId}</span>
++            <span className="clock__time">
++              {formatClock(ply % 2 === 1 ? clock : moves[0]?.whiteTimeMs)}
++            </span>
++          </div>
++          <div className="clock clock--b">
++            <span className="clock__swatch" />
++            <span className="clock__name">{detail.blackName ?? detail.blackPlayerId}</span>
++            <span className="clock__time">
++              {formatClock(ply % 2 === 0 && ply > 0 ? clock : moves[1]?.blackTimeMs)}
++            </span>
++          </div>
++        </div>
++        <div className="match-board" aria-label={ru.game.boardLabel}>
++          {board.map((piece, index) => {
++            const square = squareName(index, flipped);
++            const className = [
++              'square',
++              (Math.floor(index / 8) + (index % 8)) % 2 === 0 ? 'square--light' : 'square--dark',
++              lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
++              checkSquare === square ? 'square--check' : '',
++            ]
++              .filter(Boolean)
++              .join(' ');
++            return (
++              <span key={square} className={className}>
++                {piece && (
++                  <span className={`piece piece--${piece.color}`}>
++                    {PIECE_GLYPH[piece.color][piece.type]}
++                  </span>
++                )}
++              </span>
++            );
++          })}
++        </div>
++        <div className="actions">
++          <button className="button button--ghost button--small" type="button" onClick={() => setPly(0)}>
++            {ru.history.start}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply === 0}
++            onClick={() => setPly((current) => current - 1)}
++          >
++            {ru.history.backMove}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            disabled={ply >= moves.length}
++            onClick={() => setPly((current) => current + 1)}
++          >
++            {ru.history.nextMove}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            onClick={() => setPlaying((value) => !value)}
++          >
++            {playing ? ru.history.pause : ru.history.play}
++          </button>
++          <button
++            className="button button--ghost button--small"
++            type="button"
++            onClick={() => setFlipped((value) => !value)}
++          >
++            {ru.game.flip}
++          </button>
++        </div>
++      </div>
++
++      <div className="match-panel">
++        <h2 className="panel__title">{ru.history.viewer}</h2>
++        <p className="room-hint">
++          {detail.category ?? '—'} · {detail.startedAt?.slice(0, 10) ?? '—'}
++        </p>
++        <ol className="moves">
++          {moves.map((move, index) => (
++            <li key={move.halfmove}>
++              <button
++                className={index + 1 === ply ? 'moves__active' : undefined}
++                type="button"
++                onClick={() => setPly(index + 1)}
++              >
++                {index % 2 === 0 ? `${Math.floor(index / 2) + 1}. ` : ''}
++                {move.san}
++              </button>
++            </li>
++          ))}
++        </ol>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={() => exportPgn(detail.id).then((text) => download(text, `${detail.id}.pgn`))}
++        >
++          {ru.history.exportOne}
++        </button>
++      </div>
++    </div>
++  );
++}
+```
+### `apps/client/src/features/profile/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './ui/ProfilePanel';
+```
+### `apps/client/src/features/profile/model/use-profile.ts` — новый файл
+
+```diff
+@@ -0,0 +1,32 @@
++import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++
++import {
++  getCountries,
++  getMyProfile,
++  getPublicProfile,
++  updateProfile,
++} from '@/entities/profile';
++
++export function useMyProfile() {
++  return useQuery({ queryKey: ['profile', 'me'], queryFn: getMyProfile });
++}
++
++export function usePublicProfile(id: string) {
++  return useQuery({
++    queryKey: ['profile', id],
++    queryFn: () => getPublicProfile(id),
++    enabled: Boolean(id),
++  });
++}
++
++export function useCountries() {
++  return useQuery({ queryKey: ['countries'], queryFn: getCountries });
++}
++
++export function useUpdateProfile() {
++  const queryClient = useQueryClient();
++  return useMutation({
++    mutationFn: updateProfile,
++    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['profile'] }),
++  });
++}
+```
+### `apps/client/src/features/profile/ui/ProfilePanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,98 @@
++import type { ProfileDto } from '@chess/shared';
++import { useForm } from 'react-hook-form';
++
++import {
++  useCountries,
++  useMyProfile,
++  usePublicProfile,
++  useUpdateProfile,
++} from '@/features/profile/model/use-profile';
++import { ru } from '@/shared/i18n';
++
++type FormValues = { username: string; countryCode: string };
++
++function ProfileView({ profile }: { profile: ProfileDto }) {
++  return (
++    <div className="profile-card">
++      <h2 className="panel__title">{profile.username}</h2>
++      <dl className="profile">
++        <dt>{ru.profile.country}</dt>
++        <dd>{profile.country?.nameRu ?? '—'}</dd>
++        <dt>{ru.profile.games}</dt>
++        <dd>{profile.stats.games}</dd>
++        <dt>{ru.profile.wins}</dt>
++        <dd>{profile.stats.wins}</dd>
++        <dt>{ru.profile.losses}</dt>
++        <dd>{profile.stats.losses}</dd>
++        <dt>{ru.profile.draws}</dt>
++        <dd>{profile.stats.draws}</dd>
++      </dl>
++      <div className="profile-categories">
++        {Object.entries(profile.stats.byCategory).map(([category, count]) => (
++          <span className="badge" key={category}>
++            {category}: {count}
++          </span>
++        ))}
++      </div>
++    </div>
++  );
++}
++
++export function ProfilePanel() {
++  const { data, isLoading, error } = useMyProfile();
++  const countries = useCountries();
++  const updating = useUpdateProfile();
++  const { register, handleSubmit, reset } = useForm<FormValues>();
++
++  if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
++  if (error || !data) return <p className="alert alert--error">{ru.common.unknownError}</p>;
++
++  return (
++    <div className="profile-layout">
++      <ProfileView profile={data} />
++      <form
++        className="panel"
++        onSubmit={handleSubmit((values) => {
++          updating.mutate({
++            username: values.username,
++            countryCode: values.countryCode || null,
++          });
++          reset(values);
++        })}
++      >
++        <h2 className="panel__title">{ru.profile.edit}</h2>
++        <label className="field">
++          <span className="field__label">{ru.home.username}</span>
++          <input
++            className="field__input"
++            defaultValue={data.username}
++            {...register('username')}
++          />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.profile.country}</span>
++          <select className="field__input" defaultValue={data.country?.code ?? ''} {...register('countryCode')}>
++            <option value="">—</option>
++            {countries.data?.map((country) => (
++              <option key={country.code} value={country.code}>
++                {country.nameRu}
++              </option>
++            ))}
++          </select>
++        </label>
++        <button className="button" type="submit" disabled={updating.isPending}>
++          {ru.profile.save}
++        </button>
++        {updating.isSuccess && <p className="alert alert--success">{ru.profile.saved}</p>}
++        {updating.error && <p className="alert alert--error">{ru.common.unknownError}</p>}
++      </form>
++    </div>
++  );
++}
++
++export function PublicProfile({ id }: { id: string }) {
++  const { data, isLoading, error } = usePublicProfile(id);
++  if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
++  if (error || !data) return <p className="alert alert--error">{ru.profile.notFound}</p>;
++  return <ProfileView profile={data} />;
++}
+```
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -749,6 +749,133 @@ select {
+   }
+ }
+ 
++.filter-form {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
++  gap: 12px;
++}
++
++.filter-form .actions {
++  grid-column: 1 / -1;
++  flex-direction: row;
++}
++
++.history-list,
++.friend-list {
++  display: grid;
++  gap: 8px;
++}
++
++.history-item,
++.friend-row {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 12px;
++  padding: 12px 16px;
++  color: var(--text);
++  text-decoration: none;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.history-item:hover {
++  border-color: var(--accent);
++  text-decoration: none;
++}
++
++.history-item__date {
++  min-width: 96px;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.history-item__result {
++  font-weight: 600;
++}
++
++.history-item__meta {
++  margin-left: auto;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.history-page {
++  align-self: center;
++  font-variant-numeric: tabular-nums;
++}
++
++.history-import {
++  min-height: 120px;
++  resize: vertical;
++  font-family: ui-monospace, 'SFMono-Regular', monospace;
++  font-size: 0.85rem;
++}
++
++.friend-row__name {
++  font-weight: 600;
++}
++
++.friend-row__status {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friend-row__status--on {
++  color: var(--success);
++}
++
++.profile-layout {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  gap: 24px;
++}
++
++.profile-card {
++  display: grid;
++  align-content: start;
++  gap: 16px;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++  box-shadow: var(--shadow);
++}
++
++.profile-categories {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.moves button {
++  padding: 2px 6px;
++  font: inherit;
++  color: inherit;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.moves button:hover,
++.moves button.moves__active {
++  color: var(--primary-text);
++  background: var(--primary);
++}
++
++.admin {
++  display: grid;
++  gap: 16px;
++}
++
++@media (max-width: 900px) {
++  .profile-layout {
++    grid-template-columns: 1fr;
++  }
++}
++
+ @media (max-width: 520px) {
+   .header {
+     padding: 12px 16px;
+```
+### `apps/client/src/pages/admin/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { AdminPage } from './ui/AdminPage';
+```
+### `apps/client/src/pages/admin/ui/AdminPage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++import { AdminPanel } from '@/features/admin';
++import { ru } from '@/shared/i18n';
++
++export function AdminPage() {
++  return (
++    <div className="page page--wide">
++      <h1 className="page-title">{ru.admin.title}</h1>
++      <AdminPanel />
++    </div>
++  );
++}
+```
+### `apps/client/src/pages/friends/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { FriendsPage } from './ui/FriendsPage';
+```
+### `apps/client/src/pages/friends/ui/FriendsPage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++import { FriendsPanel } from '@/features/friends';
++import { ru } from '@/shared/i18n';
++
++export function FriendsPage() {
++  return (
++    <div className="page page--wide">
++      <h1 className="page-title">{ru.friends.title}</h1>
++      <FriendsPanel />
++    </div>
++  );
++}
+```
+### `apps/client/src/pages/history-detail/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { HistoryDetailPage } from './ui/HistoryDetailPage';
+```
+### `apps/client/src/pages/history-detail/ui/HistoryDetailPage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++import { Link, useParams } from 'react-router-dom';
++
++import { HistoryViewer,useGameHistory } from '@/features/history';
++import { ru } from '@/shared/i18n';
++
++export function HistoryDetailPage() {
++  const { id = '' } = useParams();
++  const { data, isLoading, error } = useGameHistory(id);
++
++  if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
++  if (error || !data) return <p className="alert alert--error">{ru.common.unknownError}</p>;
++
++  return (
++    <div className="page page--wide">
++      <div className="match-heading">
++        <h1 className="page-title">{ru.history.viewer}</h1>
++        <Link className="button button--ghost button--small" to="/history">
++          {ru.history.back}
++        </Link>
++      </div>
++      <HistoryViewer detail={data} />
++    </div>
++  );
++}
+```
+### `apps/client/src/pages/history/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { HistoryPage } from './ui/HistoryPage';
+```
+### `apps/client/src/pages/history/ui/HistoryPage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++import { HistoryList } from '@/features/history';
++import { ru } from '@/shared/i18n';
++
++export function HistoryPage() {
++  return (
++    <div className="page page--wide">
++      <h1 className="page-title">{ru.history.title}</h1>
++      <HistoryList />
++    </div>
++  );
++}
+```
+### `apps/client/src/pages/home/ui/HomePage.tsx` — изменён
+
+```diff
+@@ -30,6 +30,20 @@ export function HomePage() {
+           <Link className="button" to="/room">
+             {ru.home.play}
+           </Link>
++          <Link className="button button--ghost" to="/history">
++            {ru.home.history}
++          </Link>
++          <Link className="button button--ghost" to="/friends">
++            {ru.home.friends}
++          </Link>
++          <Link className="button button--ghost" to="/profile">
++            {ru.home.profile}
++          </Link>
++          {user.role === 'admin' && (
++            <Link className="button button--ghost" to="/admin">
++              {ru.home.admin}
++            </Link>
++          )}
+           <LogoutButton />
+           <LogoutAllButton />
+         </div>
+```
+### `apps/client/src/pages/profile-public/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { PublicProfilePage } from './ui/PublicProfilePage';
+```
+### `apps/client/src/pages/profile-public/ui/PublicProfilePage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,14 @@
++import { useParams } from 'react-router-dom';
++
++import { PublicProfile } from '@/features/profile';
++import { ru } from '@/shared/i18n';
++
++export function PublicProfilePage() {
++  const { id = '' } = useParams();
++  return (
++    <div className="page page--wide">
++      <h1 className="page-title">{ru.profile.public}</h1>
++      <PublicProfile id={id} />
++    </div>
++  );
++}
+```
+### `apps/client/src/pages/profile/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export { ProfilePage } from './ui/ProfilePage';
+```
+### `apps/client/src/pages/profile/ui/ProfilePage.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++import { ProfilePanel } from '@/features/profile';
++import { ru } from '@/shared/i18n';
++
++export function ProfilePage() {
++  return (
++    <div className="page page--wide">
++      <h1 className="page-title">{ru.profile.title}</h1>
++      <ProfilePanel />
++    </div>
++  );
++}
+```
+### `apps/client/src/shared/api/http.ts` — изменён
+
+```diff
+@@ -67,6 +67,33 @@ export async function apiRequest<T>(
+   return (await response.json()) as T;
+ }
+ 
++export async function apiRequestText(
++  path: string,
++  options: RequestInit = {},
++  allowRetry = true,
++): Promise<string> {
++  const headers = new Headers(options.headers);
++  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
++
++  let response: Response;
++  try {
++    response = await fetch(`${API_BASE}${path}`, {
++      ...options,
++      headers,
++      credentials: 'include',
++    });
++  } catch {
++    throw new ApiError(0, 'NETWORK_ERROR', 'Сервер недоступен. Проверьте подключение.');
++  }
++
++  if (response.status === 401 && allowRetry) {
++    const session = await refreshSession();
++    if (session) return apiRequestText(path, options, false);
++  }
++  if (!response.ok) throw await parseError(response);
++  return response.text();
++}
++
+ export function refreshSession(): Promise<AuthResponseDto | null> {
+   if (!refreshInFlight) {
+     refreshInFlight = (async () => {
+```
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -69,6 +69,10 @@ export const en = {
+     logout: 'Sign out',
+     logoutAll: 'Sign out everywhere',
+     play: 'Play',
++    history: 'History',
++    friends: 'Friends',
++    profile: 'Profile',
++    admin: 'Administration',
+   },
+   sessions: {
+     title: 'Active sessions',
+@@ -135,7 +139,6 @@ export const en = {
+       timeout: 'Time out',
+       draw_agreement: 'Draw by agreement',
+       aborted: 'Game aborted',
+-      abandonment: 'Player left',
+       administrative: 'Administrative decision',
+       stalemate: 'Stalemate',
+       repetition: 'Threefold repetition',
+@@ -143,6 +146,92 @@ export const en = {
+       insufficient_material: 'Insufficient material',
+     },
+   },
++  history: {
++    title: 'Game history',
++    all: 'All',
++    result: 'Result',
++    win: 'Win',
++    loss: 'Loss',
++    draw: 'Draw',
++    category: 'Category',
++    color: 'Color',
++    opponent: 'Opponent',
++    from: 'From',
++    to: 'To',
++    apply: 'Apply',
++    reset: 'Reset',
++    exportAll: 'Export all to PGN',
++    exportOne: 'Export game to PGN',
++    importTitle: 'Import PGN',
++    importHint: 'Paste PGN or choose a file',
++    import: 'Import',
++    importedCount: 'Games imported',
++    imported: 'Import',
++    empty: 'No games',
++    prev: 'Previous',
++    next: 'Next',
++    back: 'Back to history',
++    start: 'Start',
++    backMove: 'Previous move',
++    nextMove: 'Next move',
++    play: 'Play',
++    pause: 'Pause',
++    viewer: 'Game viewer',
++    plies: 'plies',
++  },
++  friends: {
++    title: 'Friends',
++    list: 'My friends',
++    search: 'Find players',
++    requests: 'Requests',
++    add: 'Add friend',
++    accept: 'Accept',
++    decline: 'Decline',
++    cancel: 'Cancel',
++    remove: 'Remove friend',
++    block: 'Block',
++    games: 'Games',
++    friendGames: 'Friend games',
++    empty: 'Nobody here',
++    online: 'Online',
++    offline: 'Offline',
++    incoming: 'Incoming',
++    outgoing: 'Outgoing',
++  },
++  profile: {
++    title: 'My profile',
++    public: 'Player profile',
++    country: 'Country',
++    games: 'Games',
++    wins: 'Wins',
++    losses: 'Losses',
++    draws: 'Draws',
++    edit: 'Edit profile',
++    save: 'Save',
++    saved: 'Saved',
++    notFound: 'Profile not found',
++  },
++  admin: {
++    title: 'Administration',
++    forbidden: 'Administrator role required',
++    users: 'Users',
++    reason: 'Reason',
++    active: 'Active',
++    blocked: 'Blocked',
++    block: 'Block',
++    unblock: 'Unblock',
++    logout: 'Revoke sessions',
++    settings: 'System settings',
++    settingKeys: {
++      maxObservers: 'Max observers',
++      roomTtlMinutes: 'Room TTL, min',
++      notificationRetentionDays: 'Notification retention, days',
++      mailDailyLimit: 'Mails per day',
++    },
++    stats: 'Statistics',
++    registrations: 'Registrations',
++    audit: 'Audit log',
++  },
+   privacy: {
+     title: 'Privacy policy',
+     updated: 'Version of November 13, 2026',
+```
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -67,6 +67,10 @@ export const ru = {
+     logout: 'Выйти',
+     logoutAll: 'Выйти везде',
+     play: 'Играть',
++    history: 'История',
++    friends: 'Друзья',
++    profile: 'Профиль',
++    admin: 'Админка',
+   },
+   sessions: {
+     title: 'Активные сессии',
+@@ -133,7 +137,6 @@ export const ru = {
+       timeout: 'Просрочка времени',
+       draw_agreement: 'Ничья по соглашению',
+       aborted: 'Партия отменена',
+-      abandonment: 'Уход игрока',
+       administrative: 'Решение администрации',
+       stalemate: 'Пат',
+       repetition: 'Троекратное повторение',
+@@ -141,6 +144,92 @@ export const ru = {
+       insufficient_material: 'Недостаточно материала',
+     },
+   },
++  history: {
++    title: 'История партий',
++    all: 'Все',
++    result: 'Результат',
++    win: 'Победа',
++    loss: 'Поражение',
++    draw: 'Ничья',
++    category: 'Категория',
++    color: 'Цвет',
++    opponent: 'Соперник',
++    from: 'С',
++    to: 'По',
++    apply: 'Применить',
++    reset: 'Сбросить',
++    exportAll: 'Экспорт всех в PGN',
++    exportOne: 'Экспорт партии в PGN',
++    importTitle: 'Импорт PGN',
++    importHint: 'Вставьте PGN или выберите файл',
++    import: 'Импортировать',
++    importedCount: 'Импортировано партий',
++    imported: 'Импорт',
++    empty: 'Партий нет',
++    prev: 'Назад',
++    next: 'Вперёд',
++    back: 'К истории',
++    start: 'В начало',
++    backMove: 'Предыдущий ход',
++    nextMove: 'Следующий ход',
++    play: 'Проиграть',
++    pause: 'Пауза',
++    viewer: 'Просмотр партии',
++    plies: 'полуходов',
++  },
++  friends: {
++    title: 'Друзья',
++    list: 'Мои друзья',
++    search: 'Поиск игроков',
++    requests: 'Заявки',
++    add: 'Добавить в друзья',
++    accept: 'Принять',
++    decline: 'Отклонить',
++    cancel: 'Отменить',
++    remove: 'Удалить из друзей',
++    block: 'Заблокировать',
++    games: 'Партии',
++    friendGames: 'Партии друга',
++    empty: 'Никого нет',
++    online: 'В сети',
++    offline: 'Не в сети',
++    incoming: 'Входящие',
++    outgoing: 'Исходящие',
++  },
++  profile: {
++    title: 'Мой профиль',
++    public: 'Профиль игрока',
++    country: 'Страна',
++    games: 'Партий',
++    wins: 'Побед',
++    losses: 'Поражений',
++    draws: 'Ничьих',
++    edit: 'Изменить профиль',
++    save: 'Сохранить',
++    saved: 'Сохранено',
++    notFound: 'Профиль не найден',
++  },
++  admin: {
++    title: 'Администрирование',
++    forbidden: 'Раздел доступен только администратору',
++    users: 'Учётные записи',
++    reason: 'Причина',
++    active: 'Активна',
++    blocked: 'Заблокирована',
++    block: 'Заблокировать',
++    unblock: 'Разблокировать',
++    logout: 'Завершить сессии',
++    settings: 'Системные настройки',
++    settingKeys: {
++      maxObservers: 'Максимум наблюдателей',
++      roomTtlMinutes: 'Срок комнаты, мин',
++      notificationRetentionDays: 'Хранение уведомлений, сут',
++      mailDailyLimit: 'Писем в сутки',
++    },
++    stats: 'Статистика',
++    registrations: 'Регистраций',
++    audit: 'Журнал аудита',
++  },
+   privacy: {
+     title: 'Политика конфиденциальности',
+     updated: 'Редакция от 13 ноября 2026 года',
+```
+
+## 2026-11-29 — Kursach: профиль и администрирование на backend
+
+Профиль без рейтинга: справочник ISO 3166-1 (249 стран), имя и страна, публичный профиль со статистикой побед/поражений/ничьих и категорий, скрытие админов и заблокированных. Админка: роль из токена, список учёток, блокировка с отзывом сессий/завершением активной партии/удалением комнат и дружбы, аудит, четыре настройки и статистика; CLI `admin:create` и `admin:disable`.
+
+Проверки: `pnpm --filter @chess/server test` — 152/152 (6 новых), клиент 4/4, `prisma validate`, typecheck, сборки, lint, `node --check` для CLI — без ошибок.
+
+### `apps/server/package.json` — изменён
+
+```diff
+@@ -12,6 +12,8 @@
+     "prisma:migrate": "prisma migrate dev",
+     "prisma:deploy": "prisma migrate deploy",
+     "check:auth": "node scripts/auth-acceptance.mjs",
++    "admin:create": "node scripts/admin-create.mjs",
++    "admin:disable": "node scripts/admin-disable.mjs",
+     "test": "jest",
+     "typecheck": "tsc --noEmit -p tsconfig.json"
+   },
+@@ -33,7 +35,6 @@
+     "class-transformer": "^0.5.1",
+     "class-validator": "^0.15.1",
+     "cookie-parser": "^1.4.7",
+-    "ioredis": "^6.1.0",
+     "nodemailer": "^10.5.0",
+     "passport": "^0.7.0",
+     "passport-jwt": "^4.0.1",
+```
+### `apps/server/prisma/migrations/20261129140000_profile_admin/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,291 @@
++ALTER TABLE "users" ADD COLUMN "country_code" TEXT;
++
++CREATE TABLE "countries" (
++  "code" TEXT NOT NULL,
++  "name_en" TEXT NOT NULL,
++  "name_ru" TEXT NOT NULL,
++  CONSTRAINT "countries_pkey" PRIMARY KEY ("code")
++);
++
++INSERT INTO "countries" ("code", "name_en", "name_ru") VALUES
++  ('AF', 'Afghanistan', 'Афганистан'),
++  ('AX', 'Åland Islands', 'Аландские о-ва'),
++  ('AL', 'Albania', 'Албания'),
++  ('DZ', 'Algeria', 'Алжир'),
++  ('AS', 'American Samoa', 'Американское Самоа'),
++  ('AD', 'Andorra', 'Андорра'),
++  ('AO', 'Angola', 'Ангола'),
++  ('AI', 'Anguilla', 'Ангилья'),
++  ('AQ', 'Antarctica', 'Антарктида'),
++  ('AG', 'Antigua and Barbuda', 'Антигуа и Барбуда'),
++  ('AR', 'Argentina', 'Аргентина'),
++  ('AM', 'Armenia', 'Армения'),
++  ('AW', 'Aruba', 'Аруба'),
++  ('AU', 'Australia', 'Австралия'),
++  ('AT', 'Austria', 'Австрия'),
++  ('AZ', 'Azerbaijan', 'Азербайджан'),
++  ('BS', 'Bahamas', 'Багамы'),
++  ('BH', 'Bahrain', 'Бахрейн'),
++  ('BD', 'Bangladesh', 'Бангладеш'),
++  ('BB', 'Barbados', 'Барбадос'),
++  ('BY', 'Belarus', 'Беларусь'),
++  ('BE', 'Belgium', 'Бельгия'),
++  ('BZ', 'Belize', 'Белиз'),
++  ('BJ', 'Benin', 'Бенин'),
++  ('BM', 'Bermuda', 'Бермудские о-ва'),
++  ('BT', 'Bhutan', 'Бутан'),
++  ('BO', 'Bolivia, Plurinational State of', 'Боливия'),
++  ('BQ', 'Bonaire, Sint Eustatius and Saba', 'Бонэйр, Синт-Эстатиус и Саба'),
++  ('BA', 'Bosnia and Herzegovina', 'Босния и Герцеговина'),
++  ('BW', 'Botswana', 'Ботсвана'),
++  ('BV', 'Bouvet Island', 'о-в Буве'),
++  ('BR', 'Brazil', 'Бразилия'),
++  ('IO', 'British Indian Ocean Territory', 'Британская территория в Индийском океане'),
++  ('BN', 'Brunei Darussalam', 'Бруней'),
++  ('BG', 'Bulgaria', 'Болгария'),
++  ('BF', 'Burkina Faso', 'Буркина-Фасо'),
++  ('BI', 'Burundi', 'Бурунди'),
++  ('CV', 'Cabo Verde', 'Кабо-Верде'),
++  ('KH', 'Cambodia', 'Камбоджа'),
++  ('CM', 'Cameroon', 'Камерун'),
++  ('CA', 'Canada', 'Канада'),
++  ('KY', 'Cayman Islands', 'о-ва Кайман'),
++  ('CF', 'Central African Republic', 'Центрально-Африканская Республика'),
++  ('TD', 'Chad', 'Чад'),
++  ('CL', 'Chile', 'Чили'),
++  ('CN', 'China', 'Китай'),
++  ('CX', 'Christmas Island', 'о-в Рождества'),
++  ('CC', 'Cocos (Keeling) Islands', 'Кокосовые о-ва'),
++  ('CO', 'Colombia', 'Колумбия'),
++  ('KM', 'Comoros', 'Коморы'),
++  ('CG', 'Congo', 'Конго - Браззавиль'),
++  ('CD', 'Congo, Democratic Republic of the', 'Конго - Киншаса'),
++  ('CK', 'Cook Islands', 'о-ва Кука'),
++  ('CR', 'Costa Rica', 'Коста-Рика'),
++  ('CI', 'Côte d''Ivoire', 'Кот-д’Ивуар'),
++  ('HR', 'Croatia', 'Хорватия'),
++  ('CU', 'Cuba', 'Куба'),
++  ('CW', 'Curaçao', 'Кюрасао'),
++  ('CY', 'Cyprus', 'Кипр'),
++  ('CZ', 'Czechia', 'Чехия'),
++  ('DK', 'Denmark', 'Дания'),
++  ('DJ', 'Djibouti', 'Джибути'),
++  ('DM', 'Dominica', 'Доминика'),
++  ('DO', 'Dominican Republic', 'Доминиканская Республика'),
++  ('EC', 'Ecuador', 'Эквадор'),
++  ('EG', 'Egypt', 'Египет'),
++  ('SV', 'El Salvador', 'Сальвадор'),
++  ('GQ', 'Equatorial Guinea', 'Экваториальная Гвинея'),
++  ('ER', 'Eritrea', 'Эритрея'),
++  ('EE', 'Estonia', 'Эстония'),
++  ('SZ', 'Eswatini', 'Эсватини'),
++  ('ET', 'Ethiopia', 'Эфиопия'),
++  ('FK', 'Falkland Islands (Malvinas)', 'Фолклендские о-ва'),
++  ('FO', 'Faroe Islands', 'Фарерские о-ва'),
++  ('FJ', 'Fiji', 'Фиджи'),
++  ('FI', 'Finland', 'Финляндия'),
++  ('FR', 'France', 'Франция'),
++  ('GF', 'French Guiana', 'Французская Гвиана'),
++  ('PF', 'French Polynesia', 'Французская Полинезия'),
++  ('TF', 'French Southern Territories', 'Французские Южные территории'),
++  ('GA', 'Gabon', 'Габон'),
++  ('GM', 'Gambia', 'Гамбия'),
++  ('GE', 'Georgia', 'Грузия'),
++  ('DE', 'Germany', 'Германия'),
++  ('GH', 'Ghana', 'Гана'),
++  ('GI', 'Gibraltar', 'Гибралтар'),
++  ('GR', 'Greece', 'Греция'),
++  ('GL', 'Greenland', 'Гренландия'),
++  ('GD', 'Grenada', 'Гренада'),
++  ('GP', 'Guadeloupe', 'Гваделупа'),
++  ('GU', 'Guam', 'Гуам'),
++  ('GT', 'Guatemala', 'Гватемала'),
++  ('GG', 'Guernsey', 'Гернси'),
++  ('GN', 'Guinea', 'Гвинея'),
++  ('GW', 'Guinea-Bissau', 'Гвинея-Бисау'),
++  ('GY', 'Guyana', 'Гайана'),
++  ('HT', 'Haiti', 'Гаити'),
++  ('HM', 'Heard Island and McDonald Islands', 'о-ва Херд и Макдональд'),
++  ('VA', 'Holy See', 'Ватикан'),
++  ('HN', 'Honduras', 'Гондурас'),
++  ('HK', 'Hong Kong', 'Гонконг (САР)'),
++  ('HU', 'Hungary', 'Венгрия'),
++  ('IS', 'Iceland', 'Исландия'),
++  ('IN', 'India', 'Индия'),
++  ('ID', 'Indonesia', 'Индонезия'),
++  ('IR', 'Iran, Islamic Republic of', 'Иран'),
++  ('IQ', 'Iraq', 'Ирак'),
++  ('IE', 'Ireland', 'Ирландия'),
++  ('IM', 'Isle of Man', 'о-в Мэн'),
++  ('IL', 'Israel', 'Израиль'),
++  ('IT', 'Italy', 'Италия'),
++  ('JM', 'Jamaica', 'Ямайка'),
++  ('JP', 'Japan', 'Япония'),
++  ('JE', 'Jersey', 'Джерси'),
++  ('JO', 'Jordan', 'Иордания'),
++  ('KZ', 'Kazakhstan', 'Казахстан'),
++  ('KE', 'Kenya', 'Кения'),
++  ('KI', 'Kiribati', 'Кирибати'),
++  ('KP', 'Korea, Democratic People''s Republic of', 'КНДР'),
++  ('KR', 'Korea, Republic of', 'Республика Корея'),
++  ('KW', 'Kuwait', 'Кувейт'),
++  ('KG', 'Kyrgyzstan', 'Киргизия'),
++  ('LA', 'Lao People''s Democratic Republic', 'Лаос'),
++  ('LV', 'Latvia', 'Латвия'),
++  ('LB', 'Lebanon', 'Ливан'),
++  ('LS', 'Lesotho', 'Лесото'),
++  ('LR', 'Liberia', 'Либерия'),
++  ('LY', 'Libya', 'Ливия'),
++  ('LI', 'Liechtenstein', 'Лихтенштейн'),
++  ('LT', 'Lithuania', 'Литва'),
++  ('LU', 'Luxembourg', 'Люксембург'),
++  ('MO', 'Macao', 'Макао (САР)'),
++  ('MG', 'Madagascar', 'Мадагаскар'),
++  ('MW', 'Malawi', 'Малави'),
++  ('MY', 'Malaysia', 'Малайзия'),
++  ('MV', 'Maldives', 'Мальдивы'),
++  ('ML', 'Mali', 'Мали'),
++  ('MT', 'Malta', 'Мальта'),
++  ('MH', 'Marshall Islands', 'Маршалловы о-ва'),
++  ('MQ', 'Martinique', 'Мартиника'),
++  ('MR', 'Mauritania', 'Мавритания'),
++  ('MU', 'Mauritius', 'Маврикий'),
++  ('YT', 'Mayotte', 'Майотта'),
++  ('MX', 'Mexico', 'Мексика'),
++  ('FM', 'Micronesia, Federated States of', 'Федеративные Штаты Микронезии'),
++  ('MD', 'Moldova, Republic of', 'Молдова'),
++  ('MC', 'Monaco', 'Монако'),
++  ('MN', 'Mongolia', 'Монголия'),
++  ('ME', 'Montenegro', 'Черногория'),
++  ('MS', 'Montserrat', 'Монтсеррат'),
++  ('MA', 'Morocco', 'Марокко'),
++  ('MZ', 'Mozambique', 'Мозамбик'),
++  ('MM', 'Myanmar', 'Мьянма (Бирма)'),
++  ('NA', 'Namibia', 'Намибия'),
++  ('NR', 'Nauru', 'Науру'),
++  ('NP', 'Nepal', 'Непал'),
++  ('NL', 'Netherlands, Kingdom of the', 'Нидерланды'),
++  ('NC', 'New Caledonia', 'Новая Каледония'),
++  ('NZ', 'New Zealand', 'Новая Зеландия'),
++  ('NI', 'Nicaragua', 'Никарагуа'),
++  ('NE', 'Niger', 'Нигер'),
++  ('NG', 'Nigeria', 'Нигерия'),
++  ('NU', 'Niue', 'Ниуэ'),
++  ('NF', 'Norfolk Island', 'о-в Норфолк'),
++  ('MK', 'North Macedonia', 'Северная Македония'),
++  ('MP', 'Northern Mariana Islands', 'Северные Марианские о-ва'),
++  ('NO', 'Norway', 'Норвегия'),
++  ('OM', 'Oman', 'Оман'),
++  ('PK', 'Pakistan', 'Пакистан'),
++  ('PW', 'Palau', 'Палау'),
++  ('PS', 'Palestine, State of', 'Палестинские территории'),
++  ('PA', 'Panama', 'Панама'),
++  ('PG', 'Papua New Guinea', 'Папуа — Новая Гвинея'),
++  ('PY', 'Paraguay', 'Парагвай'),
++  ('PE', 'Peru', 'Перу'),
++  ('PH', 'Philippines', 'Филиппины'),
++  ('PN', 'Pitcairn', 'о-ва Питкэрн'),
++  ('PL', 'Poland', 'Польша'),
++  ('PT', 'Portugal', 'Португалия'),
++  ('PR', 'Puerto Rico', 'Пуэрто-Рико'),
++  ('QA', 'Qatar', 'Катар'),
++  ('RE', 'Réunion', 'Реюньон'),
++  ('RO', 'Romania', 'Румыния'),
++  ('RU', 'Russian Federation', 'Россия'),
++  ('RW', 'Rwanda', 'Руанда'),
++  ('BL', 'Saint Barthélemy', 'Сен-Бартелеми'),
++  ('SH', 'Saint Helena, Ascension and Tristan da Cunha', 'о-в Св. Елены'),
++  ('KN', 'Saint Kitts and Nevis', 'Сент-Китс и Невис'),
++  ('LC', 'Saint Lucia', 'Сент-Люсия'),
++  ('MF', 'Saint Martin (French part)', 'Сен-Мартен'),
++  ('PM', 'Saint Pierre and Miquelon', 'Сен-Пьер и Микелон'),
++  ('VC', 'Saint Vincent and the Grenadines', 'Сент-Винсент и Гренадины'),
++  ('WS', 'Samoa', 'Самоа'),
++  ('SM', 'San Marino', 'Сан-Марино'),
++  ('ST', 'Sao Tome and Principe', 'Сан-Томе и Принсипи'),
++  ('SA', 'Saudi Arabia', 'Саудовская Аравия'),
++  ('SN', 'Senegal', 'Сенегал'),
++  ('RS', 'Serbia', 'Сербия'),
++  ('SC', 'Seychelles', 'Сейшельские о-ва'),
++  ('SL', 'Sierra Leone', 'Сьерра-Леоне'),
++  ('SG', 'Singapore', 'Сингапур'),
++  ('SX', 'Sint Maarten (Dutch part)', 'Синт-Мартен'),
++  ('SK', 'Slovakia', 'Словакия'),
++  ('SI', 'Slovenia', 'Словения'),
++  ('SB', 'Solomon Islands', 'Соломоновы о-ва'),
++  ('SO', 'Somalia', 'Сомали'),
++  ('ZA', 'South Africa', 'Южно-Африканская Республика'),
++  ('GS', 'South Georgia and the South Sandwich Islands', 'Южная Георгия и Южные Сандвичевы о-ва'),
++  ('SS', 'South Sudan', 'Южный Судан'),
++  ('ES', 'Spain', 'Испания'),
++  ('LK', 'Sri Lanka', 'Шри-Ланка'),
++  ('SD', 'Sudan', 'Судан'),
++  ('SR', 'Suriname', 'Суринам'),
++  ('SJ', 'Svalbard and Jan Mayen', 'Шпицберген и Ян-Майен'),
++  ('SE', 'Sweden', 'Швеция'),
++  ('CH', 'Switzerland', 'Швейцария'),
++  ('SY', 'Syrian Arab Republic', 'Сирия'),
++  ('TW', 'Taiwan, Province of China', 'Тайвань'),
++  ('TJ', 'Tajikistan', 'Таджикистан'),
++  ('TZ', 'Tanzania, United Republic of', 'Танзания'),
++  ('TH', 'Thailand', 'Таиланд'),
++  ('TL', 'Timor-Leste', 'Восточный Тимор'),
++  ('TG', 'Togo', 'Того'),
++  ('TK', 'Tokelau', 'Токелау'),
++  ('TO', 'Tonga', 'Тонга'),
++  ('TT', 'Trinidad and Tobago', 'Тринидад и Тобаго'),
++  ('TN', 'Tunisia', 'Тунис'),
++  ('TR', 'Türkiye', 'Турция'),
++  ('TM', 'Turkmenistan', 'Туркменистан'),
++  ('TC', 'Turks and Caicos Islands', 'Тёркс и Кайкос'),
++  ('TV', 'Tuvalu', 'Тувалу'),
++  ('UG', 'Uganda', 'Уганда'),
++  ('UA', 'Ukraine', 'Украина'),
++  ('AE', 'United Arab Emirates', 'ОАЭ'),
++  ('GB', 'United Kingdom of Great Britain and Northern Ireland', 'Великобритания'),
++  ('US', 'United States of America', 'Соединенные Штаты'),
++  ('UM', 'United States Minor Outlying Islands', 'Внешние малые о-ва (США)'),
++  ('UY', 'Uruguay', 'Уругвай'),
++  ('UZ', 'Uzbekistan', 'Узбекистан'),
++  ('VU', 'Vanuatu', 'Вануату'),
++  ('VE', 'Venezuela, Bolivarian Republic of', 'Венесуэла'),
++  ('VN', 'Viet Nam', 'Вьетнам'),
++  ('VG', 'Virgin Islands (British)', 'Виргинские о-ва (Великобритания)'),
++  ('VI', 'Virgin Islands (U.S.)', 'Виргинские о-ва (США)'),
++  ('WF', 'Wallis and Futuna', 'Уоллис и Футуна'),
++  ('EH', 'Western Sahara', 'Западная Сахара'),
++  ('YE', 'Yemen', 'Йемен'),
++  ('ZM', 'Zambia', 'Замбия'),
++  ('ZW', 'Zimbabwe', 'Зимбабве');
++
++CREATE TABLE "audit_logs" (
++  "id" TEXT NOT NULL,
++  "actor_id" TEXT NOT NULL,
++  "action" TEXT NOT NULL,
++  "target_id" TEXT,
++  "reason" TEXT,
++  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  CONSTRAINT "audit_logs_pkey" PRIMARY KEY ("id")
++);
++
++CREATE FUNCTION "audit_immutable"() RETURNS trigger AS $audit$
++BEGIN
++  RAISE EXCEPTION 'audit log is immutable';
++END;
++$audit$ LANGUAGE plpgsql;
++
++CREATE TRIGGER "audit_no_update_delete" BEFORE UPDATE OR DELETE ON "audit_logs"
++  FOR EACH ROW EXECUTE FUNCTION "audit_immutable"();
++
++CREATE TABLE "system_settings" (
++  "key" TEXT NOT NULL,
++  "value" INTEGER NOT NULL,
++  "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  CONSTRAINT "system_settings_pkey" PRIMARY KEY ("key")
++);
++
++INSERT INTO "system_settings" ("key", "value") VALUES
++  ('maxObservers', 20),
++  ('roomTtlMinutes', 30),
++  ('notificationRetentionDays', 30),
++  ('mailDailyLimit', 300);
+```
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -17,6 +17,7 @@ model User {
+   consentAt          DateTime  @default(now()) @map("consent_at")
+   emailVerifiedAt    DateTime? @map("email_verified_at")
+   blockedReason      String?   @map("blocked_reason")
++  countryCode        String?   @map("country_code")
+   createdAt          DateTime  @default(now()) @map("created_at")
+   updatedAt          DateTime  @updatedAt @map("updated_at")
+ 
+@@ -126,3 +127,65 @@ model Game {
+   @@index([importBatchId])
+   @@map("games")
+ }
++
++model FriendRequest {
++  id           String    @id @default(uuid())
++  requesterId  String    @map("requester_id")
++  addresseeId  String    @map("addressee_id")
++  status       String    @default("pending")
++  createdAt    DateTime  @default(now()) @map("created_at")
++  respondedAt  DateTime? @map("responded_at")
++
++  @@unique([requesterId, addresseeId])
++  @@index([addresseeId])
++  @@map("friend_requests")
++}
++
++model Friendship {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  friendId  String   @map("friend_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, friendId])
++  @@index([friendId])
++  @@map("friendships")
++}
++
++model Block {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  blockedId String   @map("blocked_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, blockedId])
++  @@map("blocks")
++}
++
++model Country {
++  code    String @id
++  nameEn  String @map("name_en")
++  nameRu  String @map("name_ru")
++
++  @@map("countries")
++}
++
++model AuditLog {
++  id        String   @id @default(uuid())
++  actorId   String   @map("actor_id")
++  action    String
++  targetId  String?  @map("target_id")
++  reason    String?
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@index([createdAt])
++  @@map("audit_logs")
++}
++
++model SystemSetting {
++  key       String   @id
++  value     Int
++  updatedAt DateTime @default(now()) @map("updated_at")
++
++  @@map("system_settings")
++}
+```
+### `apps/server/scripts/admin-create.mjs` — новый файл
+
+```diff
+@@ -0,0 +1,43 @@
++import { createHash, randomBytes } from 'node:crypto';
++
++import { PrismaClient } from '@prisma/client';
++import bcrypt from 'bcryptjs';
++
++const [email, username] = process.argv.slice(2);
++if (!email || !username) {
++  console.error('Usage: pnpm --filter @chess/server admin:create -- <email> <username>');
++  process.exit(1);
++}
++
++const prisma = new PrismaClient();
++const password = randomBytes(12).toString('base64url');
++const prehash = createHash('sha256').update(password).digest('base64');
++const passwordHash = await bcrypt.hash(prehash, 12);
++const now = new Date();
++const normalized = username.trim().toLowerCase();
++
++try {
++  const user = await prisma.user.create({
++    data: {
++      email: email.trim().toLowerCase(),
++      username: username.trim(),
++      usernameNormalized: normalized,
++      passwordHash,
++      role: 'admin',
++      consentAt: now,
++      emailVerifiedAt: now,
++    },
++  });
++  await prisma.auditLog.create({
++    data: {
++      actorId: user.id,
++      action: 'admin:create',
++      targetId: user.id,
++      reason: 'CLI admin account created',
++    },
++  });
++  console.log(`Admin created: ${user.username} (${user.id})`);
++  console.log(`One-time password: ${password}`);
++} finally {
++  await prisma.$disconnect();
++}
+```
+### `apps/server/scripts/admin-disable.mjs` — новый файл
+
+```diff
+@@ -0,0 +1,28 @@
++import { PrismaClient } from '@prisma/client';
++
++const [id] = process.argv.slice(2);
++if (!id) {
++  console.error('Usage: pnpm --filter @chess/server admin:disable -- <user-id>');
++  process.exit(1);
++}
++
++const prisma = new PrismaClient();
++
++try {
++  const user = await prisma.user.findUnique({ where: { id } });
++  if (!user) throw new Error('User not found');
++  if (user.role !== 'admin') throw new Error('User is not an administrator');
++
++  await prisma.user.update({ where: { id }, data: { role: 'player' } });
++  await prisma.auditLog.create({
++    data: {
++      actorId: id,
++      action: 'admin:disable',
++      targetId: id,
++      reason: 'CLI role revoked',
++    },
++  });
++  console.log(`Admin role disabled for ${user.username}`);
++} finally {
++  await prisma.$disconnect();
++}
+```
+### `apps/server/src/admin/admin.module.ts` — новый файл
+
+```diff
+@@ -0,0 +1,15 @@
++import { Module } from '@nestjs/common';
++
++import { ADMIN_REPOSITORY, AdminService } from '@/admin/application';
++import { PrismaAdminRepository } from '@/admin/infrastructure';
++import { AdminController } from '@/admin/presentation';
++
++@Module({
++  controllers: [AdminController],
++  providers: [
++    AdminService,
++    { provide: ADMIN_REPOSITORY, useClass: PrismaAdminRepository },
++  ],
++  exports: [AdminService],
++})
++export class AdminModule {}
+```
+### `apps/server/src/admin/application/admin.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,110 @@
++import type { AdminSettingsDto, AdminUserDto } from '@chess/shared';
++import { BadRequestException, ForbiddenException } from '@nestjs/common';
++
++import type { IAdminRepository } from '@/admin/domain';
++
++import { AdminService } from './admin.service';
++
++class FakeRepository implements IAdminRepository {
++  public readonly calls: string[] = [];
++  public target: AdminUserDto = {
++    id: 'target',
++    username: 'player',
++    role: 'player',
++    active: true,
++  };
++
++  public async listUsers() {
++    return { items: [this.target], total: 1 };
++  }
++
++  public async findUser() {
++    return this.target;
++  }
++
++  public async setBlocked() {
++    this.calls.push('blocked');
++  }
++
++  public async revokeSessions() {
++    this.calls.push('sessions');
++  }
++
++  public async finishActiveGame() {
++    this.calls.push('game');
++  }
++
++  public async removeRooms() {
++    this.calls.push('rooms');
++  }
++
++  public async removeFriendships() {
++    this.calls.push('friends');
++  }
++
++  public async writeAudit() {
++    this.calls.push('audit');
++  }
++
++  public async listAudit() {
++    return [];
++  }
++
++  public async getSettings(): Promise<AdminSettingsDto> {
++    return {
++      maxObservers: 20,
++      roomTtlMinutes: 30,
++      notificationRetentionDays: 30,
++      mailDailyLimit: 300,
++    };
++  }
++
++  public async setSetting() {
++    this.calls.push('setting');
++  }
++
++  public async stats() {
++    return { registrations: 1, games: 2, blocked: 0 };
++  }
++}
++
++describe('AdminService', () => {
++  it('Блокировка выполняет все побочные эффекты и пишет аудит', async () => {
++    const repository = new FakeRepository();
++    const result = await new AdminService(repository).block('admin', 'target', 'spam');
++
++    expect(result.active).toBe(false);
++    expect(repository.calls).toEqual([
++      'blocked',
++      'sessions',
++      'game',
++      'rooms',
++      'friends',
++      'audit',
++    ]);
++  });
++
++  it('Запрещает блокировать себя и админа, проверяет период статистики', async () => {
++    const repository = new FakeRepository();
++    const service = new AdminService(repository);
++
++    await expect(service.block('admin', 'admin', 'x')).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++    repository.target.role = 'admin';
++    await expect(service.block('admin', 'target', 'x')).rejects.toBeInstanceOf(
++      ForbiddenException,
++    );
++    repository.target.role = 'player';
++    expect(() => service.stats(14)).toThrow(BadRequestException);
++    await expect(service.unblock('admin', 'missing', 'x')).resolves.toBeUndefined();
++  });
++
++  it('Проверяет пределы настроек', async () => {
++    const service = new AdminService(new FakeRepository());
++    await expect(service.setSetting('maxObservers', 51)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++    await expect(service.setSetting('roomTtlMinutes', 30)).resolves.toBeUndefined();
++  });
++});
+```
+### `apps/server/src/admin/application/admin.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,103 @@
++import type {
++  AdminSettingsDto,
++  AdminStatsDto,
++  AdminUserDto,
++  AuditLogDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ForbiddenException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import { AdminUserFilter,IAdminRepository } from '@/admin/domain';
++
++import { ADMIN_REPOSITORY } from './constants';
++
++const SETTING_LIMITS: Record<keyof AdminSettingsDto, [number, number]> = {
++  maxObservers: [0, 50],
++  roomTtlMinutes: [5, 240],
++  notificationRetentionDays: [30, 365],
++  mailDailyLimit: [10, 1000],
++};
++
++@Injectable()
++export class AdminService {
++  constructor(
++    @Inject(ADMIN_REPOSITORY)
++    private readonly repository: IAdminRepository,
++  ) {}
++
++  public async listUsers(
++    filter: AdminUserFilter,
++  ): Promise<{ items: AdminUserDto[]; total: number; page: number; pages: number }> {
++    const { items, total } = await this.repository.listUsers(filter);
++    return {
++      items,
++      total,
++      page: filter.page,
++      pages: Math.max(1, Math.ceil(total / filter.limit)),
++    };
++  }
++
++  public async block(
++    actorId: string,
++    targetId: string,
++    reason: string,
++  ): Promise<AdminUserDto> {
++    const target = await this.findTarget(actorId, targetId);
++    const at = new Date();
++    await this.repository.setBlocked(targetId, reason, at);
++    await this.repository.revokeSessions(targetId, at);
++    await this.repository.finishActiveGame(targetId, at);
++    await this.repository.removeRooms(targetId);
++    await this.repository.removeFriendships(targetId);
++    await this.repository.writeAudit(actorId, 'block', targetId, reason);
++    return { ...target, blockedReason: reason, active: false };
++  }
++
++  public async unblock(actorId: string, targetId: string, reason: string): Promise<void> {
++    await this.findTarget(actorId, targetId);
++    await this.repository.setBlocked(targetId, null, new Date());
++    await this.repository.writeAudit(actorId, 'unblock', targetId, reason);
++  }
++
++  public async logout(actorId: string, targetId: string, reason: string): Promise<void> {
++    await this.findTarget(actorId, targetId);
++    await this.repository.revokeSessions(targetId, new Date());
++    await this.repository.writeAudit(actorId, 'logout', targetId, reason);
++  }
++
++  public async listAudit(page: number, limit: number): Promise<AuditLogDto[]> {
++    return this.repository.listAudit(page, limit);
++  }
++
++  public getSettings(): Promise<AdminSettingsDto> {
++    return this.repository.getSettings();
++  }
++
++  public async setSetting(key: keyof AdminSettingsDto, value: number): Promise<void> {
++    const [min, max] = SETTING_LIMITS[key];
++    if (!Number.isInteger(value) || value < min || value > max) {
++      throw new BadRequestException(`Setting ${key} must be between ${min} and ${max}`);
++    }
++    await this.repository.setSetting(key, value);
++  }
++
++  public stats(days: number): Promise<AdminStatsDto> {
++    if (![7, 30, 90].includes(days)) {
++      throw new BadRequestException('days must be 7, 30 or 90');
++    }
++    return this.repository.stats(days);
++  }
++
++  private async findTarget(actorId: string, targetId: string): Promise<AdminUserDto> {
++    if (actorId === targetId) throw new ForbiddenException('Cannot block yourself');
++    const target = await this.repository.findUser(targetId);
++    if (!target) throw new NotFoundException('User not found');
++    if (target.role === 'admin') throw new ForbiddenException('Cannot block an administrator');
++    return target;
++  }
++}
+```
+### `apps/server/src/admin/application/constants.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export const ADMIN_REPOSITORY = Symbol('ADMIN_REPOSITORY');
+```
+### `apps/server/src/admin/application/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './admin.service';
++export * from './constants';
+```
+### `apps/server/src/admin/domain/admin.repository.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,28 @@
++import type {
++  AdminSettingsDto,
++  AdminStatsDto,
++  AdminUserDto,
++  AuditLogDto,
++} from '@chess/shared';
++
++export interface AdminUserFilter {
++  query?: string;
++  blocked?: boolean;
++  page: number;
++  limit: number;
++}
++
++export interface IAdminRepository {
++  listUsers(filter: AdminUserFilter): Promise<{ items: AdminUserDto[]; total: number }>;
++  findUser(id: string): Promise<AdminUserDto | null>;
++  setBlocked(id: string, reason: string | null, at: Date): Promise<void>;
++  revokeSessions(id: string, at: Date): Promise<void>;
++  finishActiveGame(id: string, at: Date): Promise<void>;
++  removeRooms(id: string): Promise<void>;
++  removeFriendships(id: string): Promise<void>;
++  writeAudit(actorId: string, action: string, targetId: string, reason: string): Promise<void>;
++  listAudit(page: number, limit: number): Promise<AuditLogDto[]>;
++  getSettings(): Promise<AdminSettingsDto>;
++  setSetting(key: keyof AdminSettingsDto, value: number): Promise<void>;
++  stats(days: number): Promise<AdminStatsDto>;
++}
+```
+### `apps/server/src/admin/domain/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './admin.repository.interface';
+```
+### `apps/server/src/admin/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './admin.module';
+```
+### `apps/server/src/admin/infrastructure/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './prisma-admin.repository';
+```
+### `apps/server/src/admin/infrastructure/prisma-admin.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,170 @@
++import type { AdminSettingsDto, AdminStatsDto, AdminUserDto, AuditLogDto } from '@chess/shared';
++import type { Color } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { AdminUserFilter, IAdminRepository } from '@/admin/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++@Injectable()
++export class PrismaAdminRepository implements IAdminRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async listUsers(
++    filter: AdminUserFilter,
++  ): Promise<{ items: AdminUserDto[]; total: number }> {
++    const where = {
++      ...(filter.query
++        ? { usernameNormalized: { contains: filter.query.toLowerCase() } }
++        : {}),
++      ...(filter.blocked === undefined ? {} : { blockedReason: filter.blocked ? { not: null } : null }),
++    };
++    const [rows, total] = await this.prisma.$transaction([
++      this.prisma.user.findMany({
++        where,
++        skip: (filter.page - 1) * filter.limit,
++        take: filter.limit,
++        orderBy: { usernameNormalized: 'asc' },
++        select: { id: true, username: true, role: true, blockedReason: true },
++      }),
++      this.prisma.user.count({ where }),
++    ]);
++
++    return {
++      items: rows.map((row) => this.toUser(row)),
++      total,
++    };
++  }
++
++  public async findUser(id: string): Promise<AdminUserDto | null> {
++    const row = await this.prisma.user.findUnique({
++      where: { id },
++      select: { id: true, username: true, role: true, blockedReason: true },
++    });
++    return row ? this.toUser(row) : null;
++  }
++
++  public async setBlocked(id: string, reason: string | null, at: Date): Promise<void> {
++    await this.prisma.user.update({
++      where: { id },
++      data: { blockedReason: reason, updatedAt: at },
++    });
++  }
++
++  public async revokeSessions(id: string, at: Date): Promise<void> {
++    await this.prisma.session.updateMany({
++      where: { userId: id, revokedAt: null },
++      data: { revokedAt: at },
++    });
++  }
++
++  public async finishActiveGame(id: string, at: Date): Promise<void> {
++    const game = await this.prisma.game.findFirst({
++      where: {
++        status: 'in_progress',
++        OR: [{ whitePlayerId: id }, { blackPlayerId: id }],
++      },
++      select: { id: true, whitePlayerId: true, blackPlayerId: true },
++    });
++    if (!game) return;
++
++    const mine: Color = game.whitePlayerId === id ? 'w' : 'b';
++    const opponent = mine === 'w' ? game.blackPlayerId : game.whitePlayerId;
++    await this.prisma.game.update({
++      where: { id: game.id },
++      data: {
++        status: 'finished',
++        winner: opponent ?? null,
++        reason: 'administrative',
++        finishedAt: at,
++      },
++    });
++  }
++
++  public async removeRooms(id: string): Promise<void> {
++    await this.prisma.room.deleteMany({
++      where: {
++        OR: [{ creatorId: id }, { whitePlayerId: id }, { blackPlayerId: id }],
++      },
++    });
++  }
++
++  public async removeFriendships(id: string): Promise<void> {
++    await this.prisma.friendship.deleteMany({
++      where: { OR: [{ userId: id }, { friendId: id }] },
++    });
++    await this.prisma.friendRequest.deleteMany({
++      where: { OR: [{ requesterId: id }, { addresseeId: id }] },
++    });
++  }
++
++  public async writeAudit(
++    actorId: string,
++    action: string,
++    targetId: string,
++    reason: string,
++  ): Promise<void> {
++    await this.prisma.auditLog.create({
++      data: { actorId, action, targetId, reason },
++    });
++  }
++
++  public async listAudit(page: number, limit: number): Promise<AuditLogDto[]> {
++    const rows = await this.prisma.auditLog.findMany({
++      skip: (page - 1) * limit,
++      take: limit,
++      orderBy: { createdAt: 'desc' },
++    });
++    return rows.map((row) => ({
++      id: row.id,
++      actorId: row.actorId,
++      action: row.action,
++      targetId: row.targetId ?? undefined,
++      reason: row.reason ?? undefined,
++      createdAt: row.createdAt.toISOString(),
++    }));
++  }
++
++  public async getSettings(): Promise<AdminSettingsDto> {
++    const rows = await this.prisma.systemSetting.findMany();
++    const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
++    return {
++      maxObservers: values.maxObservers ?? 20,
++      roomTtlMinutes: values.roomTtlMinutes ?? 30,
++      notificationRetentionDays: values.notificationRetentionDays ?? 30,
++      mailDailyLimit: values.mailDailyLimit ?? 300,
++    };
++  }
++
++  public async setSetting(key: keyof AdminSettingsDto, value: number): Promise<void> {
++    await this.prisma.systemSetting.upsert({
++      where: { key },
++      create: { key, value },
++      update: { value, updatedAt: new Date() },
++    });
++  }
++
++  public async stats(days: number): Promise<AdminStatsDto> {
++    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
++    const [registrations, games, blocked] = await this.prisma.$transaction([
++      this.prisma.user.count({ where: { createdAt: { gte: since } } }),
++      this.prisma.game.count({ where: { startedAt: { gte: since } } }),
++      this.prisma.user.count({ where: { blockedReason: { not: null } } }),
++    ]);
++    return { registrations, games, blocked };
++  }
++
++  private toUser(row: {
++    id: string;
++    username: string;
++    role: string;
++    blockedReason: string | null;
++  }): AdminUserDto {
++    return {
++      id: row.id,
++      username: row.username,
++      role: row.role === 'admin' ? 'admin' : 'player',
++      blockedReason: row.blockedReason ?? undefined,
++      active: !row.blockedReason,
++    };
++  }
++}
+```
+### `apps/server/src/admin/presentation/admin.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,99 @@
++import type {
++  AdminSettingsDto as AdminSettingsResponse,
++  AdminStatsDto,
++  AdminUserDto,
++  AuditLogDto,
++} from '@chess/shared';
++import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
++import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
++
++import { AdminService } from '@/admin/application';
++import { CurrentUser, UseAuth } from '@/auth';
++
++import {
++  AdminPageQueryDto,
++  AdminReasonDto,
++  AdminSettingsDto,
++  AdminStatsQueryDto,
++  AdminUserQueryDto,
++} from './dto';
++import { AdminGuard } from './guards';
++
++@ApiTags('admin')
++@ApiBearerAuth()
++@UseAuth()
++@UseGuards(AdminGuard)
++@Controller('admin')
++export class AdminController {
++  constructor(private readonly admin: AdminService) {}
++
++  @Get('users')
++  @ApiOperation({ summary: 'Список учётных записей' })
++  public users(@Query() query: AdminUserQueryDto) {
++    return this.admin.listUsers({
++      page: query.page ?? 1,
++      limit: 20,
++      query: query.query,
++      blocked: query.blocked === undefined ? undefined : query.blocked === 'true',
++    });
++  }
++
++  @Post('users/:id/block')
++  @ApiOperation({ summary: 'Заблокировать пользователя' })
++  public block(
++    @CurrentUser('sub') actorId: string,
++    @Param('id') id: string,
++    @Body() body: AdminReasonDto,
++  ): Promise<AdminUserDto> {
++    return this.admin.block(actorId, id, body.reason);
++  }
++
++  @Post('users/:id/unblock')
++  @ApiOperation({ summary: 'Разблокировать пользователя' })
++  public unblock(
++    @CurrentUser('sub') actorId: string,
++    @Param('id') id: string,
++    @Body() body: AdminReasonDto,
++  ): Promise<void> {
++    return this.admin.unblock(actorId, id, body.reason);
++  }
++
++  @Post('users/:id/logout')
++  @ApiOperation({ summary: 'Принудительно завершить сессии' })
++  public logout(
++    @CurrentUser('sub') actorId: string,
++    @Param('id') id: string,
++    @Body() body: AdminReasonDto,
++  ): Promise<void> {
++    return this.admin.logout(actorId, id, body.reason);
++  }
++
++  @Get('audit')
++  @ApiOperation({ summary: 'Журнал аудита' })
++  public audit(@Query() query: AdminPageQueryDto): Promise<AuditLogDto[]> {
++    return this.admin.listAudit(query.page ?? 1, 20);
++  }
++
++  @Get('settings')
++  @ApiOperation({ summary: 'Системные настройки' })
++  public settings(): Promise<AdminSettingsResponse> {
++    return this.admin.getSettings();
++  }
++
++  @Patch('settings')
++  @ApiOperation({ summary: 'Изменить системные настройки' })
++  public async updateSettings(@Body() body: AdminSettingsDto): Promise<AdminSettingsResponse> {
++    for (const [key, value] of Object.entries(body)) {
++      if (value !== undefined) {
++        await this.admin.setSetting(key as keyof AdminSettingsResponse, value);
++      }
++    }
++    return this.admin.getSettings();
++  }
++
++  @Get('stats')
++  @ApiOperation({ summary: 'Статистика регистраций и партий' })
++  public stats(@Query() query: AdminStatsQueryDto): Promise<AdminStatsDto> {
++    return this.admin.stats(query.days ?? 7);
++  }
++}
+```
+### `apps/server/src/admin/presentation/dto/admin.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,88 @@
++import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
++import { Type } from 'class-transformer';
++import {
++  IsIn,
++  IsInt,
++  IsOptional,
++  IsString,
++  Max,
++  MaxLength,
++  Min,
++} from 'class-validator';
++
++export class AdminReasonDto {
++  @ApiProperty()
++  @IsString()
++  @MaxLength(500)
++  reason!: string;
++}
++
++export class AdminUserQueryDto {
++  @ApiPropertyOptional({ minimum: 1, default: 1 })
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(1)
++  page?: number;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsString()
++  query?: string;
++
++  @ApiPropertyOptional({ enum: ['true', 'false'] })
++  @IsOptional()
++  @IsIn(['true', 'false'])
++  blocked?: string;
++}
++
++export class AdminPageQueryDto {
++  @ApiPropertyOptional({ minimum: 1, default: 1 })
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(1)
++  page?: number;
++}
++
++export class AdminStatsQueryDto {
++  @ApiPropertyOptional({ enum: [7, 30, 90], default: 7 })
++  @IsOptional()
++  @Type(() => Number)
++  @IsIn([7, 30, 90])
++  days?: number;
++}
++
++export class AdminSettingsDto {
++  @ApiPropertyOptional()
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(0)
++  @Max(50)
++  maxObservers?: number;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(5)
++  @Max(240)
++  roomTtlMinutes?: number;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(30)
++  @Max(365)
++  notificationRetentionDays?: number;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(10)
++  @Max(1000)
++  mailDailyLimit?: number;
++}
+```
+### `apps/server/src/admin/presentation/dto/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './admin.dto';
+```
+### `apps/server/src/admin/presentation/guards/admin.guard.ts` — новый файл
+
+```diff
+@@ -0,0 +1,14 @@
++import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
++
++import type { AccessPayload } from '@/auth/application';
++
++@Injectable()
++export class AdminGuard implements CanActivate {
++  public canActivate(context: ExecutionContext): boolean {
++    const user = context.switchToHttp().getRequest<{ user?: AccessPayload }>().user;
++    if (user?.role !== 'admin') {
++      throw new ForbiddenException('Administrator role required');
++    }
++    return true;
++  }
++}
+```
+### `apps/server/src/admin/presentation/guards/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './admin.guard';
+```
+### `apps/server/src/admin/presentation/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './admin.controller';
++export * from './dto';
++export * from './guards';
+```
+### `apps/server/src/app.module.ts` — изменён
+
+```diff
+@@ -2,11 +2,14 @@ import { Module } from '@nestjs/common';
+ import { ConfigModule } from '@nestjs/config';
+ import { ScheduleModule } from '@nestjs/schedule';
+ 
++import { AdminModule } from '@/admin';
+ import { AppController } from '@/app.controller';
+ import { AppService } from '@/app.service';
+ import { AuthModule } from '@/auth';
++import { FriendsModule } from '@/friends';
+ import { GameModule } from '@/game';
+ import { HistoryModule } from '@/history';
++import { ProfileModule } from '@/profile';
+ import { RoomModule } from '@/room';
+ import { appConfig } from '@/shared/config';
+ import { SharedModule } from '@/shared/shared.module';
+@@ -23,6 +26,9 @@ import { SharedModule } from '@/shared/shared.module';
+     GameModule,
+     RoomModule,
+     HistoryModule,
++    FriendsModule,
++    ProfileModule,
++    AdminModule,
+   ],
+   controllers: [AppController],
+   providers: [AppService],
+```
+### `apps/server/src/auth/auth.module.ts` — изменён
+
+```diff
+@@ -57,6 +57,13 @@ import { AuthController, HttpAuthGuard, WsAuthGuard } from '@/auth/presentation'
+       useFactory: createMailer,
+     },
+   ],
+-  exports: [AuthService, SessionService, HttpAuthGuard, WsAuthGuard],
++  exports: [
++    AuthService,
++    SessionService,
++    HttpAuthGuard,
++    WsAuthGuard,
++    USER_REPOSITORY,
++    SESSION_REPOSITORY,
++  ],
+ })
+ export class AuthModule {}
+```
+### `apps/server/src/auth/domain/entities/user.entity.ts` — изменён
+
+```diff
+@@ -3,12 +3,16 @@ import { AggregateRoot } from '@/shared/domain';
+ 
+ export type UserRole = 'player' | 'admin';
+ 
++const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,20}$/;
++const COUNTRY_PATTERN = /^[A-Z]{2}$/;
++
+ export interface UserProps {
+   email: string;
+   username: string;
+   usernameNormalized: string;
+   passwordHash: string;
+   role: UserRole;
++  countryCode?: string;
+   consentAt: Date;
+   emailVerifiedAt?: Date;
+   blockedReason?: string;
+@@ -76,6 +80,10 @@ export class User extends AggregateRoot<UserProps, string> {
+     return this.props.role;
+   }
+ 
++  get countryCode(): string | undefined {
++    return this.props.countryCode;
++  }
++
+   get consentAt(): Date {
+     return this.props.consentAt;
+   }
+@@ -109,4 +117,28 @@ export class User extends AggregateRoot<UserProps, string> {
+     this.props.passwordHash = passwordHash;
+     this.props.updated_at = at;
+   }
++
++  public changeUsername(username: string, at: Date = new Date()): void {
++    const trimmed = username.trim();
++    if (!USERNAME_PATTERN.test(trimmed)) {
++      throw new Error('Invalid username');
++    }
++    this.props.username = trimmed;
++    this.props.usernameNormalized = User.normalizeUsername(trimmed);
++    this.props.updated_at = at;
++  }
++
++  public changeCountry(code: string, at: Date = new Date()): void {
++    const upper = code.trim().toUpperCase();
++    if (!COUNTRY_PATTERN.test(upper)) {
++      throw new Error('Invalid country code');
++    }
++    this.props.countryCode = upper;
++    this.props.updated_at = at;
++  }
++
++  public clearCountry(at: Date = new Date()): void {
++    this.props.countryCode = undefined;
++    this.props.updated_at = at;
++  }
+ }
+```
+### `apps/server/src/auth/infrastructure/repositories/prisma-user.repository.ts` — изменён
+
+```diff
+@@ -36,6 +36,7 @@ export class PrismaUserRepository implements IUserRepository {
+         usernameNormalized: user.usernameNormalized,
+         passwordHash: user.password,
+         role: user.role,
++        countryCode: user.countryCode ?? null,
+         consentAt: user.consentAt,
+         emailVerifiedAt: user.emailVerifiedAt,
+         blockedReason: user.blockedReason,
+@@ -48,6 +49,7 @@ export class PrismaUserRepository implements IUserRepository {
+         usernameNormalized: user.usernameNormalized,
+         passwordHash: user.password,
+         role: user.role,
++        countryCode: user.countryCode ?? null,
+         emailVerifiedAt: user.emailVerifiedAt,
+         blockedReason: user.blockedReason,
+         updatedAt: user.updated_at,
+@@ -82,6 +84,7 @@ export class PrismaUserRepository implements IUserRepository {
+     usernameNormalized: string;
+     passwordHash: string;
+     role: string;
++    countryCode: string | null;
+     consentAt: Date;
+     emailVerifiedAt: Date | null;
+     blockedReason: string | null;
+@@ -94,6 +97,7 @@ export class PrismaUserRepository implements IUserRepository {
+       usernameNormalized: record.usernameNormalized,
+       passwordHash: record.passwordHash,
+       role: record.role === 'admin' ? 'admin' : 'player',
++      countryCode: record.countryCode ?? undefined,
+       consentAt: record.consentAt,
+       emailVerifiedAt: record.emailVerifiedAt ?? undefined,
+       blockedReason: record.blockedReason ?? undefined,
+```
+### `apps/server/src/profile/application/constants.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export const PROFILE_REPOSITORY = Symbol('PROFILE_REPOSITORY');
+```
+### `apps/server/src/profile/application/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './constants';
++export * from './profile.service';
+```
+### `apps/server/src/profile/application/profile.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,66 @@
++import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
++
++import { IProfileRepository, ProfileUser } from '@/profile/domain';
++
++import { ProfileService } from './profile.service';
++
++const id = 'user-1';
++const user: ProfileUser = {
++  id,
++  username: 'Player1',
++  role: 'player',
++  countryCode: 'RU',
++};
++
++const repository: IProfileRepository = {
++  findUser: async () => user,
++  findUsernameOwner: async () => null,
++  updateUser: async (_id, changes) => ({ ...user, ...changes }),
++  findCountry: async (code) =>
++    code === 'RU' ? { code: 'RU', nameRu: 'Россия', nameEn: 'Russia' } : null,
++  listCountries: async () => [],
++  statsFor: async () => ({ games: 2, wins: 1, losses: 0, draws: 1, byCategory: { blitz: 2 } }),
++};
++
++describe('ProfileService', () => {
++  it('Отдаёт профиль без почты и со статистикой', async () => {
++    const profile = await new ProfileService(repository).getPublic(id);
++
++    expect(profile).not.toHaveProperty('email');
++    expect(profile.country?.code).toBe('RU');
++    expect(profile.stats).toEqual({
++      games: 2,
++      wins: 1,
++      losses: 0,
++      draws: 1,
++      byCategory: { blitz: 2 },
++    });
++  });
++
++  it('Скрывает профили админов и заблокированных', async () => {
++    const admin = new ProfileService({
++      ...repository,
++      findUser: async () => ({ ...user, role: 'admin' }),
++    });
++    await expect(admin.getPublic(id)).rejects.toBeInstanceOf(NotFoundException);
++
++    const blocked = new ProfileService({
++      ...repository,
++      findUser: async () => ({ ...user, blockedReason: 'spam' }),
++    });
++    await expect(blocked.getPublic(id)).rejects.toBeInstanceOf(NotFoundException);
++  });
++
++  it('Отклоняет занятое имя и неизвестную страну', async () => {
++    const service = new ProfileService({
++      ...repository,
++      findUsernameOwner: async () => ({ id: 'other' }),
++    });
++    await expect(service.update(id, { username: 'newname' })).rejects.toBeInstanceOf(
++      ConflictException,
++    );
++    await expect(service.update(id, { countryCode: 'XX' })).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++  });
++});
+```
+### `apps/server/src/profile/application/profile.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,98 @@
++import type { ProfileDto, UpdateProfileDto } from '@chess/shared';
++import {
++  BadRequestException,
++  ConflictException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import { IProfileRepository, ProfileUser } from '@/profile/domain';
++
++import { PROFILE_REPOSITORY } from './constants';
++
++const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,20}$/;
++const COUNTRY_PATTERN = /^[A-Z]{2}$/;
++
++@Injectable()
++export class ProfileService {
++  constructor(
++    @Inject(PROFILE_REPOSITORY)
++    private readonly profiles: IProfileRepository,
++  ) {}
++
++  public async getPublic(userId: string): Promise<ProfileDto> {
++    const user = await this.findUser(userId);
++    if (user.role === 'admin' || user.blockedReason) {
++      throw new NotFoundException('Profile not found');
++    }
++    return this.toDto(user);
++  }
++
++  public async getMine(userId: string): Promise<ProfileDto> {
++    return this.toDto(await this.findUser(userId));
++  }
++
++  public async update(userId: string, input: UpdateProfileDto): Promise<ProfileDto> {
++    await this.findUser(userId);
++    const changes: {
++      username?: string;
++      usernameNormalized?: string;
++      countryCode?: string | null;
++    } = {};
++
++    if (input.username !== undefined) {
++      const username = input.username.trim();
++      if (!USERNAME_PATTERN.test(username)) {
++        throw new BadRequestException('Invalid username');
++      }
++      const normalized = username.toLowerCase();
++      const owner = await this.profiles.findUsernameOwner(normalized);
++      if (owner && owner.id !== userId) {
++        throw new ConflictException('Username is already taken');
++      }
++      changes.username = username;
++      changes.usernameNormalized = normalized;
++    }
++
++    if (input.countryCode !== undefined) {
++      if (input.countryCode === null) {
++        changes.countryCode = null;
++      } else {
++        const code = input.countryCode.trim().toUpperCase();
++        if (!COUNTRY_PATTERN.test(code)) {
++          throw new BadRequestException('Invalid country code');
++        }
++        if (!(await this.profiles.findCountry(code))) {
++          throw new BadRequestException('Unknown country code');
++        }
++        changes.countryCode = code;
++      }
++    }
++
++    const updated = await this.profiles.updateUser(userId, changes);
++    return this.toDto(updated);
++  }
++
++  public async listCountries() {
++    return this.profiles.listCountries();
++  }
++
++  private async findUser(userId: string): Promise<ProfileUser> {
++    const user = await this.profiles.findUser(userId);
++    if (!user) throw new NotFoundException('User not found');
++    return user;
++  }
++
++  private async toDto(user: ProfileUser): Promise<ProfileDto> {
++    const country = user.countryCode
++      ? (await this.profiles.findCountry(user.countryCode)) ?? undefined
++      : undefined;
++    return {
++      id: user.id,
++      username: user.username,
++      country,
++      stats: await this.profiles.statsFor(user.id),
++    };
++  }
++}
+```
+### `apps/server/src/profile/domain/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './profile.repository.interface';
+```
+### `apps/server/src/profile/domain/profile.repository.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++import type { CountryDto, ProfileStatsDto } from '@chess/shared';
++
++export interface ProfileUser {
++  id: string;
++  username: string;
++  role: 'player' | 'admin';
++  blockedReason?: string;
++  countryCode?: string | null;
++}
++
++export interface ProfileUserChanges {
++  username?: string;
++  usernameNormalized?: string;
++  countryCode?: string | null;
++}
++
++export interface IProfileRepository {
++  findUser(id: string): Promise<ProfileUser | null>;
++  findUsernameOwner(normalized: string): Promise<{ id: string } | null>;
++  updateUser(id: string, changes: ProfileUserChanges): Promise<ProfileUser>;
++  findCountry(code: string): Promise<CountryDto | null>;
++  listCountries(): Promise<CountryDto[]>;
++  statsFor(userId: string): Promise<ProfileStatsDto>;
++}
+```
+### `apps/server/src/profile/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './profile.module';
+```
+### `apps/server/src/profile/infrastructure/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './prisma-profile.repository';
+```
+### `apps/server/src/profile/infrastructure/prisma-profile.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,100 @@
++import type { CountryDto, GameCategory, ProfileStatsDto } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import {
++  IProfileRepository,
++  ProfileUser,
++  ProfileUserChanges,
++} from '@/profile/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++function categoryOf(minutes: number | null, increment: number | null): GameCategory | undefined {
++  if (minutes === null || increment === null) return undefined;
++  const seconds = minutes * 60 + increment * 40;
++  return seconds < 180 ? 'bullet' : seconds < 600 ? 'blitz' : 'rapid';
++}
++
++@Injectable()
++export class PrismaProfileRepository implements IProfileRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findUser(id: string): Promise<ProfileUser | null> {
++    const row = await this.prisma.user.findUnique({
++      where: { id },
++      select: {
++        id: true,
++        username: true,
++        role: true,
++        blockedReason: true,
++        countryCode: true,
++      },
++    });
++    if (!row) return null;
++    return {
++      id: row.id,
++      username: row.username,
++      role: row.role === 'admin' ? 'admin' : 'player',
++      blockedReason: row.blockedReason ?? undefined,
++      countryCode: row.countryCode ?? undefined,
++    };
++  }
++
++  public async findUsernameOwner(normalized: string): Promise<{ id: string } | null> {
++    return this.prisma.user.findUnique({
++      where: { usernameNormalized: normalized },
++      select: { id: true },
++    });
++  }
++
++  public async updateUser(id: string, changes: ProfileUserChanges): Promise<ProfileUser> {
++    await this.prisma.user.update({ where: { id }, data: changes });
++    return (await this.findUser(id))!;
++  }
++
++  public async findCountry(code: string): Promise<CountryDto | null> {
++    const row = await this.prisma.country.findUnique({ where: { code: code.toUpperCase() } });
++    if (!row) return null;
++    return { code: row.code, nameRu: row.nameRu, nameEn: row.nameEn };
++  }
++
++  public async listCountries(): Promise<CountryDto[]> {
++    const rows = await this.prisma.country.findMany({ orderBy: { nameRu: 'asc' } });
++    return rows.map((row) => ({ code: row.code, nameRu: row.nameRu, nameEn: row.nameEn }));
++  }
++
++  public async statsFor(userId: string): Promise<ProfileStatsDto> {
++    const games = await this.prisma.game.findMany({
++      where: {
++        OR: [{ whitePlayerId: userId }, { blackPlayerId: userId }],
++        status: 'finished',
++      },
++      select: {
++        winner: true,
++        whitePlayerId: true,
++        blackPlayerId: true,
++        timeControlMinutes: true,
++        timeControlIncrementSeconds: true,
++      },
++    });
++
++    const stats: ProfileStatsDto = {
++      games: games.length,
++      wins: 0,
++      losses: 0,
++      draws: 0,
++      byCategory: {},
++    };
++
++    for (const game of games) {
++      const myColor = game.whitePlayerId === userId ? 'w' : 'b';
++      if (game.winner === 'draw') stats.draws += 1;
++      else if (game.winner === myColor) stats.wins += 1;
++      else stats.losses += 1;
++
++      const category = categoryOf(game.timeControlMinutes, game.timeControlIncrementSeconds);
++      if (category) stats.byCategory[category] = (stats.byCategory[category] ?? 0) + 1;
++    }
++
++    return stats;
++  }
++}
+```
+### `apps/server/src/profile/presentation/dto/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './profile.dto';
+```
+### `apps/server/src/profile/presentation/dto/profile.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,17 @@
++import { ApiPropertyOptional } from '@nestjs/swagger';
++import { IsOptional, IsString, Matches } from 'class-validator';
++
++import { USERNAME_REGEX } from '@/auth/application';
++
++export class UpdateProfileDto {
++  @ApiPropertyOptional()
++  @IsOptional()
++  @Matches(USERNAME_REGEX)
++  username?: string;
++
++  @ApiPropertyOptional()
++  @IsOptional()
++  @IsString()
++  @Matches(/^[A-Za-z]{2}$/)
++  countryCode?: string;
++}
+```
+### `apps/server/src/profile/presentation/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './dto';
++export * from './profile.controller';
+```
+### `apps/server/src/profile/presentation/profile.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,45 @@
++import type { CountryDto, ProfileDto } from '@chess/shared';
++import { Body, Controller, Get, Param, Patch } from '@nestjs/common';
++import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
++
++import { CurrentUser, UseAuth } from '@/auth';
++import { ProfileService } from '@/profile/application';
++
++import { UpdateProfileDto } from './dto';
++
++@ApiTags('profile')
++@Controller()
++export class ProfileController {
++  constructor(private readonly profiles: ProfileService) {}
++
++  @Get('countries')
++  @ApiOperation({ summary: 'Справочник стран ISO 3166-1' })
++  public countries(): Promise<CountryDto[]> {
++    return this.profiles.listCountries();
++  }
++
++  @Get('profiles/:id')
++  @ApiOperation({ summary: 'Публичный профиль без рейтинга' })
++  public publicProfile(@Param('id') id: string): Promise<ProfileDto> {
++    return this.profiles.getPublic(id);
++  }
++
++  @Get('profile/me')
++  @ApiBearerAuth()
++  @UseAuth()
++  @ApiOperation({ summary: 'Свой профиль' })
++  public mine(@CurrentUser('sub') userId: string): Promise<ProfileDto> {
++    return this.profiles.getMine(userId);
++  }
++
++  @Patch('profile/me')
++  @ApiBearerAuth()
++  @UseAuth()
++  @ApiOperation({ summary: 'Изменить имя и страну' })
++  public update(
++    @CurrentUser('sub') userId: string,
++    @Body() body: UpdateProfileDto,
++  ): Promise<ProfileDto> {
++    return this.profiles.update(userId, body);
++  }
++}
+```
+### `apps/server/src/profile/profile.module.ts` — новый файл
+
+```diff
+@@ -0,0 +1,15 @@
++import { Module } from '@nestjs/common';
++
++import { PROFILE_REPOSITORY, ProfileService } from '@/profile/application';
++import { PrismaProfileRepository } from '@/profile/infrastructure';
++import { ProfileController } from '@/profile/presentation';
++
++@Module({
++  controllers: [ProfileController],
++  providers: [
++    ProfileService,
++    { provide: PROFILE_REPOSITORY, useClass: PrismaProfileRepository },
++  ],
++  exports: [ProfileService],
++})
++export class ProfileModule {}
+```
+### `docs/profile-admin-backend-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,35 @@
++# Профиль и администрирование — kursach (backend)
++
++Согласовано 29 ноября 2026 года. Только backend, визуальный мир и структуру каталогов не меняем.
++
++## Профиль
++
++Новый модуль `profile` в четырёх слоях. В `users` добавляется `countryCode`; справочник `countries` (ISO 3166-1 alpha-2, русское и английское имя) заполняется миграцией. `User` получает `changeUsername` и `changeCountry` с валидацией.
++
++- `GET /profiles/:id` — публичные имя, страна и счётчики: партии, победы, поражения, ничьи.
++- `GET /profile/me`, `PATCH /profile/me` — имя и страна владельца.
++- Профили администраторов и заблокированных не отдаются (`404`). Почта наружу не уходит. Рейтинг не хранится и не выводится.
++- Статистика читается из таблицы `games` через read-only репозиторий профиля; категория считается как в истории: `minutes*60 + 40*increment`.
++
++## Администрирование
++
++Новый модуль `admin`. Доступ — по роли `admin` из access-токена; игрок получает `403`.
++
++- `GET /admin/users` — поиск и фильтр активна/заблокирована, по 20 на страницу.
++- `POST /admin/users/:id/block` — причина до 500 символов; отзыв всех сессий, завершение активной партии с `administrative`, удаление комнат и дружбы, запись в аудит.
++- `POST /admin/users/:id/unblock`, `POST /admin/users/:id/logout`.
++- `GET /admin/audit` — неизменяемый журнал; `GET/PATCH /admin/settings` — четыре настройки с жёсткими пределами.
++- `GET /admin/stats` — регистрации и партии по дням за 7/30/90 дней.
++- Нельзя блокировать себя и другого администратора.
++
++## CLI
++
++`pnpm --filter @chess/server admin:create -- <email> <username>` создаёт администратора с одноразовой ссылкой установки пароля и записью в аудит; `admin:disable -- <id>` снимает роль. Скрипты — mjs через Prisma и bcryptjs, секреты только из env.
++
++## Ошибки и тесты
++
++Невалидные имя/страна/причина/настройки — `400`; чужой профиль и пользователь — `404`; отсутствие роли — `403`. Тесты: смена имени/страны, публичный профиль и скрытие админов, подсчёт статистики, блокировка с побочными эффектами, запрет self/admin, настройки и аудит. Проверки: тесты, typecheck, сборка, lint, prisma validate.
++
++## Не входит
++
++Уведомления о блокировке, приглашения, RabbitMQ, UI, график рейтинга и распределение рейтингов в статистике.
+```
+### `packages/shared/src/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,7 @@
+ export * from './events';
++export * from './types/admin';
+ export * from './types/auth';
+ export * from './types/chess';
++export * from './types/friends';
+ export * from './types/history';
++export * from './types/profile';
+```
+### `packages/shared/src/types/admin.ts` — новый файл
+
+```diff
+@@ -0,0 +1,37 @@
++export interface AdminUserDto {
++  id: string;
++  username: string;
++  email?: string;
++  role: 'player' | 'admin';
++  blockedReason?: string;
++  active: boolean;
++}
++
++export interface AdminUserPageDto {
++  items: AdminUserDto[];
++  total: number;
++  page: number;
++  pages: number;
++}
++
++export interface AuditLogDto {
++  id: string;
++  actorId: string;
++  action: string;
++  targetId?: string;
++  reason?: string;
++  createdAt: string;
++}
++
++export interface AdminSettingsDto {
++  maxObservers: number;
++  roomTtlMinutes: number;
++  notificationRetentionDays: number;
++  mailDailyLimit: number;
++}
++
++export interface AdminStatsDto {
++  registrations: number;
++  games: number;
++  blocked: number;
++}
+```
+### `packages/shared/src/types/profile.ts` — новый файл
+
+```diff
+@@ -0,0 +1,25 @@
++export interface CountryDto {
++  code: string;
++  nameRu: string;
++  nameEn: string;
++}
++
++export interface ProfileStatsDto {
++  games: number;
++  wins: number;
++  losses: number;
++  draws: number;
++  byCategory: Record<string, number>;
++}
++
++export interface ProfileDto {
++  id: string;
++  username: string;
++  country?: CountryDto;
++  stats: ProfileStatsDto;
++}
++
++export interface UpdateProfileDto {
++  username?: string;
++  countryCode?: string | null;
++}
+```
+
+## 2026-11-29 — Kursach: друзья на backend
+
+Новый модуль `friends`: поиск по имени, заявки (отправка/принятие/отклонение/отмена), список друзей, удаление дружбы, блокировки и партии друга через историю. Онлайн-статус считается по активным сессиям с `lastUsedAt` за 2 минуты. Заглушка `IUserClient.isFriend` заменена проверкой таблицы дружбы; чужие партии по `opponent` не отдаются.
+
+Проверки: `pnpm --filter @chess/server test` — 146/146 (9 новых по друзьям), клиент 4/4, `prisma validate`, typecheck, сборки и `pnpm lint` — без ошибок.
+
+### `apps/server/prisma/migrations/20261129130000_friends/migration.sql` — новый файл
+
+```diff
+@@ -0,0 +1,37 @@
++-- Друзья: заявки, дружба и блокировки
++CREATE TABLE "friend_requests" (
++  "id" TEXT NOT NULL,
++  "requester_id" TEXT NOT NULL,
++  "addressee_id" TEXT NOT NULL,
++  "status" TEXT NOT NULL DEFAULT 'pending',
++  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++  "responded_at" TIMESTAMP(3),
++
++  CONSTRAINT "friend_requests_pkey" PRIMARY KEY ("id")
++);
++
++CREATE UNIQUE INDEX "friend_requests_requester_id_addressee_id_key" ON "friend_requests"("requester_id", "addressee_id");
++CREATE INDEX "friend_requests_addressee_id_idx" ON "friend_requests"("addressee_id");
++
++CREATE TABLE "friendships" (
++  "id" TEXT NOT NULL,
++  "user_id" TEXT NOT NULL,
++  "friend_id" TEXT NOT NULL,
++  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++
++  CONSTRAINT "friendships_pkey" PRIMARY KEY ("id")
++);
++
++CREATE UNIQUE INDEX "friendships_user_id_friend_id_key" ON "friendships"("user_id", "friend_id");
++CREATE INDEX "friendships_friend_id_idx" ON "friendships"("friend_id");
++
++CREATE TABLE "blocks" (
++  "id" TEXT NOT NULL,
++  "user_id" TEXT NOT NULL,
++  "blocked_id" TEXT NOT NULL,
++  "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
++
++  CONSTRAINT "blocks_pkey" PRIMARY KEY ("id")
++);
++
++CREATE UNIQUE INDEX "blocks_user_id_blocked_id_key" ON "blocks"("user_id", "blocked_id");
+```
+### `apps/server/prisma/schema.prisma` — изменён
+
+```diff
+@@ -126,3 +126,37 @@ model Game {
+   @@index([importBatchId])
+   @@map("games")
+ }
++
++model FriendRequest {
++  id           String    @id @default(uuid())
++  requesterId  String    @map("requester_id")
++  addresseeId  String    @map("addressee_id")
++  status       String    @default("pending")
++  createdAt    DateTime  @default(now()) @map("created_at")
++  respondedAt  DateTime? @map("responded_at")
++
++  @@unique([requesterId, addresseeId])
++  @@index([addresseeId])
++  @@map("friend_requests")
++}
++
++model Friendship {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  friendId  String   @map("friend_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, friendId])
++  @@index([friendId])
++  @@map("friendships")
++}
++
++model Block {
++  id        String   @id @default(uuid())
++  userId    String   @map("user_id")
++  blockedId String   @map("blocked_id")
++  createdAt DateTime @default(now()) @map("created_at")
++
++  @@unique([userId, blockedId])
++  @@map("blocks")
++}
+```
+### `apps/server/src/app.module.ts` — изменён
+
+```diff
+@@ -5,6 +5,7 @@ import { ScheduleModule } from '@nestjs/schedule';
+ import { AppController } from '@/app.controller';
+ import { AppService } from '@/app.service';
+ import { AuthModule } from '@/auth';
++import { FriendsModule } from '@/friends';
+ import { GameModule } from '@/game';
+ import { HistoryModule } from '@/history';
+ import { RoomModule } from '@/room';
+@@ -23,6 +24,7 @@ import { SharedModule } from '@/shared/shared.module';
+     GameModule,
+     RoomModule,
+     HistoryModule,
++    FriendsModule,
+   ],
+   controllers: [AppController],
+   providers: [AppService],
+```
+### `apps/server/src/friends/application/constants.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export const FRIEND_REPOSITORY = Symbol('FRIEND_REPOSITORY');
++export const USER_DIRECTORY = Symbol('USER_DIRECTORY');
++export const HISTORY_CLIENT = Symbol('HISTORY_CLIENT');
+```
+### `apps/server/src/friends/application/friend.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,193 @@
++import {
++  BadRequestException,
++  ConflictException,
++  NotFoundException,
++} from '@nestjs/common';
++
++import { FriendRequest, IFriendRepository, RequestDirection } from '@/friends/domain';
++
++import { FriendService } from './friend.service';
++import type { IHistoryClient } from './history-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++class FakeRepository implements IFriendRepository {
++  public readonly requests: FriendRequest[] = [];
++  public readonly friendships = new Set<string>();
++  public readonly blocks = new Set<string>();
++
++  private pair(a: string, b: string): string {
++    return `${a}:${b}`;
++  }
++
++  public async findRequestById(id: string): Promise<FriendRequest | null> {
++    return this.requests.find((request) => request.id === id) ?? null;
++  }
++
++  public async findRequestBetween(
++    requesterId: string,
++    addresseeId: string,
++  ): Promise<FriendRequest | null> {
++    return (
++      this.requests.find(
++        (request) =>
++          request.requesterId === requesterId && request.addresseeId === addresseeId,
++      ) ?? null
++    );
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequest[]> {
++    return this.requests.filter((request) =>
++      direction === 'incoming'
++        ? request.addresseeId === userId
++        : request.requesterId === userId,
++    );
++  }
++
++  public async countOutgoing(userId: string): Promise<number> {
++    return this.requests.filter(
++      (request) => request.requesterId === userId && request.status === 'pending',
++    ).length;
++  }
++
++  public async saveRequest(request: FriendRequest): Promise<void> {
++    const index = this.requests.findIndex((item) => item.id === request.id);
++    if (index < 0) this.requests.push(request);
++    else this.requests[index] = request;
++  }
++
++  public async areFriends(userId: string, friendId: string): Promise<boolean> {
++    return this.friendships.has(this.pair(userId, friendId));
++  }
++
++  public async listFriendIds(userId: string): Promise<string[]> {
++    return [...this.friendships]
++      .filter((key) => key.startsWith(`${userId}:`))
++      .map((key) => key.split(':')[1]);
++  }
++
++  public async addFriendship(userId: string, friendId: string): Promise<void> {
++    this.friendships.add(this.pair(userId, friendId));
++  }
++
++  public async removeFriendship(userId: string, friendId: string): Promise<void> {
++    this.friendships.delete(this.pair(userId, friendId));
++  }
++
++  public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {
++    this.requests.splice(
++      0,
++      this.requests.length,
++      ...this.requests.filter(
++        (request) =>
++          !(
++            (request.requesterId === userId && request.addresseeId === otherId) ||
++            (request.requesterId === otherId && request.addresseeId === userId)
++          ),
++      ),
++    );
++  }
++
++  public async isBlocked(userId: string, blockedId: string): Promise<boolean> {
++    return this.blocks.has(this.pair(userId, blockedId));
++  }
++
++  public async listBlockedIds(userId: string): Promise<string[]> {
++    return [...this.blocks]
++      .filter((key) => key.startsWith(`${userId}:`))
++      .map((key) => key.split(':')[1]);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    this.blocks.add(this.pair(userId, blockedId));
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    this.blocks.delete(this.pair(userId, blockedId));
++  }
++}
++
++const users: IUserDirectory = {
++  search: async (prefix, limit, excludeIds) =>
++    [
++      { id: 'u2', username: 'alice', online: true },
++      { id: 'u3', username: 'alicia', online: false },
++    ].filter((entry) => !excludeIds.includes(entry.id) && entry.username.startsWith(prefix))
++      .slice(0, limit),
++  displayNames: async (ids) => Object.fromEntries(ids.map((id) => [id, `name-${id}`])),
++  onlineByIds: async (ids) => Object.fromEntries(ids.map((id) => [id, true])),
++  isVisible: async () => true,
++};
++
++const history: IHistoryClient = {
++  listWithOpponent: async () => [],
++};
++
++describe('FriendService', () => {
++  it('Отправляет заявку и запрещает дубль', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history);
++
++    const request = await service.sendRequest('u1', 'u2');
++    expect(request.status).toBe('pending');
++    expect(request.requesterName).toBe('name-u1');
++    await expect(service.sendRequest('u1', 'u2')).rejects.toBeInstanceOf(ConflictException);
++  });
++
++  it('Запрещает заявку самому себе', async () => {
++    const service = new FriendService(new FakeRepository(), users, history);
++    await expect(service.sendRequest('u1', 'u1')).rejects.toBeInstanceOf(BadRequestException);
++  });
++
++  it('Принятие создаёт дружбу в обе стороны', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history);
++    const request = await service.sendRequest('u1', 'u2');
++
++    await expect(service.acceptRequest('u1', request.id)).rejects.toBeInstanceOf(
++      BadRequestException,
++    );
++    await service.acceptRequest('u2', request.id);
++
++    expect(await repository.areFriends('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u2', 'u1')).toBe(true);
++    expect(repository.requests).toHaveLength(0);
++  });
++
++  it('Удаление друга и блокировка снимают дружбу', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history);
++    const request = await service.sendRequest('u1', 'u2');
++    await service.acceptRequest('u2', request.id);
++
++    await service.removeFriend('u1', 'u2');
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++
++    await repository.addFriendship('u1', 'u2');
++    await service.block('u1', 'u2');
++    expect(await repository.isBlocked('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++    await service.unblock('u1', 'u2');
++    expect(await repository.isBlocked('u1', 'u2')).toBe(false);
++  });
++
++  it('Проверяет длину поиска и excludes себя', async () => {
++    const service = new FriendService(new FakeRepository(), users, history);
++    await expect(service.search('u1', 'a')).rejects.toBeInstanceOf(BadRequestException);
++
++    const result = await service.search('u1', 'al');
++    expect(result.items.map((item) => item.id)).toEqual(['u2', 'u3']);
++    expect(result.items[0].online).toBe(true);
++  });
++
++  it('Отдаёт партии друга и закрывает чужой доступ', async () => {
++    const repository = new FakeRepository();
++    const service = new FriendService(repository, users, history);
++    await expect(service.friendGames('u1', 'u2')).rejects.toBeInstanceOf(NotFoundException);
++
++    await repository.addFriendship('u1', 'u2');
++    await expect(service.friendGames('u1', 'u2')).resolves.toEqual([]);
++  });
++});
+```
+### `apps/server/src/friends/application/friend.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,189 @@
++import { randomUUID } from 'node:crypto';
++
++import type {
++  FriendListDto,
++  FriendRequestDto,
++  GameHistoryItemDto,
++} from '@chess/shared';
++import {
++  BadRequestException,
++  ConflictException,
++  Inject,
++  Injectable,
++  NotFoundException,
++} from '@nestjs/common';
++
++import { FriendRequest, IFriendRepository, RequestDirection } from '@/friends/domain';
++
++import { FRIEND_REPOSITORY, HISTORY_CLIENT, USER_DIRECTORY } from './constants';
++import type { IHistoryClient } from './history-client.interface';
++import type { IUserDirectory } from './user-directory.interface';
++
++const MAX_OUTGOING = 50;
++const SEARCH_MIN_LENGTH = 2;
++const SEARCH_LIMIT = 20;
++
++@Injectable()
++export class FriendService {
++  constructor(
++    @Inject(FRIEND_REPOSITORY)
++    private readonly repository: IFriendRepository,
++    @Inject(USER_DIRECTORY)
++    private readonly users: IUserDirectory,
++    @Inject(HISTORY_CLIENT)
++    private readonly history: IHistoryClient,
++  ) {}
++
++  public async search(userId: string, query: string): Promise<FriendListDto> {
++    if (query.trim().length < SEARCH_MIN_LENGTH) {
++      throw new BadRequestException('Search query must contain at least 2 characters');
++    }
++    const blocked = await this.repository.listBlockedIds(userId);
++    const entries = await this.users.search(query.trim(), SEARCH_LIMIT, [userId, ...blocked]);
++    return { items: entries.map((entry) => ({ ...entry })) };
++  }
++
++  public async listFriends(userId: string): Promise<FriendListDto> {
++    const ids = await this.repository.listFriendIds(userId);
++    const names = await this.users.displayNames(ids);
++    const online = await this.users.onlineByIds(ids);
++    return {
++      items: ids.map((id) => ({
++        id,
++        username: names[id] ?? id,
++        online: online[id] ?? false,
++      })),
++    };
++  }
++
++  public async sendRequest(userId: string, addresseeId: string): Promise<FriendRequestDto> {
++    if (userId === addresseeId) {
++      throw new BadRequestException('Cannot send a friend request to yourself');
++    }
++    if (!(await this.users.isVisible(addresseeId))) {
++      throw new NotFoundException('User not found');
++    }
++    if (await this.repository.isBlocked(userId, addresseeId)) {
++      throw new ConflictException('User is blocked');
++    }
++    if (await this.repository.isBlocked(addresseeId, userId)) {
++      throw new ConflictException('User has blocked you');
++    }
++    if (await this.repository.areFriends(userId, addresseeId)) {
++      throw new ConflictException('Already friends');
++    }
++    if (await this.repository.findRequestBetween(userId, addresseeId)) {
++      throw new ConflictException('Friend request already exists');
++    }
++    if ((await this.repository.countOutgoing(userId)) >= MAX_OUTGOING) {
++      throw new ConflictException('Too many outgoing friend requests');
++    }
++
++    const request = this.runDomain(() =>
++      FriendRequest.create(randomUUID(), userId, addresseeId),
++    );
++    await this.repository.saveRequest(request);
++    return this.toDto([request], (await this.users.displayNames([userId, addresseeId])))[0];
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequestDto[]> {
++    const requests = await this.repository.listRequests(userId, direction);
++    const ids = requests.flatMap((request) => [request.requesterId, request.addresseeId]);
++    return this.toDto(requests, await this.users.displayNames(ids));
++  }
++
++  public async acceptRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.accept(userId));
++    await this.repository.saveRequest(request);
++    await this.repository.removeRequestsBetween(userId, request.requesterId);
++    await this.repository.addFriendship(userId, request.requesterId);
++    await this.repository.addFriendship(request.requesterId, userId);
++    return this.toDto([request], await this.users.displayNames([request.requesterId, userId]))[0];
++  }
++
++  public async declineRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.decline(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([request.requesterId, userId]))[0];
++  }
++
++  public async cancelRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
++    const request = await this.findRequest(requestId);
++    this.runDomain(() => request.cancel(userId));
++    await this.repository.saveRequest(request);
++    return this.toDto([request], await this.users.displayNames([userId, request.addresseeId]))[0];
++  }
++
++  public async removeFriend(userId: string, friendId: string): Promise<void> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    await this.repository.removeFriendship(userId, friendId);
++    await this.repository.removeFriendship(friendId, userId);
++    await this.repository.removeRequestsBetween(userId, friendId);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    if (userId === blockedId) throw new BadRequestException('Cannot block yourself');
++    if (!(await this.users.isVisible(blockedId))) throw new NotFoundException('User not found');
++
++    await this.repository.removeFriendship(userId, blockedId);
++    await this.repository.removeFriendship(blockedId, userId);
++    await this.repository.removeRequestsBetween(userId, blockedId);
++    await this.repository.block(userId, blockedId);
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    await this.repository.unblock(userId, blockedId);
++  }
++
++  public async areFriends(userId: string, otherId: string): Promise<boolean> {
++    return this.repository.areFriends(userId, otherId);
++  }
++
++  public async friendGames(
++    userId: string,
++    friendId: string,
++  ): Promise<GameHistoryItemDto[]> {
++    if (!(await this.repository.areFriends(userId, friendId))) {
++      throw new NotFoundException('Friend not found');
++    }
++    return this.history.listWithOpponent(userId, friendId);
++  }
++
++  private async findRequest(id: string): Promise<FriendRequest> {
++    const request = await this.repository.findRequestById(id);
++    if (!request) throw new NotFoundException('Friend request not found');
++    return request;
++  }
++
++  private runDomain<T>(action: () => T): T {
++    try {
++      return action();
++    } catch (error) {
++      throw new BadRequestException(
++        error instanceof Error ? error.message : 'Invalid friend action',
++      );
++    }
++  }
++
++  private toDto(
++    requests: FriendRequest[],
++    names: Record<string, string>,
++  ): FriendRequestDto[] {
++    return requests.map((request) => ({
++      id: request.id,
++      requesterId: request.requesterId,
++      addresseeId: request.addresseeId,
++      status: request.status,
++      createdAt: request.createdAt.toISOString(),
++      requesterName: names[request.requesterId],
++      addresseeName: names[request.addresseeId],
++    }));
++  }
++}
+```
+### `apps/server/src/friends/application/history-client.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,5 @@
++import type { GameHistoryItemDto } from '@chess/shared';
++
++export interface IHistoryClient {
++  listWithOpponent(viewerId: string, opponentId: string): Promise<GameHistoryItemDto[]>;
++}
+```
+### `apps/server/src/friends/application/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,4 @@
++export * from './constants';
++export * from './friend.service';
++export * from './history-client.interface';
++export * from './user-directory.interface';
+```
+### `apps/server/src/friends/application/user-directory.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,12 @@
++export interface UserDirectoryEntry {
++  id: string;
++  username: string;
++  online: boolean;
++}
++
++export interface IUserDirectory {
++  search(prefix: string, limit: number, excludeIds: string[]): Promise<UserDirectoryEntry[]>;
++  displayNames(ids: string[]): Promise<Record<string, string>>;
++  onlineByIds(ids: string[]): Promise<Record<string, boolean>>;
++  isVisible(id: string): Promise<boolean>;
++}
+```
+### `apps/server/src/friends/domain/friend-request.entity.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,25 @@
++import { FriendRequest } from './friend-request.entity';
++
++describe('FriendRequest', () => {
++  it('Запрещает заявку самому себе', () => {
++    expect(() => FriendRequest.create('r1', 'u1', 'u1')).toThrow();
++  });
++
++  it('Принимает и отклоняет только адресат', () => {
++    const request = FriendRequest.create('r1', 'u1', 'u2');
++
++    expect(() => request.accept('u1')).toThrow();
++    request.accept('u2');
++    expect(request.status).toBe('accepted');
++    expect(request.respondedAt).toBeInstanceOf(Date);
++    expect(() => request.decline('u2')).toThrow();
++  });
++
++  it('Отменяет только заявитель', () => {
++    const request = FriendRequest.create('r1', 'u1', 'u2');
++
++    expect(() => request.cancel('u2')).toThrow();
++    request.cancel('u1');
++    expect(request.status).toBe('cancelled');
++  });
++});
+```
+### `apps/server/src/friends/domain/friend-request.entity.ts` — новый файл
+
+```diff
+@@ -0,0 +1,85 @@
++import type { FriendRequestStatus } from '@chess/shared';
++
++export interface FriendRequestProps {
++  requesterId: string;
++  addresseeId: string;
++  status: FriendRequestStatus;
++  createdAt: Date;
++  respondedAt?: Date;
++}
++
++export class FriendRequest {
++  private constructor(
++    public readonly id: string,
++    private readonly props: FriendRequestProps,
++  ) {}
++
++  public static create(id: string, requesterId: string, addresseeId: string): FriendRequest {
++    if (requesterId === addresseeId) {
++      throw new Error('Cannot send a friend request to yourself');
++    }
++    return new FriendRequest(id, {
++      requesterId,
++      addresseeId,
++      status: 'pending',
++      createdAt: new Date(),
++    });
++  }
++
++  public static restore(id: string, props: FriendRequestProps): FriendRequest {
++    return new FriendRequest(id, props);
++  }
++
++  get requesterId(): string {
++    return this.props.requesterId;
++  }
++
++  get addresseeId(): string {
++    return this.props.addresseeId;
++  }
++
++  get status(): FriendRequestStatus {
++    return this.props.status;
++  }
++
++  get createdAt(): Date {
++    return this.props.createdAt;
++  }
++
++  get respondedAt(): Date | undefined {
++    return this.props.respondedAt;
++  }
++
++  public accept(userId: string): void {
++    this.ensurePending();
++    if (userId !== this.props.addresseeId) {
++      throw new Error('Only the addressee can accept a friend request');
++    }
++    this.props.status = 'accepted';
++    this.props.respondedAt = new Date();
++  }
++
++  public decline(userId: string): void {
++    this.ensurePending();
++    if (userId !== this.props.addresseeId) {
++      throw new Error('Only the addressee can decline a friend request');
++    }
++    this.props.status = 'declined';
++    this.props.respondedAt = new Date();
++  }
++
++  public cancel(userId: string): void {
++    this.ensurePending();
++    if (userId !== this.props.requesterId) {
++      throw new Error('Only the requester can cancel a friend request');
++    }
++    this.props.status = 'cancelled';
++    this.props.respondedAt = new Date();
++  }
++
++  private ensurePending(): void {
++    if (this.props.status !== 'pending') {
++      throw new Error('Friend request is not pending');
++    }
++  }
++}
+```
+### `apps/server/src/friends/domain/friend.repository.interface.ts` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++import type { FriendRequest } from './friend-request.entity';
++
++export type RequestDirection = 'incoming' | 'outgoing';
++
++export interface IFriendRepository {
++  findRequestById(id: string): Promise<FriendRequest | null>;
++  findRequestBetween(requesterId: string, addresseeId: string): Promise<FriendRequest | null>;
++  listRequests(userId: string, direction: RequestDirection): Promise<FriendRequest[]>;
++  countOutgoing(userId: string): Promise<number>;
++  saveRequest(request: FriendRequest): Promise<void>;
++
++  areFriends(userId: string, friendId: string): Promise<boolean>;
++  listFriendIds(userId: string): Promise<string[]>;
++  addFriendship(userId: string, friendId: string): Promise<void>;
++  removeFriendship(userId: string, friendId: string): Promise<void>;
++  removeRequestsBetween(userId: string, otherId: string): Promise<void>;
++
++  isBlocked(userId: string, blockedId: string): Promise<boolean>;
++  listBlockedIds(userId: string): Promise<string[]>;
++  block(userId: string, blockedId: string): Promise<void>;
++  unblock(userId: string, blockedId: string): Promise<void>;
++}
+```
+### `apps/server/src/friends/domain/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './friend.repository.interface';
++export * from './friend-request.entity';
+```
+### `apps/server/src/friends/friends.module.ts` — новый файл
+
+```diff
+@@ -0,0 +1,28 @@
++import { Module } from '@nestjs/common';
++
++import {
++  FRIEND_REPOSITORY,
++  FriendService,
++  HISTORY_CLIENT,
++  USER_DIRECTORY,
++} from '@/friends/application';
++import {
++  MonolithHistoryClient,
++  MonolithUserDirectory,
++  PrismaFriendRepository,
++} from '@/friends/infrastructure';
++import { FriendController } from '@/friends/presentation';
++import { HistoryModule } from '@/history';
++
++@Module({
++  imports: [HistoryModule],
++  controllers: [FriendController],
++  providers: [
++    FriendService,
++    { provide: FRIEND_REPOSITORY, useClass: PrismaFriendRepository },
++    { provide: USER_DIRECTORY, useClass: MonolithUserDirectory },
++    { provide: HISTORY_CLIENT, useClass: MonolithHistoryClient },
++  ],
++  exports: [FriendService],
++})
++export class FriendsModule {}
+```
+### `apps/server/src/friends/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './friends.module';
+```
+### `apps/server/src/friends/infrastructure/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++export * from './monolith-history.client';
++export * from './monolith-user-directory';
++export * from './prisma-friend.repository';
+```
+### `apps/server/src/friends/infrastructure/monolith-history.client.ts` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++import type { GameHistoryItemDto } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { IHistoryClient } from '@/friends/application';
++import { HistoryPresenter,HistoryService } from '@/history';
++
++@Injectable()
++export class MonolithHistoryClient implements IHistoryClient {
++  constructor(private readonly history: HistoryService) {}
++
++  public async listWithOpponent(
++    viewerId: string,
++    opponentId: string,
++  ): Promise<GameHistoryItemDto[]> {
++    const page = await this.history.list(viewerId, {
++      page: 1,
++      limit: 20,
++      opponentId,
++    });
++    return page.records.map((record) => HistoryPresenter.toItem(record, viewerId));
++  }
++}
+```
+### `apps/server/src/friends/infrastructure/monolith-user-directory.ts` — новый файл
+
+```diff
+@@ -0,0 +1,63 @@
++import { Injectable } from '@nestjs/common';
++
++import type { IUserDirectory, UserDirectoryEntry } from '@/friends/application';
++import { PrismaService } from '@/shared/infrastructure';
++
++const ONLINE_WINDOW_MS = 2 * 60 * 1000;
++
++@Injectable()
++export class MonolithUserDirectory implements IUserDirectory {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async search(
++    prefix: string,
++    limit: number,
++    excludeIds: string[],
++  ): Promise<UserDirectoryEntry[]> {
++    const users = await this.prisma.user.findMany({
++      where: {
++        usernameNormalized: { startsWith: prefix.toLowerCase() },
++        role: 'player',
++        blockedReason: null,
++        id: { notIn: excludeIds },
++      },
++      select: { id: true, username: true },
++      take: limit,
++      orderBy: { usernameNormalized: 'asc' },
++    });
++    const online = await this.onlineByIds(users.map((user) => user.id));
++    return users.map((user) => ({
++      id: user.id,
++      username: user.username,
++      online: online[user.id] ?? false,
++    }));
++  }
++
++  public async displayNames(ids: string[]): Promise<Record<string, string>> {
++    const users = await this.prisma.user.findMany({
++      where: { id: { in: ids } },
++      select: { id: true, username: true },
++    });
++    return Object.fromEntries(users.map((user) => [user.id, user.username]));
++  }
++
++  public async onlineByIds(ids: string[]): Promise<Record<string, boolean>> {
++    const sessions = await this.prisma.session.findMany({
++      where: {
++        userId: { in: ids },
++        revokedAt: null,
++        lastUsedAt: { gte: new Date(Date.now() - ONLINE_WINDOW_MS) },
++      },
++      select: { userId: true },
++    });
++    return Object.fromEntries(sessions.map((session) => [session.userId, true]));
++  }
++
++  public async isVisible(id: string): Promise<boolean> {
++    const user = await this.prisma.user.findUnique({
++      where: { id },
++      select: { role: true, blockedReason: true },
++    });
++    return Boolean(user && user.role === 'player' && !user.blockedReason);
++  }
++}
+```
+### `apps/server/src/friends/infrastructure/prisma-friend.repository.ts` — новый файл
+
+```diff
+@@ -0,0 +1,153 @@
++import type { FriendRequestStatus } from '@chess/shared';
++import { Injectable } from '@nestjs/common';
++
++import type { RequestDirection } from '@/friends/domain';
++import { FriendRequest, IFriendRepository } from '@/friends/domain';
++import { PrismaService } from '@/shared/infrastructure';
++
++type RequestRow = {
++  id: string;
++  requesterId: string;
++  addresseeId: string;
++  status: string;
++  createdAt: Date;
++  respondedAt: Date | null;
++};
++
++@Injectable()
++export class PrismaFriendRepository implements IFriendRepository {
++  constructor(private readonly prisma: PrismaService) {}
++
++  public async findRequestById(id: string): Promise<FriendRequest | null> {
++    const row = await this.prisma.friendRequest.findUnique({ where: { id } });
++    return row ? this.toEntity(row) : null;
++  }
++
++  public async findRequestBetween(
++    requesterId: string,
++    addresseeId: string,
++  ): Promise<FriendRequest | null> {
++    const row = await this.prisma.friendRequest.findUnique({
++      where: { requesterId_addresseeId: { requesterId, addresseeId } },
++    });
++    return row ? this.toEntity(row) : null;
++  }
++
++  public async listRequests(
++    userId: string,
++    direction: RequestDirection,
++  ): Promise<FriendRequest[]> {
++    const rows = await this.prisma.friendRequest.findMany({
++      where: {
++        status: 'pending',
++        ...(direction === 'incoming' ? { addresseeId: userId } : { requesterId: userId }),
++      },
++      orderBy: { createdAt: 'desc' },
++    });
++    return rows.map((row) => this.toEntity(row));
++  }
++
++  public async countOutgoing(userId: string): Promise<number> {
++    return this.prisma.friendRequest.count({
++      where: { requesterId: userId, status: 'pending' },
++    });
++  }
++
++  public async saveRequest(request: FriendRequest): Promise<void> {
++    await this.prisma.friendRequest.upsert({
++      where: {
++        requesterId_addresseeId: {
++          requesterId: request.requesterId,
++          addresseeId: request.addresseeId,
++        },
++      },
++      create: {
++        id: request.id,
++        requesterId: request.requesterId,
++        addresseeId: request.addresseeId,
++        status: request.status,
++        createdAt: request.createdAt,
++        respondedAt: request.respondedAt,
++      },
++      update: {
++        status: request.status,
++        respondedAt: request.respondedAt,
++      },
++    });
++  }
++
++  public async areFriends(userId: string, friendId: string): Promise<boolean> {
++    const friendship = await this.prisma.friendship.findUnique({
++      where: { userId_friendId: { userId, friendId } },
++    });
++    return Boolean(friendship);
++  }
++
++  public async listFriendIds(userId: string): Promise<string[]> {
++    const rows = await this.prisma.friendship.findMany({
++      where: { userId },
++      select: { friendId: true },
++    });
++    return rows.map((row) => row.friendId);
++  }
++
++  public async addFriendship(userId: string, friendId: string): Promise<void> {
++    await this.prisma.friendship.upsert({
++      where: { userId_friendId: { userId, friendId } },
++      create: { userId, friendId },
++      update: {},
++    });
++  }
++
++  public async removeFriendship(userId: string, friendId: string): Promise<void> {
++    await this.prisma.friendship.deleteMany({ where: { userId, friendId } });
++  }
++
++  public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {
++    await this.prisma.friendRequest.deleteMany({
++      where: {
++        OR: [
++          { requesterId: userId, addresseeId: otherId },
++          { requesterId: otherId, addresseeId: userId },
++        ],
++      },
++    });
++  }
++
++  public async isBlocked(userId: string, blockedId: string): Promise<boolean> {
++    const block = await this.prisma.block.findUnique({
++      where: { userId_blockedId: { userId, blockedId } },
++    });
++    return Boolean(block);
++  }
++
++  public async listBlockedIds(userId: string): Promise<string[]> {
++    const rows = await this.prisma.block.findMany({
++      where: { userId },
++      select: { blockedId: true },
++    });
++    return rows.map((row) => row.blockedId);
++  }
++
++  public async block(userId: string, blockedId: string): Promise<void> {
++    await this.prisma.block.upsert({
++      where: { userId_blockedId: { userId, blockedId } },
++      create: { userId, blockedId },
++      update: {},
++    });
++  }
++
++  public async unblock(userId: string, blockedId: string): Promise<void> {
++    await this.prisma.block.deleteMany({ where: { userId, blockedId } });
++  }
++
++  private toEntity(row: RequestRow): FriendRequest {
++    return FriendRequest.restore(row.id, {
++      requesterId: row.requesterId,
++      addresseeId: row.addresseeId,
++      status: row.status as FriendRequestStatus,
++      createdAt: row.createdAt,
++      respondedAt: row.respondedAt ?? undefined,
++    });
++  }
++}
+```
+### `apps/server/src/friends/presentation/dto/friend.dto.ts` — новый файл
+
+```diff
+@@ -0,0 +1,24 @@
++import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
++import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
++
++export class FriendIdDto {
++  @ApiProperty()
++  @IsString()
++  @IsNotEmpty()
++  userId!: string;
++}
++
++export class FriendSearchDto {
++  @ApiProperty()
++  @IsString()
++  @MinLength(2)
++  @MaxLength(20)
++  q!: string;
++}
++
++export class RequestDirectionDto {
++  @ApiPropertyOptional({ enum: ['incoming', 'outgoing'] })
++  @IsOptional()
++  @IsIn(['incoming', 'outgoing'])
++  direction?: 'incoming' | 'outgoing';
++}
+```
+### `apps/server/src/friends/presentation/dto/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './friend.dto';
+```
+### `apps/server/src/friends/presentation/friend.controller.ts` — новый файл
+
+```diff
+@@ -0,0 +1,109 @@
++import type { FriendListDto, FriendRequestDto, GameHistoryItemDto } from '@chess/shared';
++import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
++import {
++  ApiBearerAuth,
++  ApiOkResponse,
++  ApiOperation,
++  ApiTags,
++} from '@nestjs/swagger';
++
++import { CurrentUser, UseAuth } from '@/auth';
++import { FriendService } from '@/friends/application';
++
++import { FriendIdDto, FriendSearchDto, RequestDirectionDto } from './dto';
++
++@ApiTags('friends')
++@ApiBearerAuth()
++@UseAuth()
++@Controller('friends')
++export class FriendController {
++  constructor(private readonly friends: FriendService) {}
++
++  @Get('search')
++  @ApiOperation({ summary: 'Поиск игроков по началу имени' })
++  @ApiOkResponse({ description: 'Список найденных игроков с онлайн-статусом' })
++  public search(
++    @CurrentUser('sub') userId: string,
++    @Query() query: FriendSearchDto,
++  ): Promise<FriendListDto> {
++    return this.friends.search(userId, query.q);
++  }
++
++  @Get()
++  @ApiOperation({ summary: 'Список друзей' })
++  public list(@CurrentUser('sub') userId: string): Promise<FriendListDto> {
++    return this.friends.listFriends(userId);
++  }
++
++  @Get('requests')
++  @ApiOperation({ summary: 'Входящие и исходящие заявки' })
++  public requests(
++    @CurrentUser('sub') userId: string,
++    @Query() query: RequestDirectionDto,
++  ): Promise<FriendRequestDto[]> {
++    return this.friends.listRequests(userId, query.direction ?? 'incoming');
++  }
++
++  @Post('requests')
++  @ApiOperation({ summary: 'Отправить заявку в друзья' })
++  public send(
++    @CurrentUser('sub') userId: string,
++    @Body() body: FriendIdDto,
++  ): Promise<FriendRequestDto> {
++    return this.friends.sendRequest(userId, body.userId);
++  }
++
++  @Post('requests/:id/accept')
++  @ApiOperation({ summary: 'Принять заявку' })
++  public accept(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendRequestDto> {
++    return this.friends.acceptRequest(userId, id);
++  }
++
++  @Post('requests/:id/decline')
++  @ApiOperation({ summary: 'Отклонить заявку' })
++  public decline(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendRequestDto> {
++    return this.friends.declineRequest(userId, id);
++  }
++
++  @Post('requests/:id/cancel')
++  @ApiOperation({ summary: 'Отменить свою заявку' })
++  public cancel(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<FriendRequestDto> {
++    return this.friends.cancelRequest(userId, id);
++  }
++
++  @Get(':id/games')
++  @ApiOperation({ summary: 'Партии друга (кроме импортированных)' })
++  public games(
++    @CurrentUser('sub') userId: string,
++    @Param('id') id: string,
++  ): Promise<GameHistoryItemDto[]> {
++    return this.friends.friendGames(userId, id);
++  }
++
++  @Post(':id/block')
++  @ApiOperation({ summary: 'Заблокировать игрока' })
++  public block(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<void> {
++    return this.friends.block(userId, id);
++  }
++
++  @Delete(':id/block')
++  @ApiOperation({ summary: 'Снять блокировку' })
++  public unblock(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<void> {
++    return this.friends.unblock(userId, id);
++  }
++
++  @Delete(':id')
++  @ApiOperation({ summary: 'Удалить друга' })
++  public remove(@CurrentUser('sub') userId: string, @Param('id') id: string): Promise<void> {
++    return this.friends.removeFriend(userId, id);
++  }
++}
+```
+### `apps/server/src/friends/presentation/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './dto';
++export * from './friend.controller';
+```
+### `apps/server/src/history/application/history.service.ts` — изменён
+
+```diff
+@@ -150,6 +150,14 @@ export class HistoryService {
+   }
+ 
+   private async matching(userId: string, filters: HistoryFilters): Promise<HistoryRecord[]> {
++    if (
++      filters.opponentId &&
++      filters.opponentId !== userId &&
++      !(await this.users.isFriend(userId, filters.opponentId))
++    ) {
++      return [];
++    }
++
+     const all = await this.repository.findByPlayer(userId);
+     const matches = all.filter((record) => this.matches(record, userId, filters));
+     matches.sort(
+```
+### `apps/server/src/history/index.ts` — изменён
+
+```diff
+@@ -1 +1,3 @@
++export * from './application';
+ export * from './history.module';
++export * from './presentation';
+```
+### `apps/server/src/history/infrastructure/monolith-user.client.ts` — изменён
+
+```diff
+@@ -15,8 +15,10 @@ export class MonolithUserClient implements IUserClient {
+     return Object.fromEntries(users.map((user) => [user.id, user.username]));
+   }
+ 
+-  public async isFriend(): Promise<boolean> {
+-    // shortcut: друзей ещё нет (этап 4); пока историю видит только владелец.
+-    return false;
++  public async isFriend(viewerId: string, ownerId: string): Promise<boolean> {
++    const friendship = await this.prisma.friendship.findUnique({
++      where: { userId_friendId: { userId: viewerId, friendId: ownerId } },
++    });
++    return Boolean(friendship);
+   }
+ }
+```
+### `docs/no-redis-friends-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,44 @@
++# Удаление Redis и модуль друзей — kursach
++
++Согласовано 29 ноября 2026 года. Ветка `kursach`, визуальный мир и структуру каталогов сохраняем.
++
++## Удаление Redis
++
++Удаляются полностью: `RedisService`, токен `REDIS_SERVICE`,_provider в `SharedModule`, зависимость `ioredis`, сервис `redis` и том `redis_data` в `docker-compose.yml`, переменная `redisUrl` в конфиге.
++
++Вместе с Redis уходят две функции:
++- блокировка хода перед применением (вместе с `ConflictException` при одновременных ходах);
++- присутствие в игре и правило `abandonment`: `PresenceService`, `claimAbandonment`, событие `GAME.ABANDON`, причина `abandonment` в контрактах, PGN и локалях.
++
++Остаток игрового ядра (часы, ничьи, сдача, abort, takeback, идемпотентность по `messageId`/`halfmove`/`fenBefore`) сохраняется. Идempотентность и целостность хода по-прежнему проверяются агрегатом и транзакцией репозитория.
++
++## Друзья
++
++Новый модуль `friends` в слоях `domain / application / infrastructure / presentation`, подключён в `AppModule`. Чужой модуль — через публичный баррель.
++
++### Данные
++
++Новые таблицы без внешних ключей: `friend_requests` (requester, addressee, status, createdAt, respondedAt), `friendships` (user, friend, createdAt), `blocks` (user, blocked, createdAt). Уникальность пары в каждой таблице; индексы по второму участнику.
++
++### API
++
++- `GET /friends/search?q=` — поиск по началу имени, от 2 символов, до 20 результатов; администраторы и заблокированные profiles скрываются.
++- `POST /friends/requests` — заявка; нельзя себе, без дублей, до 50 исходящих.
++- `GET /friends/requests` — входящие/исходящие; `POST /friends/requests/:id/accept|decline|cancel`.
++- `GET /friends` — список друзей; `DELETE /friends/:id` — удаление дружбы и заявок.
++- `POST /friends/:id/block`, `DELETE /friends/:id/block` — блокировка и разблокировка.
++- `GET /friends/:id/games` — партии друга через историю; импортированные партии не отдаются.
++
++Онлайн-статус считается по неотозванной сессии с `lastUsedAt` не старше 2 минут; «в игре» не показывается, потому что присутствие удалено вместе с Redis.
++
++### Доступ
++
++История использует port `IUserClient.isFriend`: заглушка заменяется вызовом `FriendsService.areFriends`. Профиль друга доступен только для друзей; приглашения и уведомления остаются следующим этапом.
++
++### Ошибки
++
++Невалидный поиск, заявка самому себе, дубль, лимит, чужое действие — `400` или `409` через DTO/сервис; чужой профиль и партии — `404`. Доменные ошибки не превращаются в 500.
++
++### Тесты
++
++Переходы заявки, запрет дублей и self-request, блокировка и удаление дружбы, поиск, лимиты, онлайн по сессиям, доступ к партиям друга и негативные сценарии. Проверки: тесты, typecheck, сборка, lint, prisma validate.
+```
+### `packages/shared/src/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ export * from './events';
+ export * from './types/auth';
+ export * from './types/chess';
++export * from './types/friends';
+ export * from './types/history';
+```
+### `packages/shared/src/types/friends.ts` — новый файл
+
+```diff
+@@ -0,0 +1,21 @@
++export type FriendRequestStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
++
++export interface FriendSummaryDto {
++  id: string;
++  username: string;
++  online: boolean;
++}
++
++export interface FriendRequestDto {
++  id: string;
++  requesterId: string;
++  addresseeId: string;
++  status: FriendRequestStatus;
++  createdAt: string;
++  requesterName?: string;
++  addresseeName?: string;
++}
++
++export interface FriendListDto {
++  items: FriendSummaryDto[];
++}
+```
+
+## 2026-11-29 — Kursach: удаление Redis и abandonment
+
+Удалены `RedisService`, токен `REDIS_SERVICE`, зависимость `ioredis`, сервис Redis в docker-compose, блокировка хода, presence и правило `abandonment` вместе с событием `game:abandon` и причиной в контрактах/PGN/локалях. Игровое ядро, идемпотентность и остальные причины завершения сохранены.
+
+Проверки: `pnpm --filter @chess/server test` — 137/137, клиент 4/4, typecheck сервера и клиента, `pnpm lint` — без ошибок.
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -135,7 +135,6 @@ export const en = {
+       timeout: 'Time out',
+       draw_agreement: 'Draw by agreement',
+       aborted: 'Game aborted',
+-      abandonment: 'Player left',
+       administrative: 'Administrative decision',
+       stalemate: 'Stalemate',
+       repetition: 'Threefold repetition',
+```
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -133,7 +133,6 @@ export const ru = {
+       timeout: 'Просрочка времени',
+       draw_agreement: 'Ничья по соглашению',
+       aborted: 'Партия отменена',
+-      abandonment: 'Уход игрока',
+       administrative: 'Решение администрации',
+       stalemate: 'Пат',
+       repetition: 'Троекратное повторение',
+```
+### `apps/server/package.json` — изменён
+
+```diff
+@@ -33,7 +33,6 @@
+     "class-transformer": "^0.5.1",
+     "class-validator": "^0.15.1",
+     "cookie-parser": "^1.4.7",
+-    "ioredis": "^6.1.0",
+     "nodemailer": "^10.5.0",
+     "passport": "^0.7.0",
+     "passport-jwt": "^4.0.1",
+```
+### `apps/server/src/game/application/constants.ts` — изменён
+
+```diff
+@@ -1,2 +1 @@
+ export const GAME_REPOSITORY = Symbol('GAME_REPOSITORY');
+-export const MOVE_LOCK_TTL_MS = 5_000;
+```
+### `apps/server/src/game/application/game.service.spec.ts` — изменён
+
+```diff
+@@ -1,6 +1,5 @@
+ import {
+   BadRequestException,
+-  ConflictException,
+   ForbiddenException,
+   NotFoundException,
+ } from '@nestjs/common';
+@@ -301,17 +300,6 @@ describe('GameService', () => {
+     expect(running.drawOffer).toBeUndefined();
+   });
+ 
+-  it('awards the game to the opponent of an abandoned player', async () => {
+-    const { service } = setup();
+-    const game = await started(service);
+-
+-    const finished = await service.claimAbandonment(game.id, 'white');
+-
+-    expect(finished.status).toBe('finished');
+-    expect(finished.winner).toBe('w');
+-    expect(finished.reason).toBe('abandonment');
+-  });
+-
+   it('does not let a stranger act on the game', async () => {
+     const { service } = setup();
+     const game = await started(service);
+@@ -358,37 +346,6 @@ describe('GameService', () => {
+     ).rejects.toBeInstanceOf(BadRequestException);
+   });
+ 
+-  it('rejects a locked move', async () => {
+-    const { service } = setup();
+-    const game = await started(service);
+-    const locked = new GameService(
+-      new FakeGameRepository(),
+-      new FakeEventBus(),
+-      { setNx: jest.fn().mockResolvedValue(false), del: jest.fn() } as never,
+-    );
+-
+-    await expect(
+-      locked.makeMove(game.id, 'white', { from: 'e2', to: 'e4' }),
+-    ).rejects.toBeInstanceOf(ConflictException);
+-  });
+-
+-  it('rejects abandonment while the opponent is connected', async () => {
+-    const repository = new FakeGameRepository();
+-    const game = await new GameService(repository, new FakeEventBus()).createGameBetween(
+-      'white',
+-      'black',
+-    );
+-    repository.game = game;
+-    const service = new GameService(repository, new FakeEventBus(), undefined, {
+-      hasConnection: jest.fn().mockResolvedValue(true),
+-      lastSeen: jest.fn().mockResolvedValue(Date.now()),
+-    } as never);
+-
+-    await expect(service.claimAbandonment(game.id, 'white')).rejects.toBeInstanceOf(
+-      BadRequestException,
+-    );
+-  });
+-
+   it('applies a repeated message id only once', async () => {
+     const { service } = setup();
+     const game = await started(service);
+```
+### `apps/server/src/game/application/game.service.ts` — изменён
+
+```diff
+@@ -1,12 +1,10 @@
+ import { ChessMoveDto, Color, DrawReason } from '@chess/shared';
+ import {
+   BadRequestException,
+-  ConflictException,
+   ForbiddenException,
+   Inject,
+   Injectable,
+   NotFoundException,
+-  Optional,
+ } from '@nestjs/common';
+ import { Chess } from 'chess.js';
+ 
+@@ -21,13 +19,9 @@ import {
+   MoveOutcome,
+   Player,
+ } from '@/game/domain';
+-import { ABANDONMENT_MS } from '@/game/domain/constants';
+-import { EVENT_BUS, IEventBus, REDIS_SERVICE } from '@/shared/application';
+-import type { RedisService } from '@/shared/infrastructure/redis.service';
++import { EVENT_BUS, IEventBus } from '@/shared/application';
+ 
+-import { MOVE_LOCK_TTL_MS } from './constants';
+ import { GameSnapshot, MoveTiming } from './game.types';
+-import { PresenceService } from './presence.service';
+ 
+ @Injectable()
+ export class GameService {
+@@ -36,8 +30,6 @@ export class GameService {
+     private readonly gameRepository: IGameRepository,
+     @Inject(EVENT_BUS)
+     private readonly eventBus: IEventBus,
+-    @Optional() @Inject(REDIS_SERVICE) private readonly redis?: RedisService,
+-    @Optional() private readonly presence?: PresenceService,
+   ) {}
+ 
+   public async createGame(
+@@ -76,27 +68,13 @@ export class GameService {
+     return game;
+   }
+ 
+-  public async makeMove(
++  public makeMove(
+     gameIdStr: string,
+     userId: string,
+     moveDto: ChessMoveDto,
+     timing: MoveTiming = {},
+   ): Promise<Game> {
+-    const lockKey = `game:lock:${gameIdStr}`;
+-    const acquired = this.redis
+-      ? await this.redis.setNx(lockKey, userId, MOVE_LOCK_TTL_MS)
+-      : true;
+-    if (!acquired) {
+-      throw new ConflictException('Another move is being processed');
+-    }
+-
+-    try {
+-      return await this.applyMove(gameIdStr, userId, moveDto, timing);
+-    } finally {
+-      if (this.redis) {
+-        await this.redis.del(lockKey);
+-      }
+-    }
++    return this.applyMove(gameIdStr, userId, moveDto, timing);
+   }
+ 
+   private async applyMove(
+@@ -172,30 +150,6 @@ export class GameService {
+     return this.actAsPlayer(gameIdStr, userId, (game) => game.abort());
+   }
+ 
+-  public async claimAbandonment(gameIdStr: string, userId: string): Promise<Game> {
+-    const game = await this.getGame(gameIdStr);
+-    const color = this.playerColor(game, userId);
+-    const opponentId = color === 'w' ? game.blackPlayer?.userId : game.whitePlayer.userId;
+-
+-    if (!opponentId) {
+-      throw new BadRequestException('Game has no opponent');
+-    }
+-    if (this.presence) {
+-      if (await this.presence.hasConnection(game.id, opponentId)) {
+-        throw new BadRequestException('Opponent is still connected');
+-      }
+-      if (
+-        Date.now() - (await this.presence.lastSeen(game.id, opponentId)) < ABANDONMENT_MS
+-      ) {
+-        throw new BadRequestException('Opponent has not been disconnected long enough');
+-      }
+-    }
+-
+-    this.runDomain(() => game.claimAbandonment(color));
+-    await this.commit(game);
+-    return game;
+-  }
+-
+   public offerDraw(gameIdStr: string, userId: string): Promise<Game> {
+     return this.actAsPlayer(gameIdStr, userId, (game, color) => game.offerDraw(color));
+   }
+```
+### `apps/server/src/game/application/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,3 @@
+ export * from './constants';
+ export * from './game.service';
+ export * from './game.types';
+-export * from './presence.service';
+```
+### `apps/server/src/game/application/presence.service.ts` — изменён
+
+```diff
+@@ -1,81 +0,0 @@
+-import { Inject, Injectable } from '@nestjs/common';
+-
+-import { REDIS_SERVICE } from '@/shared/application';
+-import type { RedisService } from '@/shared/infrastructure/redis.service';
+-
+-const PRESENCE_TTL_SECONDS = 120;
+-
+-interface PresenceRecord {
+-  sockets: string[];
+-  lastSeen: number;
+-}
+-
+-@Injectable()
+-export class PresenceService {
+-  constructor(@Inject(REDIS_SERVICE) private readonly redis: RedisService) {}
+-
+-  public async connected(gameId: string, userId: string, socketId: string): Promise<void> {
+-    const key = this.key(gameId, userId);
+-    const record = await this.read(key);
+-    if (!record.sockets.includes(socketId)) {
+-      record.sockets.push(socketId);
+-    }
+-    record.lastSeen = Date.now();
+-    await this.write(key, record);
+-  }
+-
+-  public async disconnected(gameId: string, userId: string, socketId: string): Promise<void> {
+-    const key = this.key(gameId, userId);
+-    const record = await this.read(key);
+-    record.sockets = record.sockets.filter((id) => id !== socketId);
+-    record.lastSeen = Date.now();
+-    await this.write(key, record);
+-  }
+-
+-  public async touch(gameId: string, userId: string): Promise<void> {
+-    const key = this.key(gameId, userId);
+-    const record = await this.read(key);
+-    record.lastSeen = Date.now();
+-    await this.write(key, record);
+-  }
+-
+-  public async hasConnection(gameId: string, userId: string): Promise<boolean> {
+-    if (!this.redis.isAvailable()) {
+-      return true;
+-    }
+-    const record = await this.read(this.key(gameId, userId));
+-    return record.sockets.length > 0;
+-  }
+-
+-  public async lastSeen(gameId: string, userId: string): Promise<number> {
+-    if (!this.redis.isAvailable()) {
+-      return Date.now();
+-    }
+-    const record = await this.read(this.key(gameId, userId));
+-    return record.lastSeen;
+-  }
+-
+-  private key(gameId: string, userId: string): string {
+-    return `presence:${gameId}:${userId}`;
+-  }
+-
+-  private async read(key: string): Promise<PresenceRecord> {
+-    const raw = await this.redis.get(key);
+-    if (!raw) {
+-      return { sockets: [], lastSeen: Date.now() };
+-    }
+-    try {
+-      const parsed = JSON.parse(raw) as PresenceRecord;
+-      return {
+-        sockets: Array.isArray(parsed.sockets) ? parsed.sockets : [],
+-        lastSeen: typeof parsed.lastSeen === 'number' ? parsed.lastSeen : Date.now(),
+-      };
+-    } catch {
+-      return { sockets: [], lastSeen: Date.now() };
+-    }
+-  }
+-
+-  private async write(key: string, record: PresenceRecord): Promise<void> {
+-    await this.redis.set(key, JSON.stringify(record), PRESENCE_TTL_SECONDS);
+-  }
+-}
+```
+### `apps/server/src/game/domain/aggregate-roots/game.aggregate.spec.ts` — изменён
+
+```diff
+@@ -259,15 +259,6 @@ describe('Game', () => {
+       expect(game.reason).toBe('resignation');
+     });
+ 
+-    it('finishes by abandonment claim', () => {
+-      const game = started();
+-
+-      game.claimAbandonment('b');
+-
+-      expect(game.winner).toBe('b');
+-      expect(game.reason).toBe('abandonment');
+-    });
+-
+     it('rejects resigning an inactive game', () => {
+       const game = Game.create(GameId.generate(), Player.create('white', 'w'));
+ 
+```
+### `apps/server/src/game/domain/aggregate-roots/game.aggregate.ts` — изменён
+
+```diff
+@@ -263,12 +263,6 @@ export class Game extends AggregateRoot<GameProps, string> {
+     this.finish(loserColor === 'w' ? 'b' : 'w', 'timeout');
+   }
+ 
+-  public claimAbandonment(claimant: Color): void {
+-    this.ensureInProgress();
+-    this.playerByColor(claimant);
+-    this.finish(claimant, 'abandonment');
+-  }
+-
+   public abort(): void {
+     this.ensureInProgress();
+     if (this.props.moves.length >= 2) {
+```
+### `apps/server/src/game/domain/constants.ts` — изменён
+
+```diff
+@@ -1,5 +1,4 @@
+ export const AUTO_ABORT_MS = 60_000;
+-export const ABANDONMENT_MS = 60_000;
+ export const MAX_RTT_COMPENSATION_MS = 200;
+ 
+ export const UCI_PATTERN = /^[a-h][1-8][a-h][1-8][nbrq]?$/;
+```
+### `apps/server/src/game/game.module.ts` — изменён
+
+```diff
+@@ -1,7 +1,7 @@
+ import { Module } from '@nestjs/common';
+ 
+ import { AuthModule } from '@/auth';
+-import { GAME_REPOSITORY, GameService, PresenceService } from '@/game/application';
++import { GAME_REPOSITORY, GameService } from '@/game/application';
+ import { PrismaGameRepository } from '@/game/infrastructure';
+ import { GameGateway } from '@/game/presentation';
+ 
+@@ -10,7 +10,6 @@ import { GameGateway } from '@/game/presentation';
+   providers: [
+     GameService,
+     GameGateway,
+-    PresenceService,
+     {
+       provide: GAME_REPOSITORY,
+       useClass: PrismaGameRepository,
+```
+### `apps/server/src/game/presentation/game.gateway.spec.ts` — изменён
+
+```diff
+@@ -7,7 +7,7 @@ import { WS_EVENTS } from '@chess/shared';
+ import { BadRequestException } from '@nestjs/common';
+ import { Socket } from 'socket.io';
+ 
+-import { GameService, GameSnapshot, PresenceService } from '@/game/application';
++import { GameService, GameSnapshot } from '@/game/application';
+ import { Game, GameId, Player } from '@/game/domain';
+ 
+ import { MakeMoveDto } from './dto';
+@@ -42,15 +42,7 @@ function setup(): {
+     makeMove: jest.fn(),
+     snapshot: jest.fn(),
+   };
+-  const presence = {
+-    connected: jest.fn().mockResolvedValue(undefined),
+-    disconnected: jest.fn().mockResolvedValue(undefined),
+-    touch: jest.fn().mockResolvedValue(undefined),
+-  };
+-  const gateway = new GameGateway(
+-    service as unknown as GameService,
+-    presence as unknown as PresenceService,
+-  );
++  const gateway = new GameGateway(service as unknown as GameService);
+   const serverEmit = jest.fn();
+   const server = { to: jest.fn(() => ({ emit: serverEmit })) };
+   (gateway as unknown as { server: typeof server }).server = server;
+```
+### `apps/server/src/game/presentation/game.gateway.ts` — изменён
+
+```diff
+@@ -18,7 +18,7 @@ import {
+ import { Server, Socket } from 'socket.io';
+ 
+ import { CurrentUser, UseWsAuth } from '@/auth';
+-import { GameService, PresenceService } from '@/game/application';
++import { GameService } from '@/game/application';
+ import { Game } from '@/game/domain';
+ import { GameIdDto, MakeMoveDto } from '@/game/presentation/dto';
+ import { GamePresenter } from '@/game/presentation/game.presenter';
+@@ -34,20 +34,13 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+   @WebSocketServer()
+   private readonly server: Server;
+ 
+-  constructor(
+-    private readonly gameService: GameService,
+-    private readonly presence: PresenceService,
+-  ) {}
++  constructor(private readonly gameService: GameService) {}
+ 
+   public handleConnection(client: Socket): void {
+     this.logger.debug(`Client connected: ${client.id}`);
+   }
+ 
+-  public async handleDisconnect(client: Socket): Promise<void> {
+-    const data = (client.data ?? {}) as { gameId?: string; userId?: string };
+-    if (data.gameId && data.userId) {
+-      await this.presence.disconnected(data.gameId, data.userId, client.id);
+-    }
++  public handleDisconnect(client: Socket): void {
+     this.logger.debug(`Client disconnected: ${client.id}`);
+   }
+ 
+@@ -64,7 +57,6 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+       data.gameId = game.id;
+       data.userId = userId;
+       client.data = data;
+-      await this.presence.connected(game.id, userId, client.id);
+       client.emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+       this.emitError(client, error);
+@@ -164,23 +156,8 @@ export class GameGateway implements OnGatewayConnection, OnGatewayDisconnect {
+     );
+   }
+ 
+-  @SubscribeMessage(WS_EVENTS.GAME.ABANDON)
+-  public handleAbandon(
+-    @ConnectedSocket() client: Socket,
+-    @MessageBody() payload: GameIdDto,
+-    @CurrentUser('sub') userId: string,
+-  ): Promise<void> {
+-    return this.runAction(client, () =>
+-      this.gameService.claimAbandonment(payload.gameId, userId),
+-    );
+-  }
+-
+   private async runAction(client: Socket, action: () => Promise<Game>): Promise<void> {
+     try {
+-      const data = (client.data ?? {}) as { gameId?: string; user?: { sub?: string } };
+-      if (data.gameId && data.user?.sub) {
+-        await this.presence.touch(data.gameId, data.user.sub);
+-      }
+       const game = await action();
+       this.server.to(`game:${game.id}`).emit(WS_EVENTS.GAME.STATE, this.toState(game));
+     } catch (error) {
+```
+### `apps/server/src/history/application/pgn-import.ts` — изменён
+
+```diff
+@@ -13,7 +13,6 @@ const REASONS: Reason[] = [
+   'timeout',
+   'draw_agreement',
+   'aborted',
+-  'abandonment',
+   'administrative',
+   'stalemate',
+   'repetition',
+```
+### `apps/server/src/history/application/pgn.ts` — изменён
+
+```diff
+@@ -13,7 +13,6 @@ const TERMINATION: Record<string, string> = {
+   timeout: 'Time forfeiture',
+   draw_agreement: 'Draw by agreement',
+   aborted: 'Aborted',
+-  abandonment: 'Abandoned game',
+   administrative: 'Administrative',
+   stalemate: 'Stalemate',
+   repetition: 'Threefold repetition',
+```
+### `apps/server/src/shared/application/constants.ts` — изменён
+
+```diff
+@@ -1,2 +1 @@
+ export const EVENT_BUS = Symbol('EVENT_BUS');
+-export const REDIS_SERVICE = 'REDIS_SERVICE';
+```
+### `apps/server/src/shared/config/env.config.ts` — изменён
+
+```diff
+@@ -5,7 +5,6 @@ export const appConfig = registerAs('app', () => ({
+   nodeEnv: process.env.NODE_ENV || 'development',
+   isProduction: process.env.NODE_ENV === 'production',
+   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+-  redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
+   jwt: {
+     accessSecret: process.env.JWT_ACCESS_SECRET,
+     refreshSecret: process.env.JWT_REFRESH_SECRET,
+```
+### `apps/server/src/shared/infrastructure/index.ts` — изменён
+
+```diff
+@@ -1,5 +1,4 @@
+ export * from './all-exceptions.filter';
+ export * from './in-memory-event-bus';
+ export * from './prisma.service';
+-export * from './redis.service';
+ export * from './socket.adapter';
+```
+### `apps/server/src/shared/infrastructure/redis.service.ts` — изменён
+
+```diff
+@@ -1,79 +0,0 @@
+-import {
+-  Injectable,
+-  Logger,
+-  OnModuleDestroy,
+-  OnModuleInit,
+-} from '@nestjs/common';
+-import { ConfigService } from '@nestjs/config';
+-import Redis from 'ioredis';
+-
+-@Injectable()
+-export class RedisService implements OnModuleInit, OnModuleDestroy {
+-  private readonly logger = new Logger(RedisService.name);
+-  private readonly client: Redis;
+-
+-  constructor(config: ConfigService) {
+-    this.client = new Redis(config.get<string>('app.redisUrl') ?? 'redis://localhost:6379', {
+-      lazyConnect: true,
+-      maxRetriesPerRequest: 1,
+-      enableOfflineQueue: false,
+-    });
+-    this.client.on('error', (error: Error) => {
+-      this.logger.warn(`Redis unavailable: ${error.message}`);
+-    });
+-  }
+-
+-  public async onModuleInit(): Promise<void> {
+-    try {
+-      await this.client.connect();
+-    } catch {
+-      this.logger.warn('Redis connection failed; cache and presence are disabled');
+-    }
+-  }
+-
+-  public async onModuleDestroy(): Promise<void> {
+-    if (this.client.status === 'ready') {
+-      await this.client.quit();
+-    }
+-  }
+-
+-  public isAvailable(): boolean {
+-    return this.isReady();
+-  }
+-
+-  public async get(key: string): Promise<string | null> {
+-    if (!this.isReady()) {
+-      return null;
+-    }
+-    return this.client.get(key);
+-  }
+-
+-  public async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
+-    if (!this.isReady()) {
+-      return;
+-    }
+-    if (ttlSeconds) {
+-      await this.client.set(key, value, 'EX', ttlSeconds);
+-    } else {
+-      await this.client.set(key, value);
+-    }
+-  }
+-
+-  public async del(key: string): Promise<void> {
+-    if (this.isReady()) {
+-      await this.client.del(key);
+-    }
+-  }
+-
+-  public async setNx(key: string, value: string, ttlMs: number): Promise<boolean> {
+-    if (!this.isReady()) {
+-      return true;
+-    }
+-    const acquired = await this.client.set(key, value, 'PX', ttlMs, 'NX');
+-    return acquired === 'OK';
+-  }
+-
+-  private isReady(): boolean {
+-    return this.client.status === 'ready';
+-  }
+-}
+```
+### `apps/server/src/shared/shared.module.ts` — изменён
+
+```diff
+@@ -1,22 +1,17 @@
+ import { Global, Module } from '@nestjs/common';
+ 
+-import { EVENT_BUS, REDIS_SERVICE } from '@/shared/application';
+-import { InMemoryEventBus, PrismaService, RedisService } from '@/shared/infrastructure';
++import { EVENT_BUS } from '@/shared/application';
++import { InMemoryEventBus, PrismaService } from '@/shared/infrastructure';
+ 
+ @Global()
+ @Module({
+   providers: [
+     PrismaService,
+-    {
+-      provide: REDIS_SERVICE,
+-      useClass: RedisService,
+-    },
+     {
+       provide: EVENT_BUS,
+       useClass: InMemoryEventBus,
+     },
+   ],
+-  exports: [PrismaService, REDIS_SERVICE, EVENT_BUS],
++  exports: [PrismaService, EVENT_BUS],
+ })
+ export class SharedModule {}
+-
+```
+### `docker-compose.yml` — изменён
+
+```diff
+@@ -17,20 +17,6 @@ services:
+       timeout: 5s
+       retries: 5
+ 
+-  redis:
+-    image: redis:7-alpine
+-    container_name: chess-redis
+-    restart: unless-stopped
+-    ports:
+-      - '6379:6379'
+-    volumes:
+-      - redis_data:/data
+-    healthcheck:
+-      test: ['CMD', 'redis-cli', 'ping']
+-      interval: 5s
+-      timeout: 5s
+-      retries: 5
+-
+   # backend:
+   #   build:
+   #     context: .
+@@ -60,4 +46,3 @@ services:
+ 
+ volumes:
+   postgres_data:
+-  redis_data:
+```
+### `packages/shared/src/events.ts` — изменён
+
+```diff
+@@ -10,7 +10,6 @@ export const WS_EVENTS = {
+     TAKEBACK_REQUEST: 'game:takeback-request',
+     TAKEBACK_ACCEPT: 'game:takeback-accept',
+     TAKEBACK_DECLINE: 'game:takeback-decline',
+-    ABANDON: 'game:abandon',
+     STATE: 'game:state',
+     ERROR: 'game:error',
+   },
+```
+### `packages/shared/src/types/chess.ts` — изменён
+
+```diff
+@@ -8,7 +8,6 @@ export type Reason =
+   | 'timeout'
+   | 'draw_agreement'
+   | 'aborted'
+-  | 'abandonment'
+   | 'administrative'
+   | DrawReason;
+ export type GameStatus = 'waiting' | 'in_progress' | 'finished';
+```
+### `pnpm-lock.yaml` — изменён
+
+```diff
+@@ -299,9 +299,6 @@ importers:
+       cookie-parser:
+         specifier: ^1.4.7
+         version: 1.4.7
+-      ioredis:
+-        specifier: ^6.1.0
+-        version: 6.1.0(supports-color@5.5.0)
+       nodemailer:
+         specifier: ^10.5.0
+         version: 10.5.0
+@@ -963,9 +960,6 @@ packages:
+       '@types/node':
+         optional: true
+ 
+-  '@ioredis/commands@2.4.0':
+-    resolution: {integrity: sha512-fyu7ZM5RvtsYZ3pz4DFlPqSGB3aoVD9ir0vL6/TLtRo8EMuC7f0Z+qGBskDkUL/gJs5fzelxityZAfNNUCrVrQ==}
+-
+   '@isaacs/cliui@8.0.2':
+     resolution: {integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==}
+     engines: {node: '>=12'}
+@@ -2392,10 +2386,6 @@ packages:
+   defu@6.1.7:
+     resolution: {integrity: sha512-7z22QmUWiQ/2d0KkdYmANbRUVABpZ9SNYyH5vx6PZ+nE5bcC0l7uFvEfHlyld/HcGBFTL536ClDt3DEcSlEJAQ==}
+ 
+-  denque@2.1.0:
+-    resolution: {integrity: sha512-HVQE3AAb/pxF8fQAoiqpvg9i3evqug3hoiwakOyZAwJm+6vZehbkYXZ0l4JxS+I3QxM97v5aaRNhj8v5oBhekw==}
+-    engines: {node: '>=0.10'}
+-
+   depd@2.0.0:
+     resolution: {integrity: sha512-g7nH6P6dyDioJogAAGprGpCtVImJhpPk/roCzdb3fIh61/s/nPsfR6onyMwkCAR/OlC3yBC0lESvUoQEAssIrw==}
+     engines: {node: '>= 0.8'}
+@@ -2866,10 +2856,6 @@ packages:
+   inherits@2.0.4:
+     resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
+ 
+-  ioredis@6.1.0:
+-    resolution: {integrity: sha512-0ooWUoxEiWEcCA0FFBsmCnYHnjiFgWPQwA144NxpQzLIVkW20JUjAoKtMg+7spFn+6OAI68XwpcLcGKW5xe4UA==}
+-    engines: {node: '>=20.0.0'}
+-
+   ipaddr.js@1.9.1:
+     resolution: {integrity: sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==}
+     engines: {node: '>= 0.10'}
+@@ -3639,10 +3625,6 @@ packages:
+     resolution: {integrity: sha512-GDhwkLfywWL2s6vEjyhri+eXmfH6j1L7JE27WhqLeYzoh/A3DBaYGEj2H/HFZCn/kMfim73FXxEJTw06WtxQwg==}
+     engines: {node: '>= 14.18.0'}
+ 
+-  redis-errors@1.2.0:
+-    resolution: {integrity: sha512-1qny3OExCf0UvUV/5wpYKf2YwPcOqXzkwKKSmKHiE6ZMQs5heeE/c8eXK+PNllPvmjgAbfnsbpkGZWy8cBpn9w==}
+-    engines: {node: '>=4'}
+-
+   reflect-metadata@0.2.2:
+     resolution: {integrity: sha512-urBwgfrvVP/eAyXx4hluJivBKzuEbSQs9rKWCrCkbSxNv8mxPcUZKeuoF3Uy4mJl3Lwprp6yy5/39VWigZ4K6Q==}
+ 
+@@ -3820,9 +3802,6 @@ packages:
+     resolution: {integrity: sha512-XlkWvfIm6RmsWtNJx+uqtKLS8eqFbxUg0ZzLXqY0caEy9l7hruX8IpiDnjsLavoBgqCCR71TqWO8MaXYheJ3RQ==}
+     engines: {node: '>=10'}
+ 
+-  standard-as-callback@2.1.0:
+-    resolution: {integrity: sha512-qoRRSyROncaz1z0mvYqIE4lCd9p2R90i6GxW3uZv5ucSu8tU7B5HXUP1gG8pVZsYNVaXjk8ClXHPttLyxAL48A==}
+-
+   statuses@2.0.2:
+     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
+     engines: {node: '>= 0.8'}
+@@ -4865,8 +4844,6 @@ snapshots:
+     optionalDependencies:
+       '@types/node': 22.20.5
+ 
+-  '@ioredis/commands@2.4.0': {}
+-
+   '@isaacs/cliui@8.0.2':
+     dependencies:
+       string-width: 5.1.2
+@@ -6355,8 +6332,6 @@ snapshots:
+ 
+   defu@6.1.7: {}
+ 
+-  denque@2.1.0: {}
+-
+   depd@2.0.0: {}
+ 
+   destr@2.0.5: {}
+@@ -6905,16 +6880,6 @@ snapshots:
+ 
+   inherits@2.0.4: {}
+ 
+-  ioredis@6.1.0(supports-color@5.5.0):
+-    dependencies:
+-      '@ioredis/commands': 2.4.0
+-      debug: 4.4.3(supports-color@5.5.0)
+-      denque: 2.1.0
+-      redis-errors: 1.2.0
+-      standard-as-callback: 2.1.0
+-    transitivePeerDependencies:
+-      - supports-color
+-
+   ipaddr.js@1.9.1: {}
+ 
+   is-arrayish@0.2.1: {}
+@@ -7796,8 +7761,6 @@ snapshots:
+ 
+   readdirp@4.1.2: {}
+ 
+-  redis-errors@1.2.0: {}
+-
+   reflect-metadata@0.2.2: {}
+ 
+   require-directory@2.1.1: {}
+@@ -8054,8 +8017,6 @@ snapshots:
+     dependencies:
+       escape-string-regexp: 2.0.0
+ 
+-  standard-as-callback@2.1.0: {}
+-
+   statuses@2.0.2: {}
+ 
+   streamsearch@1.1.0: {}
+```
+
 ## 2026-11-29 — Kursach: урезка версии из diplom
 
 Удалена рейтинговая механика (все партии нерейтинговые, takeback без ограничения по рейтингу) и код завершения `inactivity`; добавлена миграция, удаляющая колонки `rated`. Остальной функционал `diplom` сохранён. Памятка — `kursach/README.md`.
