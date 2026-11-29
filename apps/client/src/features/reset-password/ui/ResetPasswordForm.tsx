@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { useResetPassword } from '@/features/reset-password/model/use-reset-password';
 import { ru } from '@/shared/i18n';
 import { errorMessage, PASSWORD_PATTERN } from '@/shared/lib';
-import { Alert, Field } from '@/shared/ui';
+import { Alert, PasswordField } from '@/shared/ui';
 
 interface ResetPasswordValues {
   password: string;
@@ -21,7 +21,15 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
   } = useForm<ResetPasswordValues>();
 
   if (!token) {
-    return <Alert>{ru.reset.missingToken}</Alert>;
+    return (
+      <div className="form">
+        <Alert>{ru.reset.missingToken}</Alert>
+        <div className="auth-links">
+          <Link to="/forgot-password">{ru.forgot.title}</Link>
+          <Link to="/login">{ru.common.backToLogin}</Link>
+        </div>
+      </div>
+    );
   }
 
   if (resetMutation.isSuccess) {
@@ -43,9 +51,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
       )}
       noValidate
     >
-      <Field
+      <PasswordField
         id="password"
-        type="password"
         label={ru.common.password}
         autoComplete="new-password"
         error={errors.password?.message}
@@ -57,9 +64,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
           },
         })}
       />
-      <Field
+      <PasswordField
         id="passwordRepeat"
-        type="password"
         label={ru.common.passwordRepeat}
         autoComplete="new-password"
         error={errors.passwordRepeat?.message}

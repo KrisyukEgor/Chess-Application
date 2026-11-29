@@ -51,6 +51,7 @@ export function RoomDetailPage() {
           error={game.error}
           clearError={game.clearError}
           send={game.send}
+          getRttMs={game.getRttMs}
         />
       ) : (
         <div className="match-card match-card--setup">
@@ -74,7 +75,7 @@ export function RoomDetailPage() {
               <dt>{ru.room.white}</dt>
               <dd>{room.whitePlayerId ? ru.game.seated : ru.room.waiting}</dd>
               <dt>{ru.room.black}</dt>
-              <dd>{room.blackPlayerId ? ru.game.seated : ru.room.waiting}</dd>
+              <dd>{room.blackPlayerId ? ru.game.seated : '—'}</dd>
               <dt>{ru.room.time}</dt>
               <dd>
                 {room.timeControl

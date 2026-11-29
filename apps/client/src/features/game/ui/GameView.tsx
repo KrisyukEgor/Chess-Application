@@ -1,7 +1,13 @@
 import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
 import { WS_EVENTS } from '@chess/shared';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { formatMove, type Notation } from '@/entities/game';
+import {
+  type Premove,
+  premoveTargets,
+  type PromotionPiece,
+} from '@/entities/game/model/premove';
 import {
   formatClock,
   isLegalMove,
@@ -11,12 +17,13 @@ import {
   pieceAt,
   remainingMs,
 } from '@/features/game/model/board';
-import { ru } from '@/shared/i18n';
+import { usePremove } from '@/features/game/model/use-premove';
+import { getLocale, ru } from '@/shared/i18n';
+import { playSound, unlockSound } from '@/shared/lib/sound';
 
 import { Board } from './Board';
 
-type PromotionPiece = 'q' | 'r' | 'b' | 'n';
-type Promotion = { from: Square; to: Square };
+type Promotion = { from: Square; to: Square; planned: boolean };
 
 interface GameViewProps {
   state: GameStateDto;
@@ -26,6 +33,7 @@ interface GameViewProps {
   error: string | null;
   clearError: () => void;
   send: (event: string, payload: unknown) => void;
+  getRttMs: () => number;
 }
 
 const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
@@ -38,6 +46,7 @@ export function GameView({
   error,
   clearError,
   send,
+  getRttMs,
 }: GameViewProps) {
   const myColor: Color | null =
     userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
@@ -45,7 +54,15 @@ export function GameView({
   const [flipped, setFlipped] = useState(myColor === 'b');
   const [promotion, setPromotion] = useState<Promotion | null>(null);
   const [illegal, setIllegal] = useState<Square | null>(null);
+  const [notation, setNotation] = useState<Notation>('san');
+  const [confirmAction, setConfirmAction] = useState<'resign' | 'draw' | null>(null);
+  const russian = getLocale() === 'ru';
   const [now, setNow] = useState(() => Date.now());
+  const soundRef = useRef({
+    gameId: state.id,
+    moveCount: state.moves.length,
+    check: state.isCheck,
+  });
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 200);
@@ -62,37 +79,77 @@ export function GameView({
     setSelected(null);
     setPromotion(null);
     setIllegal(null);
+    setConfirmAction(null);
   }, [state.fen]);
 
-  const targets = useMemo(
-    () => (selected ? legalTargets(state.fen, selected) : []),
-    [state.fen, selected],
-  );
-  const canMove = state.status === 'in_progress' && myColor === state.turn && connected;
+  useEffect(() => {
+    const previous = soundRef.current;
+    if (previous.gameId !== state.id) {
+      soundRef.current = { gameId: state.id, moveCount: state.moves.length, check: state.isCheck };
+      return;
+    }
+    if (
+      myColor &&
+      state.moves.length > previous.moveCount &&
+      state.moves.length % 2 === (myColor === 'w' ? 1 : 0)
+    ) {
+      playSound('move');
+    }
+    if (state.isCheck && !previous.check) playSound('check');
+    soundRef.current = { gameId: state.id, moveCount: state.moves.length, check: state.isCheck };
+  }, [state, myColor]);
 
-  const sendMove = (from: Square, to: Square, piece?: PromotionPiece) => {
-    send(WS_EVENTS.GAME.MOVE, {
-      gameId: state.id,
-      move: { from, to, ...(piece ? { promotion: piece } : {}) },
-      messageId: crypto.randomUUID(),
-      halfmove: state.moves.length + 1,
-      fenBefore: state.fen,
-    });
-  };
+  const sendMove = useCallback(
+    (from: Square, to: Square, piece?: PromotionPiece) => {
+      send(WS_EVENTS.GAME.MOVE, {
+        gameId: state.id,
+        move: { from, to, ...(piece ? { promotion: piece } : {}) },
+        messageId: crypto.randomUUID(),
+        halfmove: state.moves.length + 1,
+        fenBefore: state.fen,
+        rttMs: getRttMs(),
+      });
+    },
+    [state, send, getRttMs],
+  );
+
+  const sendPlanned = useCallback(
+    (move: Premove) => sendMove(move.from, move.to, move.promotion),
+    [sendMove],
+  );
+  const { planned, plan, clear, canPlan } = usePremove({
+    state,
+    myColor,
+    connected,
+    onReady: sendPlanned,
+  });
+
+  const canMove =
+    state.status === 'in_progress' && myColor === state.turn && connected;
+  const planning =
+    state.status === 'in_progress' && myColor !== null && state.turn !== myColor;
+
+  const targets = useMemo(() => {
+    if (!selected) return [];
+    if (canMove) return legalTargets(state.fen, selected);
+    return myColor ? premoveTargets(state.fen, myColor, selected) : [];
+  }, [state.fen, selected, canMove, myColor]);
 
   const handleSquare = (square: Square) => {
-    if (!canMove) {
+    if (myColor) unlockSound();
+    if (!canMove && !planning) {
       setSelected(null);
       return;
     }
     if (selected && targets.includes(square)) {
       const piece = pieceAt(state.fen, selected);
       if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
-        setPromotion({ from: selected, to: square });
-      } else {
-        sendMove(selected, square);
-        setSelected(null);
+        setPromotion({ from: selected, to: square, planned: !canMove });
+        return;
       }
+      if (canMove) sendMove(selected, square);
+      else plan({ from: selected, to: square });
+      setSelected(null);
       return;
     }
     if (selected) {
@@ -107,19 +164,22 @@ export function GameView({
   };
 
   const handleDrop = (from: Square, to: Square) => {
-    if (!canMove) return;
+    if (myColor) unlockSound();
+    if (!canMove && !planning) return;
     const piece = pieceAt(state.fen, from);
     if (piece?.color !== myColor) return;
     setSelected(null);
-    if (!isLegalMove(state.fen, from, to)) {
+    const legal = canMove ? isLegalMove(state.fen, from, to) : canPlan(from, to);
+    if (!legal) {
       setIllegal(to);
       return;
     }
     if (piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
-      setPromotion({ from, to });
+      setPromotion({ from, to, planned: !canMove });
       return;
     }
-    sendMove(from, to);
+    if (canMove) sendMove(from, to);
+    else plan({ from, to });
   };
 
   const act = (event: string) => send(event, { gameId: state.id });
@@ -128,13 +188,18 @@ export function GameView({
       ? kingSquare(state.fen, state.turn)
       : null;
   const lastMove = state.moves.at(-1);
-  const canAct = connected && state.status === 'in_progress';
+  const isPlayer = myColor !== null;
+  const canAct = connected && isPlayer && state.status === 'in_progress';
   const drawByMe = Boolean(state.drawOffer && state.drawOffer.by === myColor);
-  const drawByThem = Boolean(state.drawOffer && !drawByMe);
+  const drawByThem = Boolean(
+    state.drawOffer && isPlayer && state.drawOffer.by !== myColor,
+  );
   const takebackByMe = Boolean(
     state.takebackRequest && state.takebackRequest.by === myColor,
   );
-  const takebackByThem = Boolean(state.takebackRequest && !takebackByMe);
+  const takebackByThem = Boolean(
+    state.takebackRequest && isPlayer && state.takebackRequest.by !== myColor,
+  );
 
   const result =
     state.status === 'finished'
@@ -184,6 +249,8 @@ export function GameView({
           illegalSquare={illegal}
           lastMove={lastMove}
           checkSquare={checkSquare}
+          premoveFrom={planned?.from ?? null}
+          premoveTo={planned?.to ?? null}
           onSquareClick={handleSquare}
           onDrop={handleDrop}
         />
@@ -196,6 +263,20 @@ export function GameView({
           <span className="match-code">{room.code}</span>
         </div>
 
+        {planned && (
+          <div className="notice notice--held">
+            <span>
+              {ru.game.premovePlanned}: {planned.from} → {planned.to}
+            </span>
+            <button
+              className="button button--ghost button--small"
+              type="button"
+              onClick={clear}
+            >
+              {ru.game.premoveCancel}
+            </button>
+          </div>
+        )}
         {illegal && (
           <p className="notice notice--illegal" role="status">
             {ru.game.illegalMove}
@@ -263,7 +344,12 @@ export function GameView({
                   className="promotion__piece"
                   type="button"
                   onClick={() => {
-                    sendMove(promotion.from, promotion.to, piece);
+                    unlockSound();
+                    if (promotion.planned) {
+                      plan({ from: promotion.from, to: promotion.to, promotion: piece });
+                    } else {
+                      sendMove(promotion.from, promotion.to, piece);
+                    }
                     setPromotion(null);
                   }}
                 >
@@ -276,7 +362,25 @@ export function GameView({
         )}
 
         <div className="moves-block">
-          <h3 className="field__label">{ru.game.moves}</h3>
+          <div className="moves-head">
+            <h3 className="field__label">{ru.game.moves}</h3>
+            <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
+              <button
+                type="button"
+                aria-pressed={notation === 'san'}
+                onClick={() => setNotation('san')}
+              >
+                {ru.game.notationSan}
+              </button>
+              <button
+                type="button"
+                aria-pressed={notation === 'uci'}
+                onClick={() => setNotation('uci')}
+              >
+                {ru.game.notationUci}
+              </button>
+            </div>
+          </div>
           {state.moves.length === 0 ? (
             <p className="room-hint">{ru.game.noMoves}</p>
           ) : (
@@ -284,7 +388,12 @@ export function GameView({
               {Array.from({ length: Math.ceil(state.moves.length / 2) }, (_, index) => (
                 <li key={index}>
                   <span className="moves__num">{index + 1}.</span>{' '}
-                  {state.moves[index * 2]?.san ?? ''} {state.moves[index * 2 + 1]?.san ?? ''}
+                  {state.moves[index * 2]
+                    ? formatMove(state.moves[index * 2], notation, russian)
+                    : ''}{' '}
+                  {state.moves[index * 2 + 1]
+                    ? formatMove(state.moves[index * 2 + 1], notation, russian)
+                    : ''}
                 </li>
               ))}
             </ol>
@@ -296,8 +405,8 @@ export function GameView({
             <button
               className="button button--ghost"
               type="button"
-              disabled={Boolean(state.drawOffer)}
-              onClick={() => act(WS_EVENTS.GAME.DRAW_OFFER)}
+              disabled={Boolean(state.drawOffer) || confirmAction !== null}
+              onClick={() => setConfirmAction('draw')}
             >
               {ru.game.drawOffer}
             </button>
@@ -312,10 +421,42 @@ export function GameView({
             <button
               className="button button--danger"
               type="button"
-              onClick={() => act(WS_EVENTS.GAME.RESIGN)}
+              disabled={confirmAction !== null}
+              onClick={() => setConfirmAction('resign')}
             >
               {ru.game.resign}
             </button>
+          </div>
+        )}
+
+        {confirmAction && (
+          <div className="notice notice--held" role="alertdialog">
+            <p>
+              {confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}
+            </p>
+            <div className="actions">
+              <button
+                className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
+                type="button"
+                onClick={() => {
+                  act(
+                    confirmAction === 'resign'
+                      ? WS_EVENTS.GAME.RESIGN
+                      : WS_EVENTS.GAME.DRAW_OFFER,
+                  );
+                  setConfirmAction(null);
+                }}
+              >
+                {ru.game.confirm}
+              </button>
+              <button
+                className="button button--ghost"
+                type="button"
+                onClick={() => setConfirmAction(null)}
+              >
+                {ru.game.cancelAction}
+              </button>
+            </div>
           </div>
         )}
 

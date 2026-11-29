@@ -1,4 +1,4 @@
-import { forwardRef, InputHTMLAttributes } from 'react';
+import { forwardRef, InputHTMLAttributes, useId } from 'react';
 
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string;
@@ -6,18 +6,30 @@ interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const Field = forwardRef<HTMLInputElement, FieldProps>(
-  ({ label, error, id, ...input }, ref) => (
-    <label className="field" htmlFor={id}>
-      <span className="field__label">{label}</span>
-      <input
-        ref={ref}
-        id={id}
-        className={`field__input${error ? ' field__input--invalid' : ''}`}
-        {...input}
-      />
-      {error && <span className="field__error">{error}</span>}
-    </label>
-  ),
+  ({ label, error, id, ...input }, ref) => {
+    const errorId = useId();
+
+    return (
+      <div className="field">
+        <label className="field__label" htmlFor={id}>
+          {label}
+        </label>
+        <input
+          ref={ref}
+          id={id}
+          className={`field__input${error ? ' field__input--invalid' : ''}`}
+          {...input}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+        />
+        {error && (
+          <span id={errorId} className="field__error" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+    );
+  },
 );
 
 Field.displayName = 'Field';

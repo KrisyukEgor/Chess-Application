@@ -67,6 +67,33 @@ export async function apiRequest<T>(
   return (await response.json()) as T;
 }
 
+export async function apiRequestText(
+  path: string,
+  options: RequestInit = {},
+  allowRetry = true,
+): Promise<string> {
+  const headers = new Headers(options.headers);
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Сервер недоступен. Проверьте подключение.');
+  }
+
+  if (response.status === 401 && allowRetry) {
+    const session = await refreshSession();
+    if (session) return apiRequestText(path, options, false);
+  }
+  if (!response.ok) throw await parseError(response);
+  return response.text();
+}
+
 export function refreshSession(): Promise<AuthResponseDto | null> {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {

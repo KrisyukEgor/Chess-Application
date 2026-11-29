@@ -12,6 +12,8 @@ interface BoardProps {
   illegalSquare: Square | null;
   lastMove?: { from: Square; to: Square };
   checkSquare: Square | null;
+  premoveFrom: Square | null;
+  premoveTo: Square | null;
   onSquareClick: (square: Square) => void;
   onDrop: (from: Square, to: Square) => void;
 }
@@ -25,15 +27,21 @@ export function Board({
   illegalSquare,
   lastMove,
   checkSquare,
+  premoveFrom,
+  premoveTo,
   onSquareClick,
   onDrop,
 }: BoardProps) {
   const pieces = parseBoard(fen);
+  const order = pieces.map((_, index) => index);
+  if (flipped) order.reverse();
 
   return (
     <div className="match-board" aria-label={ru.game.boardLabel}>
-      {pieces.map((piece, index) => {
-        const square = squareName(index, flipped);
+      {order.map((index) => {
+        const piece = pieces[index];
+        // Ордера меняется при перевороте, координаты клетки — нет.
+        const square = squareName(index);
         const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
         const className = [
           'square',
@@ -43,6 +51,7 @@ export function Board({
           illegalSquare === square ? 'square--illegal' : '',
           lastMove?.from === square || lastMove?.to === square ? 'square--last' : '',
           checkSquare === square ? 'square--check' : '',
+          premoveFrom === square || premoveTo === square ? 'square--premove' : '',
         ]
           .filter(Boolean)
           .join(' ');

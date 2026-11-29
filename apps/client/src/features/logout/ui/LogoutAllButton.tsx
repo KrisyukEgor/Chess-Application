@@ -10,7 +10,7 @@ export function LogoutAllButton() {
   return (
     <button
       type="button"
-      className="button button--ghost"
+      className="button button--danger"
       disabled={logoutAllMutation.isPending}
       onClick={() =>
         logoutAllMutation.mutate(undefined, {

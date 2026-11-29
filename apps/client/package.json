@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test src/features/game/model/board.test.ts",
+    "test": "node --test src/entities/game/model/board-view.test.ts src/entities/game/model/rtt.test.ts src/entities/game/model/premove.test.ts src/entities/game/model/notation.test.ts",
     "preview": "vite preview",
     "clean": "rimraf dist"
   },

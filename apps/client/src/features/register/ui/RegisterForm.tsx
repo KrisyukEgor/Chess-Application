@@ -4,12 +4,13 @@ import { Link } from 'react-router-dom';
 import { useRegister } from '@/features/register/model/use-register';
 import { ru } from '@/shared/i18n';
 import { EMAIL_PATTERN, errorMessage, PASSWORD_PATTERN, USERNAME_PATTERN } from '@/shared/lib';
-import { Alert, Field } from '@/shared/ui';
+import { Alert, Field, PasswordField } from '@/shared/ui';
 
 interface RegisterFormValues {
   email: string;
   username: string;
   password: string;
+  passwordRepeat: string;
   consent: boolean;
 }
 
@@ -18,6 +19,7 @@ export function RegisterForm() {
   const {
     register,
     handleSubmit,
+    getValues,
     formState: { errors },
   } = useForm<RegisterFormValues>();
 
@@ -35,7 +37,14 @@ export function RegisterForm() {
   return (
     <form
       className="form"
-      onSubmit={handleSubmit((values) => registerMutation.mutate(values))}
+      onSubmit={handleSubmit((values) =>
+        registerMutation.mutate({
+          email: values.email,
+          username: values.username,
+          password: values.password,
+          consent: values.consent,
+        }),
+      )}
       noValidate
     >
       <Field
@@ -62,9 +71,8 @@ export function RegisterForm() {
           },
         })}
       />
-      <Field
+      <PasswordField
         id="password"
-        type="password"
         label={ru.register.password}
         autoComplete="new-password"
         error={errors.password?.message}
@@ -74,6 +82,16 @@ export function RegisterForm() {
             value: PASSWORD_PATTERN,
             message: 'Пароль: от 8 до 64 символов, обязательно буквы и цифры',
           },
+        })}
+      />
+      <PasswordField
+        id="passwordRepeat"
+        label={ru.common.passwordRepeat}
+        autoComplete="new-password"
+        error={errors.passwordRepeat?.message}
+        {...register('passwordRepeat', {
+          required: 'Повторите пароль',
+          validate: (value) => value === getValues('password') || 'Пароли не совпадают',
         })}
       />
 

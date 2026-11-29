@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { useLogin } from '@/features/login/model/use-login';
 import { ru } from '@/shared/i18n';
 import { errorMessage } from '@/shared/lib';
-import { Alert, Field } from '@/shared/ui';
+import { Alert, Field, PasswordField } from '@/shared/ui';
 
 interface LoginFormValues {
   login: string;
@@ -32,9 +32,8 @@ export function LoginForm() {
         error={errors.login?.message}
         {...register('login', { required: 'Укажите почту или имя' })}
       />
-      <Field
+      <PasswordField
         id="password"
-        type="password"
         label={ru.common.password}
         autoComplete="current-password"
         error={errors.password?.message}

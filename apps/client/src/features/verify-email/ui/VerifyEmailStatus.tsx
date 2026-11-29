@@ -18,7 +18,15 @@ export function VerifyEmailStatus({ token }: { token: string | null }) {
   }, [token, verifyMutation]);
 
   if (!token) {
-    return <Alert>{ru.verify.missingToken}</Alert>;
+    return (
+      <div className="form">
+        <Alert>{ru.verify.missingToken}</Alert>
+        <div className="auth-links">
+          <Link to="/login">{ru.common.backToLogin}</Link>
+          <Link to="/register">{ru.register.title}</Link>
+        </div>
+      </div>
+    );
   }
 
   if (verifyMutation.isSuccess) {

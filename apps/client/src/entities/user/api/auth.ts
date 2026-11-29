@@ -14,3 +14,10 @@ export async function logout(): Promise<void> {
 export async function logoutAll(): Promise<void> {
   await apiRequest('/auth/logout-all', { method: 'POST' });
 }
+
+export async function deleteAccount(password: string): Promise<void> {
+  await apiRequest('/auth/account', {
+    method: 'DELETE',
+    body: JSON.stringify({ password }),
+  });
+}

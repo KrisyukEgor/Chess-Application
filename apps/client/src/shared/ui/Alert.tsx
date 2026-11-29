@@ -6,5 +6,9 @@ interface AlertProps {
 }
 
 export function Alert({ tone = 'error', children }: AlertProps) {
-  return <p className={`alert alert--${tone}`}>{children}</p>;
+  return (
+    <p className={`alert alert--${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
+      {children}
+    </p>
+  );
 }

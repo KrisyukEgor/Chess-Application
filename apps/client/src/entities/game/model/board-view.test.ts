@@ -10,7 +10,7 @@ import {
   parseBoard,
   remainingMs,
   squareName,
-} from './board.ts';
+} from './board-view.ts';
 
 const INITIAL = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -23,10 +23,10 @@ test('FEN разбирается в 64 клетки и точные фигуры
   assert.deepEqual(board[8], { color: 'b', type: 'p' });
 });
 
-test('координаты переворачиваются вместе с доской', () => {
-  assert.equal(squareName(0, false), 'a8');
-  assert.equal(squareName(0, true), 'h1');
-  assert.equal(squareName(63, true), 'a8');
+test('координаты квадрата не зависят от ориентации доски', () => {
+  assert.equal(squareName(0), 'a8');
+  assert.equal(squareName(63), 'h1');
+  assert.equal(squareName(60), 'e1');
 });
 
 test('доступные ходы считаются из FEN', () => {
