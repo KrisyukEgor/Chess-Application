@@ -1,17 +1,26 @@
 import { Module } from '@nestjs/common';
 
-import { GAME_REPOSITORY, GameService } from '@/game/application';
-import { InMemoryGameRepository } from '@/game/infrastructure';
-import { GameController, GameGateway } from '@/game/presentation';
+import { AuthModule } from '@/auth';
+import {
+  GAME_ACCESS_CLIENT,
+  GAME_REPOSITORY,
+  GameService,
+} from '@/game/application';
+import { MonolithGameAccessClient, PrismaGameRepository } from '@/game/infrastructure';
+import { GameGateway } from '@/game/presentation';
 
 @Module({
-  controllers: [GameController],
+  imports: [AuthModule],
   providers: [
     GameService,
     GameGateway,
     {
       provide: GAME_REPOSITORY,
-      useClass: InMemoryGameRepository,
+      useClass: PrismaGameRepository,
+    },
+    {
+      provide: GAME_ACCESS_CLIENT,
+      useClass: MonolithGameAccessClient,
     },
   ],
   exports: [GameService],

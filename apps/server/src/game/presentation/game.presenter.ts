@@ -1,17 +1,44 @@
-import { GameStateDto } from '@chess/shared';
+import { GameStateDto, MoveDto } from '@chess/shared';
 
-import { Game } from '@/game/domain';
+import { GameSnapshot } from '@/game/application';
+import { Move } from '@/game/domain';
 
 export class GamePresenter {
-  public static toDto(game: Game): GameStateDto {
+  public static toDto(snapshot: GameSnapshot): GameStateDto {
+    const { game } = snapshot;
+
     return {
       id: game.id,
       fen: game.fen.value,
       turn: game.turn,
-      isCheck: false,
-      isCheckmate: game.status === 'finished' && game.winner !== 'draw' && game.winner !== null,
-      isDraw: game.status === 'finished' && game.winner === 'draw',
-      winner: game.winner,
+      status: game.status,
+      isCheck: snapshot.isCheck,
+      isCheckmate: snapshot.isCheckmate,
+      isDraw: snapshot.isDraw,
+      winner: game.winner ?? null,
+      reason: game.reason,
+      moves: game.moves.map((move) => GamePresenter.toMoveDto(move)),
+      whiteTimeMs: snapshot.whiteTimeMs,
+      blackTimeMs: snapshot.blackTimeMs,
+      serverTime: snapshot.serverTime.toISOString(),
+      drawOffer: game.drawOffer ? { by: game.drawOffer.by } : undefined,
+      takebackRequest: game.takebackRequest
+        ? { by: game.takebackRequest.by, plies: game.takebackRequest.plies }
+        : undefined,
+    };
+  }
+
+  private static toMoveDto(move: Move): MoveDto {
+    return {
+      halfmove: move.halfmove,
+      from: move.from,
+      to: move.to,
+      promotion: move.promotion,
+      san: move.san,
+      uci: move.uci,
+      fenAfter: move.fenAfter,
+      whiteTimeMs: move.whiteTimeMs,
+      blackTimeMs: move.blackTimeMs,
     };
   }
 }

@@ -24,3 +24,21 @@ export class GameFinishedEvent extends DomainEvent {
     super(aggregateId);
   }
 }
+
+export class DrawOfferedEvent extends DomainEvent {
+  constructor(
+    aggregateId: string,
+    public readonly opponentId: string,
+  ) {
+    super(aggregateId);
+  }
+}
+
+export class TakebackRequestedEvent extends DomainEvent {
+  constructor(
+    aggregateId: string,
+    public readonly opponentId: string,
+  ) {
+    super(aggregateId);
+  }
+}

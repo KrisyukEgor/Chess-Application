@@ -1,0 +1,365 @@
+asyncapi: 2.6.0
+info:
+  title: Chess Application — игровой WebSocket
+  version: 1.0.0
+  description: |
+    События игрового namespace `/game` (socket.io). Клиент подключается к namespace
+    `/game` с access-токеном в `auth.token`, после `game:join` попадает в комнату
+    `game:<gameId>` и получает `game:state` после каждого действия. Ошибки приходят
+    как `game:error` только инициатору запроса, `game:state` рассылается всем
+    участникам комнаты. Регистрация/логин/комнаты/история — REST API,
+    описанное в Swagger (`/api/docs`); рематч — только HTTP (см. `x-http-rematch`).
+    Источник имён событий: `packages/shared/src/events.ts`.
+servers:
+  default:
+    url: localhost:3000
+    protocol: ws
+    description: Локальный сервер; в проде заменить на hostname бэкенда.
+channels:
+  /game:
+    description: |
+      Socket.io namespace `/game`. Payload-объекты валидируются class-validator
+      (`whitelist: true`), поля синхронизации часов в `game:move` необязательны.
+    publish:
+      operationId: sendGameCommand
+      summary: Команды клиента — серверу
+      message:
+        oneOf:
+          - $ref: '#/components/messages/gameJoin'
+          - $ref: '#/components/messages/gamePing'
+          - $ref: '#/components/messages/gameMove'
+          - $ref: '#/components/messages/gameResign'
+          - $ref: '#/components/messages/gameAbort'
+          - $ref: '#/components/messages/gameDrawOffer'
+          - $ref: '#/components/messages/gameDrawAccept'
+          - $ref: '#/components/messages/gameDrawDecline'
+          - $ref: '#/components/messages/gameTakebackRequest'
+          - $ref: '#/components/messages/gameTakebackAccept'
+          - $ref: '#/components/messages/gameTakebackDecline'
+    subscribe:
+      operationId: receiveGameEvent
+      summary: События сервера — клиенту
+      message:
+        oneOf:
+          - $ref: '#/components/messages/gameState'
+          - $ref: '#/components/messages/gamePong'
+          - $ref: '#/components/messages/gameError'
+components:
+  messages:
+    gameJoin:
+      name: game:join
+      title: Подписка на партию
+      summary: Клиент запрашивает состояние и вступление в комнату `game:<gameId>`.
+      payload:
+        $ref: '#/components/schemas/GameId'
+      examples:
+        - name: join
+          payload:
+            gameId: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+    gamePing:
+      name: game:ping
+      title: Проверка соединения
+      payload:
+        $ref: '#/components/schemas/Ping'
+      examples:
+        - name: ping
+          payload:
+            at: 1732905600000
+    gameMove:
+      name: game:move
+      title: Ход
+      summary: '`messageId` защищает от повторной отправки, `halfmove`/`fenBefore`/`rttMs` — для синхронизации часов.'
+      payload:
+        $ref: '#/components/schemas/MakeMove'
+      examples:
+        - name: e2-e4
+          payload:
+            gameId: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+            move:
+              from: e2
+              to: e4
+            messageId: 8c1a0d3e-7a2b-4e5c-9f10-4b2c6a1d9e77
+            halfmove: 1
+            rttMs: 42
+    gameResign:
+      name: game:resign
+      title: Сдаться
+      payload:
+        $ref: '#/components/schemas/GameId'
+    gameAbort:
+      name: game:abort
+      title: Отменить партию
+      payload:
+        $ref: '#/components/schemas/GameId'
+    gameDrawOffer:
+      name: game:draw-offer
+      title: Предложить ничью
+      payload:
+        $ref: '#/components/schemas/GameId'
+    gameDrawAccept:
+      name: game:draw-accept
+      title: Принять ничью
+      payload:
+        $ref: '#/components/schemas/GameId'
+    gameDrawDecline:
+      name: game:draw-decline
+      title: Отклонить ничью
+      payload:
+        $ref: '#/components/schemas/GameId'
+    gameTakebackRequest:
+      name: game:takeback-request
+      title: Запросить отзыв хода
+      payload:
+        $ref: '#/components/schemas/GameId'
+    gameTakebackAccept:
+      name: game:takeback-accept
+      title: Принять отзыв хода
+      payload:
+        $ref: '#/components/schemas/GameId'
+    gameTakebackDecline:
+      name: game:takeback-decline
+      title: Отклонить отзыв хода
+      payload:
+        $ref: '#/components/schemas/GameId'
+    gameState:
+      name: game:state
+      title: Полное состояние партии
+      summary: Отправляется подключившемуся клиенту в ответ на `game:join` и всем в комнате после действия.
+      payload:
+        $ref: '#/components/schemas/GameState'
+      examples:
+        - name: initial-position
+          payload:
+            id: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+            fen: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1
+            turn: w
+            status: in_progress
+            isCheck: false
+            isCheckmate: false
+            isDraw: false
+            winner: null
+            moves: []
+            whiteTimeMs: 300000
+            blackTimeMs: 300000
+            serverTime: '2026-11-29T12:00:00.000Z'
+    gamePong:
+      name: game:pong
+      title: Ответ на ping
+      payload:
+        $ref: '#/components/schemas/Pong'
+      examples:
+        - name: pong
+          payload:
+            at: 1732905600000
+    gameError:
+      name: game:error
+      title: Ошибка команды
+      summary: HTTP-статус в `code` (например `FORBIDDEN`) или `GAME_ERROR` для прочих сбоев.
+      payload:
+        $ref: '#/components/schemas/GameError'
+      examples:
+        - name: not-your-turn
+          payload:
+            code: FORBIDDEN
+            message: Not your turn
+        - name: unexpected
+          payload:
+            code: GAME_ERROR
+            message: Game action failed
+  schemas:
+    Square:
+      type: string
+      pattern: '^[a-h][1-8]$'
+      description: Координата поля в UCI-формате.
+      example: e4
+    Color:
+      type: string
+      enum: [w, b]
+    PieceType:
+      type: string
+      enum: [p, n, b, r, q, k]
+    Winner:
+      type: string
+      nullable: true
+      enum: [w, b, draw]
+    Reason:
+      type: string
+      enum:
+        - checkmate
+        - resignation
+        - timeout
+        - draw_agreement
+        - aborted
+        - administrative
+        - stalemate
+        - repetition
+        - fifty_moves
+        - insufficient_material
+    GameStatus:
+      type: string
+      enum: [waiting, in_progress, finished]
+    GameId:
+      type: object
+      required: [gameId]
+      additionalProperties: false
+      properties:
+        gameId:
+          type: string
+          format: uuid
+    Ping:
+      type: object
+      required: [at]
+      additionalProperties: false
+      properties:
+        at:
+          type: integer
+          format: int64
+          description: Метка времени клиента в миллисекундах.
+    Pong:
+      type: object
+      required: [at]
+      additionalProperties: false
+      properties:
+        at:
+          type: integer
+          format: int64
+          description: Метка времени, полученная от клиента.
+    ChessMove:
+      type: object
+      required: [from, to]
+      properties:
+        from:
+          $ref: '#/components/schemas/Square'
+        to:
+          $ref: '#/components/schemas/Square'
+        promotion:
+          $ref: '#/components/schemas/PieceType'
+          description: Только n/b/r/q.
+    MakeMove:
+      type: object
+      required: [gameId, move]
+      additionalProperties: false
+      properties:
+        gameId:
+          type: string
+          format: uuid
+        move:
+          $ref: '#/components/schemas/ChessMove'
+        messageId:
+          type: string
+          description: Идемпотентность повторной отправки хода.
+        halfmove:
+          type: integer
+          minimum: 1
+        fenBefore:
+          type: string
+          description: FEN до хода, используется для проверки рассинхрона.
+        rttMs:
+          type: integer
+          minimum: 0
+          maximum: 10000
+    Move:
+      type: object
+      required: [halfmove, from, to, san, uci, fenAfter]
+      properties:
+        halfmove:
+          type: integer
+        from:
+          $ref: '#/components/schemas/Square'
+        to:
+          $ref: '#/components/schemas/Square'
+        promotion:
+          $ref: '#/components/schemas/PieceType'
+        san:
+          type: string
+          example: Nf3
+        uci:
+          type: string
+          example: g1f3
+        fenAfter:
+          type: string
+        whiteTimeMs:
+          type: integer
+        blackTimeMs:
+          type: integer
+    GameState:
+      type: object
+      required:
+        - id
+        - fen
+        - turn
+        - status
+        - isCheck
+        - isCheckmate
+        - isDraw
+        - winner
+        - moves
+        - serverTime
+      properties:
+        id:
+          type: string
+          format: uuid
+        fen:
+          type: string
+        turn:
+          $ref: '#/components/schemas/Color'
+        status:
+          $ref: '#/components/schemas/GameStatus'
+        isCheck:
+          type: boolean
+        isCheckmate:
+          type: boolean
+        isDraw:
+          type: boolean
+        winner:
+          $ref: '#/components/schemas/Winner'
+        reason:
+          $ref: '#/components/schemas/Reason'
+        moves:
+          type: array
+          items:
+            $ref: '#/components/schemas/Move'
+        whiteTimeMs:
+          type: integer
+        blackTimeMs:
+          type: integer
+        serverTime:
+          type: string
+          format: date-time
+        drawOffer:
+          type: object
+          description: Активное предложение ничьей.
+          properties:
+            by:
+              $ref: '#/components/schemas/Color'
+        takebackRequest:
+          type: object
+          description: Активный запрос отзыва хода.
+          properties:
+            by:
+              $ref: '#/components/schemas/Color'
+            plies:
+              type: integer
+              minimum: 1
+    GameError:
+      type: object
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Имя HTTP-статуса или `GAME_ERROR`.
+        message:
+          type: string
+x-http-rematch:
+  description: |
+    Рематч делается через REST, а не через WebSocket: обе кнопки требуют завершённой
+    партии и аутентификации (Bearer access token). Ответы — DTO комнаты; после
+    принятия в ответе есть `gameId` новой партии.
+  endpoints:
+    - method: POST
+      path: /api/v1/rooms/{id}/rematch
+      summary: Запросить рематч
+    - method: POST
+      path: /api/v1/rooms/{id}/rematch/accept
+      summary: Принять рематч, создать новую партию

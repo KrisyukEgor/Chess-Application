@@ -12,19 +12,16 @@
     "rootDir": "./src",
     "baseUrl": ".",
     "paths": {
-      "@/*": [
-        "src/*"
-      ],
-      "@chess/shared": [
-        "../../packages/shared/dist"
-      ]
+      "@/*": ["src/*"],
+      "@chess/shared": ["../../packages/shared/dist"]
     },
     "incremental": true,
     "skipLibCheck": true,
-    "strictNullChecks": false,
-    "noImplicitAny": false,
-    "strictBindCallApply": false,
+    "strict": true,
+    // DTO заполняет ValidationPipe, поэтому свойства без инициализатора.
+    "strictPropertyInitialization": false,
     "forceConsistentCasingInFileNames": false,
     "noFallthroughCasesInSwitch": false
-  }
+  },
+  "exclude": ["node_modules", "dist", "src/**/*.spec.ts"]
 }

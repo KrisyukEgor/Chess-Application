@@ -1,1 +1,2 @@
 export const GAME_REPOSITORY = Symbol('GAME_REPOSITORY');
+export const GAME_ACCESS_CLIENT = Symbol('GAME_ACCESS_CLIENT');

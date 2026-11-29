@@ -1,0 +1,233 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id                 String    @id @default(uuid())
+  email              String    @unique
+  username           String    @unique
+  usernameNormalized String    @unique @map("username_normalized")
+  passwordHash       String    @map("password_hash")
+  role               String    @default("player")
+  consentAt          DateTime  @default(now()) @map("consent_at")
+  emailVerifiedAt    DateTime? @map("email_verified_at")
+  blockedReason      String?   @map("blocked_reason")
+  countryCode        String?   @map("country_code")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Session {
+  id               String    @id
+  userId           String    @map("user_id")
+  familyId         String    @map("family_id")
+  refreshTokenHash String    @map("refresh_token_hash")
+  userAgent        String?   @map("user_agent")
+  ip               String?
+  createdAt        DateTime  @default(now()) @map("created_at")
+  lastUsedAt       DateTime  @default(now()) @map("last_used_at")
+  usedAt           DateTime? @map("used_at")
+  revokedAt        DateTime? @map("revoked_at")
+  expiresAt        DateTime  @map("expires_at")
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("sessions")
+}
+
+model EmailToken {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  kind       String
+  tokenHash  String    @unique @map("token_hash")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+
+  @@index([userId])
+  @@map("email_tokens")
+}
+
+model EmailOutbox {
+  id            String    @id @default(uuid())
+  to            String
+  kind          String
+  subject       String
+  body          String
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at")
+  sentAt        DateTime? @map("sent_at")
+  error         String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([sentAt])
+  @@index([nextAttemptAt])
+  @@map("email_outbox")
+}
+
+model Room {
+  id                          String   @id @default(uuid())
+  code                        String   @unique
+  creatorId                   String   @map("creator_id")
+  creatorColor                String   @map("creator_color")
+  whitePlayerId               String?  @map("white_player_id")
+  blackPlayerId               String?  @map("black_player_id")
+  observers                   String[] @default([])
+  timeControlMinutes          Int?     @map("time_control_minutes")
+  timeControlIncrementSeconds Int?     @map("time_control_increment_seconds")
+  allowObservers              Boolean  @default(false) @map("allow_observers")
+  gameId                      String?  @unique @map("game_id")
+  status                      String
+  createdAt                   DateTime @default(now()) @map("created_at")
+  expiresAt                   DateTime @map("expires_at")
+  rematchRequestedBy          String?  @map("rematch_requested_by")
+
+  @@map("rooms")
+}
+
+model Game {
+  id                          String    @id @default(uuid())
+  whitePlayerId               String    @map("white_player_id")
+  whitePlayerTimeMs           Int?      @map("white_player_time_ms")
+  blackPlayerId               String?   @map("black_player_id")
+  blackPlayerTimeMs           Int?      @map("black_player_time_ms")
+  fen                         String
+  status                      String
+  turn                        String
+  moves                       Json      @default("[]")
+  winner                      String?
+  reason                      String?
+  timeControlMinutes          Int?      @map("time_control_minutes")
+  timeControlIncrementSeconds Int?      @map("time_control_increment_seconds")
+  lastMoveAt                  DateTime? @map("last_move_at")
+  drawOfferBy                 String?   @map("draw_offer_by")
+  drawOfferPlayerMoves        Int?      @map("draw_offer_player_moves")
+  lastDrawOfferBy             String?   @map("last_draw_offer_by")
+  lastDrawOfferPlayerMoves    Int?      @map("last_draw_offer_player_moves")
+  takebackBy                  String?   @map("takeback_by")
+  takebackPlies               Int?      @map("takeback_plies")
+  processedMessageIds         String[]  @default([]) @map("processed_message_ids")
+  startedAt                   DateTime? @map("started_at")
+  finishedAt                  DateTime? @map("finished_at")
+  isImported                  Boolean   @default(false) @map("is_imported")
+  importedById                String?   @map("imported_by_id")
+  importBatchId               String?   @map("import_batch_id")
+  importedAt                  DateTime? @default(now()) @map("imported_at")
+  whiteName                   String?   @map("white_name")
+  blackName                   String?   @map("black_name")
+  initialFen                  String?   @map("initial_fen")
+
+  @@index([importedById])
+  @@index([importBatchId])
+  @@map("games")
+}
+
+model FriendRequest {
+  id           String    @id @default(uuid())
+  requesterId  String    @map("requester_id")
+  addresseeId  String    @map("addressee_id")
+  status       String    @default("pending")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  respondedAt  DateTime? @map("responded_at")
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId])
+  @@map("friend_requests")
+}
+
+model FriendInvitation {
+  id                          String   @id @default(uuid())
+  inviterId                   String   @map("inviter_id")
+  inviteeId                   String   @map("invitee_id")
+  color                       String
+  timeControlMinutes          Int?     @map("time_control_minutes")
+  timeControlIncrementSeconds Int?     @map("time_control_increment_seconds")
+  status                      String   @default("pending")
+  createdAt                   DateTime @default(now()) @map("created_at")
+  expiresAt                   DateTime @map("expires_at")
+
+  @@unique([inviterId, inviteeId])
+  @@index([inviteeId])
+  @@index([status])
+  @@map("friend_invitations")
+}
+
+model Friendship {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  friendId  String   @map("friend_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, friendId])
+  @@index([friendId])
+  @@map("friendships")
+}
+
+model Block {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  blockedId String   @map("blocked_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, blockedId])
+  @@map("blocks")
+}
+
+model Country {
+  code    String @id
+  nameEn  String @map("name_en")
+  nameRu  String @map("name_ru")
+
+  @@map("countries")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String   @map("actor_id")
+  action    String
+  targetId  String?  @map("target_id")
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Int
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  type      String
+  title     String
+  body      String
+  key       String?
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, key])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model NotificationSetting {
+  userId  String  @map("user_id")
+  type    String
+  enabled Boolean @default(true)
+
+  @@id([userId, type])
+  @@map("notification_settings")
+}

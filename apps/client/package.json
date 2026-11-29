@@ -6,13 +6,20 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test src/entities/game/model/board-view.test.ts src/entities/game/model/rtt.test.ts src/entities/game/model/premove.test.ts src/entities/game/model/notation.test.ts",
     "preview": "vite preview",
     "clean": "rimraf dist"
   },
   "dependencies": {
     "@chess/shared": "workspace:*",
+    "@tanstack/react-query": "^5.107.1",
+    "chess.js": "^1.4.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "react-hook-form": "^7.92.0",
+    "react-router-dom": "^7.18.5",
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

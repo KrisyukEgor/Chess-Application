@@ -1,1 +1,2 @@
-export * from './in-memory-game.repository';
+export * from './monolith-game-access.client';
+export * from './prisma-game.repository';

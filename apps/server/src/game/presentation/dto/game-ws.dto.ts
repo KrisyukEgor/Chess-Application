@@ -1,16 +1,18 @@
 import { ChessMoveDto, PieceType, Square } from '@chess/shared';
 import { Type } from 'class-transformer';
 import {
-  IsEnum,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
+  Min,
   ValidateNested,
 } from 'class-validator';
 
-const PROMOTION_PIECES = ['n', 'b', 'r', 'q'] as const;
+import { PROMOTION_PIECES } from '@/game/domain/constants';
 
 export class ChessMoveInputDto implements ChessMoveDto {
   @IsString()
@@ -26,36 +28,39 @@ export class ChessMoveInputDto implements ChessMoveDto {
   promotion?: Exclude<PieceType, 'p' | 'k'>;
 }
 
-export class JoinGameDto {
-  @IsString()
-  @IsNotEmpty()
-  gameId: string;
-
-  @IsString()
-  @IsNotEmpty()
-  userId: string;
+export class PingDto {
+  @IsInt()
+  at: number;
 }
 
-export class MakeMoveDto {
-  @IsString()
-  @IsNotEmpty()
+export class GameIdDto {
+  @IsUUID()
   gameId: string;
+}
 
+export class MakeMoveDto extends GameIdDto {
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
-  userId: string;
+  messageId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  halfmove?: number;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  fenBefore?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10_000)
+  rttMs?: number;
 
   @ValidateNested()
   @Type(() => ChessMoveInputDto)
   move: ChessMoveInputDto;
-}
-
-export class ResignDto {
-  @IsString()
-  @IsNotEmpty()
-  gameId: string;
-
-  @IsString()
-  @IsNotEmpty()
-  userId: string;
 }
