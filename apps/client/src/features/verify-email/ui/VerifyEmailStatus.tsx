@@ -3,8 +3,6 @@ import { Link } from 'react-router-dom';
 
 import { useVerifyEmail } from '@/features/verify-email/model/use-verify-email';
 import { ru } from '@/shared/i18n';
-import { errorMessage } from '@/shared/lib';
-import { Alert } from '@/shared/ui';
 
 export function VerifyEmailStatus({ token }: { token: string | null }) {
   const verifyMutation = useVerifyEmail();
@@ -17,22 +15,28 @@ export function VerifyEmailStatus({ token }: { token: string | null }) {
     }
   }, [token, verifyMutation]);
 
-  if (!token) {
-    return (
-      <div className="form">
-        <Alert>{ru.verify.missingToken}</Alert>
-        <div className="auth-links">
-          <Link to="/login">{ru.common.backToLogin}</Link>
-          <Link to="/register">{ru.register.title}</Link>
-        </div>
+  const invalid = (
+    <div className="auth-invalid">
+      <p>{token ? ru.verify.invalid : ru.verify.missingToken}</p>
+      <div className="actions">
+        <Link className="button" to="/forgot-password">
+          {ru.forgot.title}
+        </Link>
+        <Link className="button button--ghost" to="/login">
+          {ru.common.backToLogin}
+        </Link>
       </div>
-    );
+    </div>
+  );
+
+  if (!token || verifyMutation.isError) {
+    return invalid;
   }
 
   if (verifyMutation.isSuccess) {
     return (
-      <div className="form">
-        <Alert tone="success">{ru.verify.success}</Alert>
+      <div className="auth-stamp">
+        <p>{ru.verify.success}</p>
         <div className="auth-links">
           <Link to="/login">{ru.common.backToLogin}</Link>
         </div>
@@ -40,16 +44,19 @@ export function VerifyEmailStatus({ token }: { token: string | null }) {
     );
   }
 
-  if (verifyMutation.isError) {
-    return (
-      <div className="form">
-        <Alert>{errorMessage(verifyMutation.error)}</Alert>
-        <div className="auth-links">
-          <Link to="/login">{ru.common.backToLogin}</Link>
-        </div>
-      </div>
-    );
-  }
-
-  return <p className="auth-card__subtitle">{ru.verify.loading}</p>;
+  const steps = [ru.verify.step1, ru.verify.step2, ru.verify.step3];
+  return (
+    <ol className="auth-progress">
+      {steps.map((step, index) => (
+        <li
+          key={step}
+          className={
+            index === 0 ? 'auth-progress__done' : index === 1 ? 'auth-progress__current' : ''
+          }
+        >
+          {step}
+        </li>
+      ))}
+    </ol>
+  );
 }

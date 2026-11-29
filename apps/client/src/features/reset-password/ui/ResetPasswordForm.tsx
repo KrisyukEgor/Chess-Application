@@ -22,11 +22,15 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
 
   if (!token) {
     return (
-      <div className="form">
-        <Alert>{ru.reset.missingToken}</Alert>
-        <div className="auth-links">
-          <Link to="/forgot-password">{ru.forgot.title}</Link>
-          <Link to="/login">{ru.common.backToLogin}</Link>
+      <div className="auth-invalid">
+        <p>{ru.reset.invalid}</p>
+        <div className="actions">
+          <Link className="button" to="/forgot-password">
+            {ru.forgot.title}
+          </Link>
+          <Link className="button button--ghost" to="/login">
+            {ru.common.backToLogin}
+          </Link>
         </div>
       </div>
     );
@@ -34,8 +38,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
 
   if (resetMutation.isSuccess) {
     return (
-      <div className="form">
-        <Alert tone="success">{ru.reset.done}</Alert>
+      <div className="auth-stamp">
+        <p>{ru.reset.done}</p>
         <div className="auth-links">
           <Link to="/login">{ru.common.backToLogin}</Link>
         </div>
@@ -51,6 +55,7 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
       )}
       noValidate
     >
+      <p className="field__hint">{ru.reset.validity}</p>
       <PasswordField
         id="password"
         label={ru.common.password}
@@ -64,6 +69,7 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
           },
         })}
       />
+      <p className="field__hint">{ru.register.passwordHint}</p>
       <PasswordField
         id="passwordRepeat"
         label={ru.common.passwordRepeat}

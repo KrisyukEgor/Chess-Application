@@ -8,7 +8,7 @@ interface AuthCardProps {
   subtitle?: string;
   note?: ReactNode;
   noteLinks?: ReactNode;
-  variant?: 'card' | 'invitation';
+  variant?: 'card' | 'invitation' | 'letter';
   children: ReactNode;
 }
 
@@ -20,6 +20,20 @@ export function AuthCard({
   variant = 'card',
   children,
 }: AuthCardProps) {
+  if (variant === 'letter') {
+    return (
+      <section className="auth-card auth-card--letter">
+        <Link className="brand" to="/">
+          {ru.appName}
+        </Link>
+        <h1 className="auth-card__title">{title}</h1>
+        {subtitle && <p className="auth-card__subtitle">{subtitle}</p>}
+        {children}
+        {note && <p className="auth-card__route">{note}</p>}
+      </section>
+    );
+  }
+
   if (variant === 'invitation') {
     return (
       <section className="auth-card auth-card--invitation">

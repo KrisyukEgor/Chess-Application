@@ -9,7 +9,7 @@ export function ConfirmEmailPage() {
   const token = searchParams.get('token');
 
   return (
-    <AuthCard title={ru.verify.title}>
+    <AuthCard variant="letter" title={ru.verify.title}>
       <VerifyEmailStatus token={token} />
     </AuthCard>
   );

@@ -9,7 +9,7 @@ export function ResetPasswordPage() {
   const token = searchParams.get('token');
 
   return (
-    <AuthCard title={ru.reset.title}>
+    <AuthCard variant="letter" title={ru.reset.title} subtitle={ru.reset.fromEmail}>
       <ResetPasswordForm token={token} />
     </AuthCard>
   );

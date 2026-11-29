@@ -4,7 +4,12 @@ import { AuthCard } from '@/shared/ui';
 
 export function ForgotPasswordPage() {
   return (
-    <AuthCard title={ru.forgot.title} subtitle={ru.forgot.subtitle}>
+    <AuthCard
+      variant="letter"
+      title={ru.forgot.title}
+      subtitle={ru.forgot.subtitle}
+      note={ru.forgot.route}
+    >
       <ForgotPasswordForm />
     </AuthCard>
   );

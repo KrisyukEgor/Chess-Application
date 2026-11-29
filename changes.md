@@ -1,5 +1,426 @@
 # Changes
 
+## 2026-11-30 — Публичные экраны в жанре «письмо»
+
+Восстановление пароля, сброс и подтверждение почты получили узкий лист со строкой маршрута, явные невалидные состояния и прогресс подтверждения вместо одиночного уведомления.
+
+### `apps/client/src/shared/ui/AuthCard.tsx` — изменён
+
+```diff
+@@ -8,7 +8,7 @@ interface AuthCardProps {
+   subtitle?: string;
+   note?: ReactNode;
+   noteLinks?: ReactNode;
+-  variant?: 'card' | 'invitation';
++  variant?: 'card' | 'invitation' | 'letter';
+   children: ReactNode;
+ }
+ 
+@@ -20,6 +20,20 @@ export function AuthCard({
+   variant = 'card',
+   children,
+ }: AuthCardProps) {
++  if (variant === 'letter') {
++    return (
++      <section className="auth-card auth-card--letter">
++        <Link className="brand" to="/">
++          {ru.appName}
++        </Link>
++        <h1 className="auth-card__title">{title}</h1>
++        {subtitle && <p className="auth-card__subtitle">{subtitle}</p>}
++        {children}
++        {note && <p className="auth-card__route">{note}</p>}
++      </section>
++    );
++  }
++
+   if (variant === 'invitation') {
+     return (
+       <section className="auth-card auth-card--invitation">
+```
+
+### `apps/client/src/pages/forgot-password/ui/ForgotPasswordPage.tsx` — изменён
+
+```diff
+@@ -4,7 +4,12 @@ import { AuthCard } from '@/shared/ui';
+ 
+ export function ForgotPasswordPage() {
+   return (
+-    <AuthCard title={ru.forgot.title} subtitle={ru.forgot.subtitle}>
++    <AuthCard
++      variant="letter"
++      title={ru.forgot.title}
++      subtitle={ru.forgot.subtitle}
++      note={ru.forgot.route}
++    >
+       <ForgotPasswordForm />
+     </AuthCard>
+   );
+```
+
+### `apps/client/src/pages/reset-password/ui/ResetPasswordPage.tsx` — изменён
+
+```diff
+@@ -9,7 +9,7 @@ export function ResetPasswordPage() {
+   const token = searchParams.get('token');
+ 
+   return (
+-    <AuthCard title={ru.reset.title}>
++    <AuthCard variant="letter" title={ru.reset.title} subtitle={ru.reset.fromEmail}>
+       <ResetPasswordForm token={token} />
+     </AuthCard>
+   );
+```
+
+### `apps/client/src/pages/confirm-email/ui/ConfirmEmailPage.tsx` — изменён
+
+```diff
+@@ -9,7 +9,7 @@ export function ConfirmEmailPage() {
+   const token = searchParams.get('token');
+ 
+   return (
+-    <AuthCard title={ru.verify.title}>
++    <AuthCard variant="letter" title={ru.verify.title}>
+       <VerifyEmailStatus token={token} />
+     </AuthCard>
+   );
+```
+
+### `apps/client/src/features/forgot-password/ui/ForgotPasswordForm.tsx` — изменён
+
+```diff
+@@ -15,15 +15,24 @@ export function ForgotPasswordForm() {
+   const {
+     register,
+     handleSubmit,
++    getValues,
+     formState: { errors },
+   } = useForm<ForgotPasswordValues>();
+ 
+   if (forgotMutation.isSuccess) {
+     return (
+-      <div className="form">
+-        <Alert tone="success">{ru.forgot.done}</Alert>
++      <div className="auth-stamp">
++        <p>{ru.forgot.done}</p>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          disabled={forgotMutation.isPending}
++          onClick={() => forgotMutation.mutate(getValues('email'))}
++        >
++          {ru.forgot.resend}
++        </button>
+         <div className="auth-links">
+-          <Link to="/login">{ru.common.backToLogin}</Link>
++          <Link to="/login">{ru.forgot.remembered}</Link>
+         </div>
+       </div>
+     );
+```
+
+### `apps/client/src/features/reset-password/ui/ResetPasswordForm.tsx` — изменён
+
+```diff
+@@ -22,11 +22,15 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+ 
+   if (!token) {
+     return (
+-      <div className="form">
+-        <Alert>{ru.reset.missingToken}</Alert>
+-        <div className="auth-links">
+-          <Link to="/forgot-password">{ru.forgot.title}</Link>
+-          <Link to="/login">{ru.common.backToLogin}</Link>
++      <div className="auth-invalid">
++        <p>{ru.reset.invalid}</p>
++        <div className="actions">
++          <Link className="button" to="/forgot-password">
++            {ru.forgot.title}
++          </Link>
++          <Link className="button button--ghost" to="/login">
++            {ru.common.backToLogin}
++          </Link>
+         </div>
+       </div>
+     );
+@@ -34,8 +38,8 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+ 
+   if (resetMutation.isSuccess) {
+     return (
+-      <div className="form">
+-        <Alert tone="success">{ru.reset.done}</Alert>
++      <div className="auth-stamp">
++        <p>{ru.reset.done}</p>
+         <div className="auth-links">
+           <Link to="/login">{ru.common.backToLogin}</Link>
+         </div>
+@@ -51,6 +55,7 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+       )}
+       noValidate
+     >
++      <p className="field__hint">{ru.reset.validity}</p>
+       <PasswordField
+         id="password"
+         label={ru.common.password}
+@@ -64,6 +69,7 @@ export function ResetPasswordForm({ token }: { token: string | null }) {
+           },
+         })}
+       />
++      <p className="field__hint">{ru.register.passwordHint}</p>
+       <PasswordField
+         id="passwordRepeat"
+         label={ru.common.passwordRepeat}
+```
+
+### `apps/client/src/features/verify-email/ui/VerifyEmailStatus.tsx` — изменён
+
+```diff
+@@ -3,8 +3,6 @@ import { Link } from 'react-router-dom';
+ 
+ import { useVerifyEmail } from '@/features/verify-email/model/use-verify-email';
+ import { ru } from '@/shared/i18n';
+-import { errorMessage } from '@/shared/lib';
+-import { Alert } from '@/shared/ui';
+ 
+ export function VerifyEmailStatus({ token }: { token: string | null }) {
+   const verifyMutation = useVerifyEmail();
+@@ -17,33 +15,28 @@ export function VerifyEmailStatus({ token }: { token: string | null }) {
+     }
+   }, [token, verifyMutation]);
+ 
+-  if (!token) {
+-    return (
+-      <div className="form">
+-        <Alert>{ru.verify.missingToken}</Alert>
+-        <div className="auth-links">
+-          <Link to="/login">{ru.common.backToLogin}</Link>
+-          <Link to="/register">{ru.register.title}</Link>
+-        </div>
++  const invalid = (
++    <div className="auth-invalid">
++      <p>{token ? ru.verify.invalid : ru.verify.missingToken}</p>
++      <div className="actions">
++        <Link className="button" to="/forgot-password">
++          {ru.forgot.title}
++        </Link>
++        <Link className="button button--ghost" to="/login">
++          {ru.common.backToLogin}
++        </Link>
+       </div>
+-    );
+-  }
++    </div>
++  );
+ 
+-  if (verifyMutation.isSuccess) {
+-    return (
+-      <div className="form">
+-        <Alert tone="success">{ru.verify.success}</Alert>
+-        <div className="auth-links">
+-          <Link to="/login">{ru.common.backToLogin}</Link>
+-        </div>
+-      </div>
+-    );
++  if (!token || verifyMutation.isError) {
++    return invalid;
+   }
+ 
+-  if (verifyMutation.isError) {
++  if (verifyMutation.isSuccess) {
+     return (
+-      <div className="form">
+-        <Alert>{errorMessage(verifyMutation.error)}</Alert>
++      <div className="auth-stamp">
++        <p>{ru.verify.success}</p>
+         <div className="auth-links">
+           <Link to="/login">{ru.common.backToLogin}</Link>
+         </div>
+@@ -51,5 +44,19 @@ export function VerifyEmailStatus({ token }: { token: string | null }) {
+     );
+   }
+ 
+-  return <p className="auth-card__subtitle">{ru.verify.loading}</p>;
++  const steps = [ru.verify.step1, ru.verify.step2, ru.verify.step3];
++  return (
++    <ol className="auth-progress">
++      {steps.map((step, index) => (
++        <li
++          key={step}
++          className={
++            index === 0 ? 'auth-progress__done' : index === 1 ? 'auth-progress__current' : ''
++          }
++        >
++          {step}
++        </li>
++      ))}
++    </ol>
++  );
+ }
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -155,6 +155,69 @@ select {
+   font-size: 0.9rem;
+ }
+ 
++.auth-card--letter {
++  width: min(480px, 100%);
++}
++
++.auth-card__route {
++  margin: 0;
++  padding-top: 12px;
++  font-size: 0.875rem;
++  color: var(--muted);
++  border-top: 1px solid var(--border);
++}
++
++.auth-invalid {
++  display: grid;
++  gap: 16px;
++  margin-top: 16px;
++  padding: 16px;
++  background: var(--danger-bg);
++  border: 1px solid var(--danger);
++  border-radius: 10px;
++}
++
++.auth-invalid p {
++  margin: 0;
++}
++
++.auth-progress {
++  display: grid;
++  gap: 10px;
++  margin: 16px 0 0;
++  padding: 0;
++  list-style: none;
++}
++
++.auth-progress li {
++  color: var(--muted);
++}
++
++.auth-progress li::before {
++  content: '';
++  display: inline-block;
++  width: 8px;
++  height: 8px;
++  margin-right: 10px;
++  border: 1px solid var(--border);
++  border-radius: 50%;
++}
++
++.auth-progress__done::before {
++  background: var(--accent);
++  border-color: var(--accent);
++}
++
++.auth-progress__current {
++  color: var(--text);
++  font-weight: 600;
++}
++
++.auth-progress__current::before {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
+ .auth-card--invitation {
+   width: min(880px, 100%);
+   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -52,18 +52,28 @@ export const ru = {
+     loading: 'Подтверждаем почту…',
+     success: 'Почта подтверждена. Теперь можно войти.',
+     missingToken: 'Ссылка неполная или устарела. Запросите новое письмо или вернитесь ко входу.',
++    invalid: 'Ссылка недействительна или истекла',
++    step1: 'Проверяем ссылку',
++    step2: 'Подтверждаем почту',
++    step3: 'Готово',
+   },
+   forgot: {
+     title: 'Восстановление пароля',
+     subtitle: 'Если адрес зарегистрирован и подтверждён, письмо придёт в течение минуты',
+     submit: 'Отправить ссылку',
+     done: 'Если адрес зарегистрирован и подтверждён, письмо со ссылкой отправлено. Ссылка действует 30 минут.',
++    route: 'Письмо → ссылка → новый пароль',
++    resend: 'Отправить повторно',
++    remembered: 'Я вспомнил пароль',
+   },
+   reset: {
+     title: 'Новый пароль',
+     submit: 'Сменить пароль',
+     done: 'Пароль изменён. Все сессии завершены, войдите заново.',
+     missingToken: 'Ссылка неполная или устарела. Запросите новую ссылку или вернитесь ко входу.',
++    fromEmail: 'Ссылка из письма',
++    validity: 'Действует 30 минут',
++    invalid: 'Ссылка недействительна или уже использована',
+   },
+   nav: {
+     title: 'Навигация',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -54,18 +54,28 @@ export const en = {
+     loading: 'Confirming email…',
+     success: 'Email confirmed. You can sign in now.',
+     missingToken: 'The link is incomplete or expired. Request a new email or return to sign in.',
++    invalid: 'The link is invalid or has expired',
++    step1: 'Checking the link',
++    step2: 'Confirming your email',
++    step3: 'Done',
+   },
+   forgot: {
+     title: 'Password recovery',
+     subtitle: 'If the address is registered and confirmed, the email will arrive within a minute',
+     submit: 'Send link',
+     done: 'If the address is registered and confirmed, a link has been sent. It is valid for 30 minutes.',
++    route: 'Email → link → new password',
++    resend: 'Send again',
++    remembered: 'I remember my password',
+   },
+   reset: {
+     title: 'New password',
+     submit: 'Change password',
+     done: 'Password changed. All sessions are closed, sign in again.',
+     missingToken: 'The link is incomplete or expired. Request a new one or return to sign in.',
++    fromEmail: 'Link from the email',
++    validity: 'Valid for 30 minutes',
++    invalid: 'The link is invalid or has already been used',
+   },
+   nav: {
+     title: 'Navigation',
+```
+
+### `docs/auth-design.md` — изменён
+
+```diff
+@@ -12,6 +12,14 @@
+ 
+ Реальный двухшаговый бланк: шаг 1 — почта и имя, шаг 2 — пароль, повтор и согласие. Индикатор «Шаг 1 / 2» несёт информацию о последовательности, поэтому это не декоративный kicker. Правило пароля показано под полем до ввода. Успех — «штамп» внутри того же бланка с явным переходом «Ко входу», а не подмена всего экрана зелёным уведомлением.
+ 
++## Жанр «письмо»
++
++Forgot-password, reset-password и подтверждение почты используют `variant="letter"`: узкий лист со строкой маршрута под формой, а не та же карточка входа.
++
++- **Восстановление:** под формой — «Письмо → ссылка → новый пароль»; успех — штамп с повторной отправкой и честным «Я вспомнил пароль», а не зелёный прямоугольник с одним выходом.
++- **Новый пароль:** подпись «Ссылка из письма», срок действия рядом с полями; невалидная ссылка — отдельный блок с основным действием «Восстановление пароля» и вторичным «Ко входу», без мёртвой формы.
++- **Подтверждение:** вместо строки «Подтверждаем почту…» — три факта «Проверяем ссылку → Подтверждаем почту → Готово», текущий шаг помечен латунью. Ошибка и отсутствие токена ведут в один и тот же блок с запросом нового письма.
++
+ ## Проверка
+ 
+ Скриншоты входа и регистрации на 1440×900 и 390×844 на моканных ответах API; `pnpm lint`, `typecheck`, `test`, `build`, `impeccable detect`, `changes.md`.
+```
+
 ## 2026-11-30 — Вход и регистрация в жанре «приглашение»
 
 Вход и регистрация получили асимметричную оболочку: записка клуба слева и бумажный бланк справа; регистрация стала двухшаговой, а её успех — штампом внутри того же бланка.

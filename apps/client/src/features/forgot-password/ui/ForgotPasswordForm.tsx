@@ -15,15 +15,24 @@ export function ForgotPasswordForm() {
   const {
     register,
     handleSubmit,
+    getValues,
     formState: { errors },
   } = useForm<ForgotPasswordValues>();
 
   if (forgotMutation.isSuccess) {
     return (
-      <div className="form">
-        <Alert tone="success">{ru.forgot.done}</Alert>
+      <div className="auth-stamp">
+        <p>{ru.forgot.done}</p>
+        <button
+          className="button button--ghost button--small"
+          type="button"
+          disabled={forgotMutation.isPending}
+          onClick={() => forgotMutation.mutate(getValues('email'))}
+        >
+          {ru.forgot.resend}
+        </button>
         <div className="auth-links">
-          <Link to="/login">{ru.common.backToLogin}</Link>
+          <Link to="/login">{ru.forgot.remembered}</Link>
         </div>
       </div>
     );
