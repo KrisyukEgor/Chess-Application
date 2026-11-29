@@ -1,5 +1,461 @@
 # Changes
 
+## 2026-11-30 — Главная в режиме «доска» и новый шелл
+
+Главная собрана из героя, бумажного ледгера, сгруппированных маршрутов и свёрнутых сессий; в шапке добавлена крошка, латунное подчёркивание активного раздела и меню пользователя с выходом.
+
+### `apps/client/src/pages/home/ui/HomePage.tsx` — изменён
+
+```diff
+@@ -1,7 +1,6 @@
+ import { Link } from 'react-router-dom';
+ 
+ import { useSession } from '@/entities/user';
+-import { LogoutAllButton, LogoutButton } from '@/features/logout';
+ import { SessionsPanel } from '@/features/sessions';
+ import { ru } from '@/shared/i18n';
+ 
+@@ -13,54 +12,67 @@ export function HomePage() {
+   }
+ 
+   return (
+-    <div className="page">
+-      <section className="panel dashboard__hero">
++    <div className="page page--wide home-canvas" data-mode="board">
++      <section className="home-hero">
+         <div className="hub-heading">
+-          <h1 className="page-title">{ru.nav.home}</h1>
++          <h1 className="page-title">
++            {ru.home.yourTable} {user.username}
++          </h1>
+           <p className="hub-subtitle">{ru.room.hubSubtitle}</p>
+         </div>
+         <Link className="button button--large" to="/room">
+           {ru.home.play}
+         </Link>
+-        <dl className="profile">
+-          <dt>{ru.home.username}</dt>
+-          <dd>{user.username}</dd>
+-          <dt>{ru.home.email}</dt>
+-          <dd>
++      </section>
++
++      <aside className="home-ledger" aria-label={ru.home.title}>
++        <div className="home-ledger__row">
++          <span>{ru.home.role}</span>
++          <strong>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</strong>
++        </div>
++        <div className="home-ledger__row">
++          <span>{ru.home.email}</span>
++          <strong>
+             {user.email}{' '}
+             {user.emailVerified && <span className="badge">{ru.home.verified}</span>}
+-          </dd>
+-          <dt>{ru.home.role}</dt>
+-          <dd>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</dd>
+-        </dl>
+-      </section>
++          </strong>
++        </div>
++      </aside>
+ 
+-      <section className="panel">
+-        <h2 className="panel__title">{ru.nav.sections}</h2>
+-        <div className="actions">
+-          <Link className="button button--ghost" to="/history">
++      <section className="home-routes">
++        <h2 className="panel__title">{ru.home.tableRoutes}</h2>
++        <div className="home-routes__group home-routes__group--table">
++          <Link className="home-route home-route--wide" to="/room">
++            {ru.home.play}
++          </Link>
++          <Link className="home-route" to="/history">
+             {ru.home.history}
+           </Link>
+-          <Link className="button button--ghost" to="/friends">
++          <Link className="home-route" to="/friends">
+             {ru.home.friends}
+           </Link>
+-          <Link className="button button--ghost" to="/profile">
++        </div>
++
++        <h2 className="panel__title">{ru.home.deskRoutes}</h2>
++        <div className="home-routes__group home-routes__group--desk">
++          <Link className="home-route" to="/profile">
+             {ru.home.profile}
+           </Link>
+-          <Link className="button button--ghost" to="/notifications">
++          <Link className="home-route" to="/notifications">
+             {ru.home.notifications}
+           </Link>
+           {user.role === 'admin' && (
+-            <Link className="button button--ghost" to="/admin">
++            <Link className="home-route" to="/admin">
+               {ru.home.admin}
+             </Link>
+           )}
+-          <LogoutButton />
+-          <LogoutAllButton />
+         </div>
+       </section>
+ 
+-      <SessionsPanel />
++      <details className="home-sessions">
++        <summary>{ru.sessions.title}</summary>
++        <SessionsPanel />
++      </details>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/app/layouts/PrivateLayout.tsx` — изменён
+
+```diff
+@@ -1,6 +1,7 @@
+ import { Link, Outlet } from 'react-router-dom';
+ 
+ import { useSession } from '@/entities/user';
++import { LogoutAllButton, LogoutButton } from '@/features/logout';
+ import { BurgerMenu, HeaderNav } from '@/features/navigation';
+ import { NotificationBell } from '@/features/notifications';
+ import { ru } from '@/shared/i18n';
+@@ -17,7 +18,13 @@ export function PrivateLayout() {
+         </Link>
+         <HeaderNav />
+         <div className="header__side">
+-          <span className="header__user">{user?.username}</span>
++          <details className="header__account">
++            <summary className="header__user">{user?.username ?? ru.nav.menu}</summary>
++            <div className="header__account-menu">
++              <LogoutButton />
++              <LogoutAllButton />
++            </div>
++          </details>
+           <NotificationBell />
+           <LanguageToggle />
+           <ThemeToggle />
+```
+
+### `apps/client/src/features/navigation/ui/HeaderNav.tsx` — изменён
+
+```diff
+@@ -1,22 +1,32 @@
+-import { NavLink } from 'react-router-dom';
++import { NavLink, useLocation } from 'react-router-dom';
+ 
+-import { headerNavItems } from '@/features/navigation/model/nav-items';
++import { headerNavItems, privateNavItems } from '@/features/navigation/model/nav-items';
+ import { ru } from '@/shared/i18n';
+ 
+ export function HeaderNav() {
++  const { pathname } = useLocation();
++  const current =
++    privateNavItems(true).find((item) => item.to === pathname) ??
++    (pathname.startsWith('/room/') ? { to: '/room', label: ru.nav.room } : undefined);
++
+   return (
+-    <nav className="header__nav" aria-label={ru.nav.title}>
+-      {headerNavItems().map((item) => (
+-        <NavLink
+-          key={item.to}
+-          to={item.to}
+-          className={({ isActive }) =>
+-            `header__link${isActive ? ' header__link--active' : ''}`
+-          }
+-        >
+-          {item.label}
+-        </NavLink>
+-      ))}
+-    </nav>
++    <>
++      <span className="header__crumb">
++        {ru.nav.youAreHere}: <strong>{current?.label ?? ru.nav.home}</strong>
++      </span>
++      <nav className="header__nav" aria-label={ru.nav.title}>
++        {headerNavItems().map((item) => (
++          <NavLink
++            key={item.to}
++            to={item.to}
++            className={({ isActive }) =>
++              `header__link${isActive ? ' header__link--active' : ''}`
++            }
++          >
++            {item.label}
++          </NavLink>
++        ))}
++      </nav>
++    </>
+   );
+ }
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -382,7 +382,57 @@ select {
+ .header__link:hover,
+ .header__link--active {
+   color: var(--text);
+-  background: var(--surface-alt);
++}
++
++.header__link--active::after {
++  content: '';
++  display: block;
++  height: 2px;
++  margin-top: 4px;
++  background: var(--accent);
++  border-radius: 2px;
++}
++
++.header__crumb {
++  margin-right: auto;
++  color: var(--muted);
++  font-size: 0.875rem;
++}
++
++.header__crumb strong {
++  color: var(--text);
++}
++
++.header__account {
++  position: relative;
++}
++
++.header__account > summary {
++  list-style: none;
++  cursor: pointer;
++}
++
++.header__account > summary::-webkit-details-marker {
++  display: none;
++}
++
++.header__account-menu {
++  position: absolute;
++  top: calc(100% + 10px);
++  right: 0;
++  z-index: 20;
++  display: grid;
++  gap: 8px;
++  min-width: 180px;
++  padding: 12px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  box-shadow: var(--shadow);
++}
++
++.header__account-menu .button {
++  width: 100%;
+ }
+ 
+ .burger {
+@@ -468,6 +518,127 @@ select {
+   max-width: 1120px;
+ }
+ 
++.home-canvas {
++  grid-template-columns: minmax(0, 7fr) minmax(280px, 5fr);
++  align-items: start;
++  gap: 32px 24px;
++}
++
++.home-hero {
++  display: grid;
++  align-content: start;
++  gap: 24px;
++  padding: 32px 0;
++}
++
++.home-hero .page-title {
++  font-size: 1.9rem;
++  letter-spacing: -0.02em;
++}
++
++.home-hero .hub-heading {
++  display: grid;
++  justify-content: start;
++  gap: 8px;
++}
++
++.home-ledger {
++  display: grid;
++  border-top: 1px solid var(--border);
++}
++
++.home-ledger__row {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 16px;
++  padding: 14px 0;
++  border-bottom: 1px solid var(--border);
++  font-size: 0.875rem;
++}
++
++.home-ledger__row > span {
++  color: var(--muted);
++}
++
++.home-ledger__row strong {
++  text-align: right;
++  font-variant-numeric: tabular-nums;
++}
++
++.home-routes {
++  grid-column: 1 / -1;
++  display: grid;
++  gap: 16px;
++}
++
++.home-routes__group {
++  display: grid;
++  gap: 8px;
++}
++
++.home-routes__group--table,
++.home-routes__group--desk {
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++}
++
++.home-route {
++  padding: 14px 16px;
++  font-weight: 600;
++  color: var(--text);
++  text-decoration: none;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.home-route--wide {
++  grid-column: span 2;
++}
++
++.home-route:hover,
++.home-route:focus-visible {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.home-sessions {
++  grid-column: 1 / -1;
++  border-top: 1px solid var(--border);
++}
++
++.home-sessions > summary {
++  padding: 14px 0;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.home-sessions .panel {
++  gap: 12px;
++  padding: 0 0 16px;
++  background: transparent;
++  border: 0;
++}
++
++@media (max-width: 900px) {
++  .header__crumb {
++    display: none;
++  }
++
++  .home-canvas,
++  .home-routes__group--table,
++  .home-routes__group--desk {
++    grid-template-columns: 1fr;
++  }
++
++  .home-route--wide {
++    grid-column: auto;
++  }
++
++  .home-hero {
++    padding: 16px 0;
++  }
++}
++
+ .page-title {
+   font-size: 1.6rem;
+   line-height: 1.2;
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -73,6 +73,7 @@ export const ru = {
+     profile: 'Профиль',
+     notifications: 'Уведомления',
+     admin: 'Админка',
++    youAreHere: 'Вы здесь',
+     login: 'Вход',
+     register: 'Регистрация',
+     forgot: 'Забыли пароль',
+@@ -82,6 +83,9 @@ export const ru = {
+   },
+   home: {
+     title: 'Вы вошли',
++    yourTable: 'Ваш стол,',
++    tableRoutes: 'За столом',
++    deskRoutes: 'Кабинет',
+     email: 'Почта',
+     username: 'Имя',
+     role: 'Роль',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -75,6 +75,7 @@ export const en = {
+     profile: 'Profile',
+     notifications: 'Notifications',
+     admin: 'Administration',
++    youAreHere: 'You are here',
+     login: 'Sign in',
+     register: 'Sign up',
+     forgot: 'Forgot password',
+@@ -84,6 +85,9 @@ export const en = {
+   },
+   home: {
+     title: 'You are signed in',
++    yourTable: 'Your table,',
++    tableRoutes: 'At the table',
++    deskRoutes: 'Account',
+     email: 'Email',
+     username: 'Username',
+     role: 'Role',
+```
+
+### `docs/home-page-design.md` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++# Дизайн главной страницы: режим «доска»
++
++## Решение
++
++Главная перестала быть стопкой из трёх одинаковых панелей. Она собирается в асимметричный режим `data-mode="board"`: левая колонка — смысл и действие, правая — непрерывный бумажный ледгер, ниже — сгруппированные маршруты и свёрнутые сессии.
++
++## Композиция
++
++- **Герой:** `h1` «Ваш стол, <имя>», подпись под заголовком, одна крупная кнопка «Играть». Никаких kicker'ов и декоративных панелей.
++- **Ледгер:** роль и почта с подтверждением, тонкие правила между строками, значения выровнены по правому краю и используют табулярные цифры.
++- **Маршруты:** две группы — «За столом» (игра, история, друзья) и «Кабинет» (профиль, уведомления, админка). Разная ширина элементов: «Играть» занимает всю строку, остальные — по половине. Это текстовые ссылки, а не кнопки: навигация визуально отличается от действий.
++- **Сессии:** `<details>` под общей линией; по умолчанию свёрнуто, внутри — уже существующий `SessionsPanel` без собственной карточки.
++
++## Шелл
++
++- В шапке появилась крошка «Вы здесь: <раздел>» (на мобильном скрыта — там есть бургер).
++- Активный пункт навигации — латунное подчёркивание, а не серая «пилюля».
++- Вынос из главной (`LogoutButton`, `LogoutAllButton`) перенесён в меню пользователя в шапке: «перейти», «сделать» и «разлогиниться» больше не выглядят одинаково.
++
++## Проверка
++
++Скриншот 1440×900 и 390×844 на моканных данных; `pnpm lint`, `pnpm --filter @chess/client test`, `typecheck`, `build`, `impeccable detect`, `changes.md`.
+```
+
 ## 2026-11-30 — Каркас «стол и бланк» на странице партии
 
 Часы разнесены по кромкам доски, предложения и результат собраны в один HELD SLOT, превращение стало оверлеем на доске, наблюдатель получил неактивные клетки, а ожидание показывает кресла вместо пустой доски.

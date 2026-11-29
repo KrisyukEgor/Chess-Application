@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 
 import { useSession } from '@/entities/user';
-import { LogoutAllButton, LogoutButton } from '@/features/logout';
 import { SessionsPanel } from '@/features/sessions';
 import { ru } from '@/shared/i18n';
 
@@ -13,54 +12,67 @@ export function HomePage() {
   }
 
   return (
-    <div className="page">
-      <section className="panel dashboard__hero">
+    <div className="page page--wide home-canvas" data-mode="board">
+      <section className="home-hero">
         <div className="hub-heading">
-          <h1 className="page-title">{ru.nav.home}</h1>
+          <h1 className="page-title">
+            {ru.home.yourTable} {user.username}
+          </h1>
           <p className="hub-subtitle">{ru.room.hubSubtitle}</p>
         </div>
         <Link className="button button--large" to="/room">
           {ru.home.play}
         </Link>
-        <dl className="profile">
-          <dt>{ru.home.username}</dt>
-          <dd>{user.username}</dd>
-          <dt>{ru.home.email}</dt>
-          <dd>
-            {user.email}{' '}
-            {user.emailVerified && <span className="badge">{ru.home.verified}</span>}
-          </dd>
-          <dt>{ru.home.role}</dt>
-          <dd>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</dd>
-        </dl>
       </section>
 
-      <section className="panel">
-        <h2 className="panel__title">{ru.nav.sections}</h2>
-        <div className="actions">
-          <Link className="button button--ghost" to="/history">
+      <aside className="home-ledger" aria-label={ru.home.title}>
+        <div className="home-ledger__row">
+          <span>{ru.home.role}</span>
+          <strong>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</strong>
+        </div>
+        <div className="home-ledger__row">
+          <span>{ru.home.email}</span>
+          <strong>
+            {user.email}{' '}
+            {user.emailVerified && <span className="badge">{ru.home.verified}</span>}
+          </strong>
+        </div>
+      </aside>
+
+      <section className="home-routes">
+        <h2 className="panel__title">{ru.home.tableRoutes}</h2>
+        <div className="home-routes__group home-routes__group--table">
+          <Link className="home-route home-route--wide" to="/room">
+            {ru.home.play}
+          </Link>
+          <Link className="home-route" to="/history">
             {ru.home.history}
           </Link>
-          <Link className="button button--ghost" to="/friends">
+          <Link className="home-route" to="/friends">
             {ru.home.friends}
           </Link>
-          <Link className="button button--ghost" to="/profile">
+        </div>
+
+        <h2 className="panel__title">{ru.home.deskRoutes}</h2>
+        <div className="home-routes__group home-routes__group--desk">
+          <Link className="home-route" to="/profile">
             {ru.home.profile}
           </Link>
-          <Link className="button button--ghost" to="/notifications">
+          <Link className="home-route" to="/notifications">
             {ru.home.notifications}
           </Link>
           {user.role === 'admin' && (
-            <Link className="button button--ghost" to="/admin">
+            <Link className="home-route" to="/admin">
               {ru.home.admin}
             </Link>
           )}
-          <LogoutButton />
-          <LogoutAllButton />
         </div>
       </section>
 
-      <SessionsPanel />
+      <details className="home-sessions">
+        <summary>{ru.sessions.title}</summary>
+        <SessionsPanel />
+      </details>
     </div>
   );
 }

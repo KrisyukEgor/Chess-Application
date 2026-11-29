@@ -73,6 +73,7 @@ export const ru = {
     profile: 'Профиль',
     notifications: 'Уведомления',
     admin: 'Админка',
+    youAreHere: 'Вы здесь',
     login: 'Вход',
     register: 'Регистрация',
     forgot: 'Забыли пароль',
@@ -82,6 +83,9 @@ export const ru = {
   },
   home: {
     title: 'Вы вошли',
+    yourTable: 'Ваш стол,',
+    tableRoutes: 'За столом',
+    deskRoutes: 'Кабинет',
     email: 'Почта',
     username: 'Имя',
     role: 'Роль',

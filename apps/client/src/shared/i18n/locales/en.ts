@@ -75,6 +75,7 @@ export const en = {
     profile: 'Profile',
     notifications: 'Notifications',
     admin: 'Administration',
+    youAreHere: 'You are here',
     login: 'Sign in',
     register: 'Sign up',
     forgot: 'Forgot password',
@@ -84,6 +85,9 @@ export const en = {
   },
   home: {
     title: 'You are signed in',
+    yourTable: 'Your table,',
+    tableRoutes: 'At the table',
+    deskRoutes: 'Account',
     email: 'Email',
     username: 'Username',
     role: 'Role',
