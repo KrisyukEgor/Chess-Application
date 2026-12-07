@@ -12,6 +12,8 @@ import {
 } from '@/features/admin/model/use-admin';
 import { ru } from '@/shared/i18n';
 
+import styles from './AdminPanel.module.css';
+
 type SettingsForm = {
   maxObservers: number;
   roomTtlMinutes: number;
@@ -45,11 +47,17 @@ export function AdminPanel() {
   const [tab, setTab] = useState<'users' | 'audit'>('users');
   const [reason, setReason] = useState('');
   const [page, setPage] = useState(1);
+  const [query, setQuery] = useState('');
+  const [blockedFilter, setBlockedFilter] = useState<'all' | 'active' | 'blocked'>('all');
   const [confirm, setConfirm] = useState<Pending | null>(null);
   const [period, setPeriod] = useState<Period>('7');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const users = useAdminUsers({ page });
+  const users = useAdminUsers({
+    page,
+    query: query.trim() || undefined,
+    blocked: blockedFilter === 'all' ? undefined : blockedFilter === 'blocked',
+  });
   const audit = useAudit();
   const settings = useSettings();
   const customIncomplete = period === 'custom' && (!from || !to);
@@ -128,12 +136,12 @@ export function AdminPanel() {
   );
 
   return (
-    <div className="admin-ledger">
-      <section className="admin-ledger-summary" aria-label={ru.admin.stats}>
-        <div className="admin-ledger-summary__cell admin-ledger-summary__cell--period">
-          <span className="admin-ledger-summary__label">{ru.admin.period}</span>
+    <div className={styles.root}>
+      <section className={styles.kpiGrid} aria-label={ru.admin.stats}>
+        <div className={styles.kpiCard}>
+          <span className={styles.kpiLabel}>{ru.admin.period}</span>
           <select
-            className="field__input admin-ledger-summary__select"
+            className="field__input"
             aria-label={ru.admin.period}
             value={period}
             onChange={(event) => setPeriod(event.target.value as Period)}
@@ -144,7 +152,7 @@ export function AdminPanel() {
             <option value="custom">{ru.admin.customPeriod}</option>
           </select>
           {period === 'custom' && (
-            <div className="admin-ledger-summary__dates">
+            <div className={styles.dates}>
               <input
                 className="field__input"
                 type="date"
@@ -165,14 +173,16 @@ export function AdminPanel() {
         </div>
         {(
           [
-            [ru.admin.registrations, stats.data?.registrations],
-            [ru.profile.games, stats.data?.games],
-            [ru.admin.blocked, stats.data?.blocked],
+            [ru.admin.registrations, stats.data?.registrations, false],
+            [ru.profile.games, stats.data?.games, false],
+            [ru.admin.blocked, stats.data?.blocked, true],
           ] as const
-        ).map(([label, value]) => (
-          <div className="admin-ledger-summary__cell" key={label}>
-            <span className="admin-ledger-summary__label">{label}</span>
-            <strong className="admin-ledger-summary__value tnum">
+        ).map(([label, value, isDanger]) => (
+          <div className={styles.kpiCard} key={label}>
+            <span className={styles.kpiLabel}>{label}</span>
+            <strong
+              className={`${styles.kpiValue}${isDanger && (value ?? 0) > 0 ? ` ${styles.kpiValueDanger}` : ''}`}
+            >
               {stats.isLoading ? (
                 <span className="admin-ledger-skeleton" aria-hidden="true" />
               ) : customIncomplete || value === undefined ? (
@@ -189,11 +199,11 @@ export function AdminPanel() {
         <ZoneError message={ru.admin.statsError} onRetry={() => void stats.refetch()} />
       )}
 
-      <div className="admin-ledger-canvas">
-        <section className="admin-ledger-journal">
-          <div className="admin-tabs" role="tablist" aria-label={ru.admin.journal}>
+      <div className={styles.mainGrid}>
+        <section className={styles.card}>
+          <div className={styles.tabs} role="tablist" aria-label={ru.admin.journal}>
             <button
-              className={`admin-tabs__tab${tab === 'users' ? ' admin-tabs__tab--active' : ''}`}
+              className={`${styles.tab}${tab === 'users' ? ` ${styles.tabActive}` : ''}`}
               id="admin-tab-users"
               type="button"
               role="tab"
@@ -204,7 +214,7 @@ export function AdminPanel() {
               {ru.admin.users}
             </button>
             <button
-              className={`admin-tabs__tab${tab === 'audit' ? ' admin-tabs__tab--active' : ''}`}
+              className={`${styles.tab}${tab === 'audit' ? ` ${styles.tabActive}` : ''}`}
               id="admin-tab-audit"
               type="button"
               role="tab"
@@ -216,55 +226,86 @@ export function AdminPanel() {
             </button>
           </div>
 
-          <div className="confirm-bar">
-            <span className="confirm-bar__label">
-              {actionError ? (
-                <span className="confirm-bar__error">
-                  {ru.admin.actionError}{' '}
-                  <button
-                    className="button button--ghost button--small"
-                    type="button"
-                    disabled={!confirm || actionPending}
-                    onClick={() => confirm && runAction(confirm)}
-                  >
-                    {ru.admin.retry}
-                  </button>
-                </span>
-              ) : confirm ? (
-                `${AUDIT_ACTIONS[confirm.action]}: ${confirm.username}`
-              ) : (
-                ru.admin.confirmHint
+          {tab === 'users' && (
+            <div className={styles.filters}>
+              <input
+                className="field__input"
+                type="search"
+                aria-label={ru.admin.player}
+                placeholder={ru.admin.player}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(1);
+                }}
+              />
+              <select
+                className="field__input"
+                aria-label={ru.admin.status}
+                value={blockedFilter}
+                onChange={(event) => {
+                  setBlockedFilter(event.target.value as 'all' | 'active' | 'blocked');
+                  setPage(1);
+                }}
+              >
+                <option value="all">{ru.admin.status}: —</option>
+                <option value="active">{ru.admin.active}</option>
+                <option value="blocked">{ru.admin.blocked}</option>
+              </select>
+            </div>
+          )}
+
+          {confirm && (
+            <div className={styles.confirmBanner}>
+              <span className={styles.confirmLabel}>
+                {actionError ? (
+                  <span>
+                    {ru.admin.actionError}{' '}
+                    <button
+                      className="button button--ghost button--small"
+                      type="button"
+                      disabled={actionPending}
+                      onClick={() => runAction(confirm)}
+                    >
+                      {ru.admin.retry}
+                    </button>
+                  </span>
+                ) : (
+                  `${AUDIT_ACTIONS[confirm.action]}: ${confirm.username}`
+                )}
+              </span>
+              {needsReason && (
+                <input
+                  className={`field__input ${styles.confirmInput}`}
+                  aria-label={ru.admin.reason}
+                  placeholder={ru.admin.reason}
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                  maxLength={500}
+                />
               )}
-            </span>
-            <input
-              className="field__input confirm-bar__reason"
-              aria-label={ru.admin.reason}
-              placeholder={ru.admin.reason}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              maxLength={500}
-            />
-            <button
-              className="button button--danger button--small"
-              type="button"
-              disabled={!confirm || actionPending || (needsReason && !reason.trim())}
-              onClick={() => confirm && runAction(confirm)}
-            >
-              {ru.game.confirm}
-            </button>
-            <button
-              className="button button--ghost button--small"
-              type="button"
-              disabled={!confirm || actionPending}
-              onClick={() => setConfirm(null)}
-            >
-              {ru.friends.cancel}
-            </button>
-          </div>
+              <button
+                className="button button--danger button--small"
+                type="button"
+                disabled={actionPending || (needsReason && !reason.trim())}
+                onClick={() => runAction(confirm)}
+              >
+                {ru.game.confirm}
+              </button>
+              <button
+                className="button button--ghost button--small"
+                type="button"
+                disabled={actionPending}
+                onClick={() => setConfirm(null)}
+              >
+                {ru.friends.cancel}
+              </button>
+            </div>
+          )}
 
           {tab === 'users' ? (
-            <div className="admin-ledger-table" id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
-              <div className="admin-ledger-head">
+            <div className={styles.table} id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
+              <div className={styles.headRow}>
                 <span>{ru.admin.player}</span>
                 <span>{ru.admin.status}</span>
                 <span>{ru.admin.actionLabel}</span>
@@ -275,14 +316,14 @@ export function AdminPanel() {
               )}
               {users.data?.items.length === 0 && emptyJournal}
               {users.data?.items.map((item) => (
-                <div className="admin-ledger-row" key={item.id}>
-                  <span className="admin-ledger-row__player">{item.username}</span>
+                <div className={styles.row} key={item.id}>
+                  <span>{item.username}</span>
                   <span
-                    className={`admin-ledger-row__status${item.active ? '' : ' admin-ledger-row__status--blocked'}`}
+                    className={`${styles.status}${item.active ? '' : ` ${styles.statusBlocked}`}`}
                   >
                     {item.active ? ru.admin.active : ru.admin.blocked}
                   </span>
-                  <span className="admin-ledger-row__actions">
+                  <span className={styles.actions}>
                     <button
                       className="button button--ghost button--small"
                       type="button"
@@ -308,7 +349,7 @@ export function AdminPanel() {
                   </span>
                 </div>
               ))}
-              <div className="admin-ledger-pager">
+              <div className={styles.pager}>
                 <button
                   className="button button--ghost button--small"
                   type="button"
@@ -337,8 +378,8 @@ export function AdminPanel() {
               </div>
             </div>
           ) : (
-            <div className="admin-ledger-table" id="admin-panel-audit" role="tabpanel" aria-labelledby="admin-tab-audit">
-              <div className="admin-ledger-head admin-ledger-head--audit">
+            <div className={styles.table} id="admin-panel-audit" role="tabpanel" aria-labelledby="admin-tab-audit">
+              <div className={`${styles.headRow} ${styles.auditRow}`}>
                 <span>{ru.admin.date}</span>
                 <span>{ru.admin.actionLabel}</span>
                 <span>{ru.admin.details}</span>
@@ -349,7 +390,7 @@ export function AdminPanel() {
               )}
               {audit.data?.length === 0 && emptyJournal}
               {audit.data?.map((entry) => (
-                <div className="admin-ledger-row admin-ledger-row--audit" key={entry.id}>
+                <div className={`${styles.row} ${styles.auditRow}`} key={entry.id}>
                   <time className="admin-ledger-row__date tnum">
                     {entry.createdAt.slice(0, 16).replace('T', ' ')}
                   </time>
@@ -364,7 +405,7 @@ export function AdminPanel() {
           )}
         </section>
 
-        <section className="admin-ledger-sheet">
+        <section className={styles.card}>
           <h2 className="panel__title">{ru.admin.settings}</h2>
           {settings.isLoading && (
             <div className="skeleton-row" aria-hidden="true">

@@ -15,6 +15,8 @@
     "build:frontend": "pnpm --filter @chess/client build",
     "run:backend": "pnpm --filter @chess/server build",
     "dev:frontend": "pnpm --filter @chess/client dev",
+    "dev:mock": "pnpm --filter @chess/client dev:mock",
+    "dev:frontendMock": "pnpm --filter @chess/client dev:mock",
     "dev:backend": "pnpm --filter @chess/server dev",
     "dev:all": "pnpm --recursive --parallel dev",
     "prisma:generate": "pnpm --filter @chess/server prisma:generate",

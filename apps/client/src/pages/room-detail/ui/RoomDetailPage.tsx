@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { useGame } from '@/entities/game';
@@ -17,6 +18,13 @@ export function RoomDetailPage() {
   const { data: room, isLoading, error } = useRoom(id);
   const { data: user } = useSession();
   const game = useGame(room?.gameId);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
 
   if (isLoading) return <p className="page-loader">{ru.common.loading}</p>;
 
@@ -45,7 +53,17 @@ export function RoomDetailPage() {
 
       <div className="match-heading">
         <h1 className="page-title">{ru.room.title}</h1>
-        <span className="match-code">{room.code}</span>
+        <button
+          type="button"
+          className="match-code match-code--copy"
+          onClick={() => {
+            void navigator.clipboard?.writeText(room.code);
+            setCopied(true);
+          }}
+        >
+          <span>{room.code}</span>
+          <span className="match-code__hint">{copied ? '✓' : '⧉'}</span>
+        </button>
       </div>
 
       {room.gameId && game.state ? (

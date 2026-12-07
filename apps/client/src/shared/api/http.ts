@@ -1,6 +1,10 @@
 import type { ApiErrorDto, AuthResponseDto } from '@chess/shared';
 
+import { mockRefresh, mockRequest } from '@/shared/api/mock';
+import { ru } from '@/shared/i18n';
 import { API_BASE } from '@/shared/lib/constants';
+
+const IS_MOCK = import.meta.env.VITE_MOCK === 'true';
 
 let accessToken: string | null = null;
 let refreshInFlight: Promise<AuthResponseDto | null> | null = null;
@@ -30,6 +34,9 @@ export async function apiRequest<T>(
   options: RequestInit = {},
   allowRetry = true,
 ): Promise<T> {
+  if (IS_MOCK) {
+    return mockRequest<T>(path);
+  }
   const headers = new Headers(options.headers);
   if (typeof options.body === 'string') {
     headers.set('Content-Type', 'application/json');
@@ -46,7 +53,7 @@ export async function apiRequest<T>(
       credentials: 'include',
     });
   } catch {
-    throw new ApiError(0, 'NETWORK_ERROR', 'Сервер недоступен. Проверьте подключение.');
+    throw new ApiError(0, 'NETWORK_ERROR', ru.common.networkError);
   }
 
   if (response.status === 401 && allowRetry) {
@@ -83,7 +90,7 @@ export async function apiRequestText(
       credentials: 'include',
     });
   } catch {
-    throw new ApiError(0, 'NETWORK_ERROR', 'Сервер недоступен. Проверьте подключение.');
+    throw new ApiError(0, 'NETWORK_ERROR', ru.common.networkError);
   }
 
   if (response.status === 401 && allowRetry) {
@@ -95,6 +102,11 @@ export async function apiRequestText(
 }
 
 export function refreshSession(): Promise<AuthResponseDto | null> {
+  if (IS_MOCK) {
+    const data = mockRefresh();
+    setAccessToken(data.accessToken);
+    return Promise.resolve(data);
+  }
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
@@ -128,10 +140,10 @@ async function parseError(response: Response): Promise<ApiError> {
     return new ApiError(
       response.status,
       body.code ?? 'ERROR',
-      body.message ?? 'Ошибка запроса',
+      body.message ?? ru.common.unknownError,
       body.requestId,
     );
   } catch {
-    return new ApiError(response.status, 'ERROR', 'Ошибка запроса');
+    return new ApiError(response.status, 'ERROR', ru.common.unknownError);
   }
 }
