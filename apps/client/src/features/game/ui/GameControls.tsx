@@ -1,0 +1,52 @@
+import type { GameStateDto } from '@chess/shared';
+
+import { ru } from '@/shared/i18n';
+
+interface GameControlsProps {
+  state: GameStateDto;
+  canAct: boolean;
+  confirming: boolean;
+  onDraw: () => void;
+  onTakeback: () => void;
+  onResign: () => void;
+}
+
+export function GameControls({
+  state,
+  canAct,
+  confirming,
+  onDraw,
+  onTakeback,
+  onResign,
+}: GameControlsProps) {
+  if (!canAct) return null;
+
+  return (
+    <div className="actions actions--game">
+      <button
+        className="button button--ghost"
+        type="button"
+        disabled={Boolean(state.drawOffer) || confirming}
+        onClick={onDraw}
+      >
+        {ru.game.drawOffer}
+      </button>
+      <button
+        className="button button--ghost"
+        type="button"
+        disabled={Boolean(state.takebackRequest)}
+        onClick={onTakeback}
+      >
+        {ru.game.takeback}
+      </button>
+      <button
+        className="button button--danger"
+        type="button"
+        disabled={confirming}
+        onClick={onResign}
+      >
+        {ru.game.resign}
+      </button>
+    </div>
+  );
+}

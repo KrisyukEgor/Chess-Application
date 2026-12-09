@@ -10,7 +10,7 @@ type Props = {
   onFind: () => void;
 };
 
-export function ClubList({ friends, onInvite, onFind }: Props) {
+export function FriendsList({ friends, onInvite, onFind }: Props) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const games = useFriendGames(expanded);
   const actions = useFriendActions();

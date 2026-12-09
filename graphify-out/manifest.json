@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1796813357.6586337,
-    "seen": 1796813361.7074482,
-    "ast_hash": "bb927105772cb4a7402c93824d17a1b0",
+    "mtime": 1796813776.9445863,
+    "seen": 1796813781.2024229,
+    "ast_hash": "edc2788f95a2dce03cf0aa0405073a48",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -1962,9 +1962,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameView.tsx": {
-    "mtime": 1796812513.5285535,
-    "seen": 1796812587.766037,
-    "ast_hash": "0eea1badc26f207f63144740971e1cd9",
+    "mtime": 1796813572.9809897,
+    "seen": 1796813781.201664,
+    "ast_hash": "c7f1b85b03e851c452bee6152e47aa38",
     "semantic_hash": ""
   },
   "apps/client/src/features/join-room/index.ts": {
@@ -2358,9 +2358,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/admin/ui/AdminPanel.tsx": {
-    "mtime": 1796655233.8065777,
-    "seen": 1796655802.3809955,
-    "ast_hash": "6e793165cd268dba8bb2963c74ff168b",
+    "mtime": 1796813621.2139504,
+    "seen": 1796813781.20159,
+    "ast_hash": "d35c6b4deaa41a2a3abcbf662a5abbc5",
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/index.ts": {
@@ -2376,9 +2376,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/ui/FriendsPanel.tsx": {
-    "mtime": 1796655060.8683984,
-    "seen": 1796655802.3810227,
-    "ast_hash": "51f907e1ede043a27ebe1ffb4d4f4c8a",
+    "mtime": 1796813669.2150784,
+    "seen": 1796813781.2016344,
+    "ast_hash": "bdaf5cf9082706af3bbe22cdc4ec1b4a",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/model/use-premove.ts": {
@@ -2400,9 +2400,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/history/ui/HistoryList.tsx": {
-    "mtime": 1796655060.8694606,
-    "seen": 1796655802.381057,
-    "ast_hash": "b17f7a61f0b1e00ddbd17259225027a0",
+    "mtime": 1796813635.831077,
+    "seen": 1796813781.2016876,
+    "ast_hash": "d376bdb6596d0684dfeea66b7d5d107b",
     "semantic_hash": ""
   },
   "apps/client/src/features/history/ui/HistoryViewer.tsx": {
@@ -3341,22 +3341,10 @@
     "ast_hash": "8bbbc6f5db2e079ac86b22cf94ada018",
     "semantic_hash": ""
   },
-  "apps/client/src/features/friends/ui/ClubList.tsx": {
-    "mtime": 1796655060.8681452,
-    "seen": 1796655802.3810198,
-    "ast_hash": "95d209488c84bb33e843b4719f247f09",
-    "semantic_hash": ""
-  },
   "apps/client/src/features/friends/ui/InviteForm.tsx": {
     "mtime": 1796655060.8683984,
     "seen": 1796655802.3810258,
     "ast_hash": "9df1c18fbe51e3550f28e82b4d224fe5",
-    "semantic_hash": ""
-  },
-  "apps/client/src/features/friends/ui/SearchPanel.tsx": {
-    "mtime": 1796655060.868405,
-    "seen": 1796655802.3810287,
-    "ast_hash": "78ae540d8ea94637da5f985149cf6bfd",
     "semantic_hash": ""
   },
   "apps/client/src/features/history/model/journal.test.ts": {
@@ -3537,6 +3525,114 @@
     "mtime": 1796813027.5537179,
     "seen": 1796813361.7064564,
     "ast_hash": "05918fcee59fd9fb9a31f62552e1cc15",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/model/use-admin-period.ts": {
+    "mtime": 1796813549.3005004,
+    "seen": 1796813781.2015743,
+    "ast_hash": "9e82760d23a58ff100f248d18dfb8a41",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/AdminAuditTab.tsx": {
+    "mtime": 1796813624.2428854,
+    "seen": 1796813781.2015822,
+    "ast_hash": "3b8b36b2788e163a0e71259330975c71",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/AdminKpiRow.tsx": {
+    "mtime": 1796813627.6678114,
+    "seen": 1796813781.201586,
+    "ast_hash": "7765325a57b2048bd51278f7bd640786",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/AdminSettingsCard.tsx": {
+    "mtime": 1796813630.902886,
+    "seen": 1796813781.2015939,
+    "ast_hash": "f9743fb1481f29e1e1ccff9be4292945",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/AdminStates.tsx": {
+    "mtime": 1796813553.7784038,
+    "seen": 1796813781.2015972,
+    "ast_hash": "49619f924748b9d22b1befb2ed4f1838",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/AdminUsersTab.tsx": {
+    "mtime": 1796813637.0846086,
+    "seen": 1796813781.2016006,
+    "ast_hash": "399255d4bf64cacb251da567e4cf633f",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/friends/ui/FriendRequestsList.tsx": {
+    "mtime": 1796813582.750271,
+    "seen": 1796813781.201623,
+    "ast_hash": "5578e772e4416b582b2adbad51feccc2",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/friends/ui/FriendSearch.tsx": {
+    "mtime": 1796813574.9899464,
+    "seen": 1796813781.2016273,
+    "ast_hash": "b0fcfd1c5177d4710345bd55f539b55d",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/friends/ui/FriendsList.tsx": {
+    "mtime": 1796813574.9912539,
+    "seen": 1796813781.2016304,
+    "ast_hash": "0a2e027bba27c7d051b9de27c12bf39c",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/game/model/use-game-board.ts": {
+    "mtime": 1796813566.2311351,
+    "seen": 1796813781.2016428,
+    "ast_hash": "0ba59888dbe5151e8f0986935f31a28a",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/game/model/use-game-sounds.ts": {
+    "mtime": 1796813532.7605484,
+    "seen": 1796813781.2016466,
+    "ast_hash": "fc0a2b69142013c60c1f55c1b49b26a6",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/game/ui/GameBoardArea.tsx": {
+    "mtime": 1796813577.1049008,
+    "seen": 1796813781.201657,
+    "ast_hash": "0fdd62ff24a403b11852d2c368671564",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/game/ui/GameControls.tsx": {
+    "mtime": 1796813532.7605484,
+    "seen": 1796813781.2016609,
+    "ast_hash": "d1a4351c7649e27b8dec8a46a2a208fe",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/game/ui/HeldPanel.tsx": {
+    "mtime": 1796813532.7558572,
+    "seen": 1796813781.2016678,
+    "ast_hash": "dd0f5f092136263c34fa9c0c3032ea71",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/game/ui/MoveList.tsx": {
+    "mtime": 1796813532.7605484,
+    "seen": 1796813781.2016711,
+    "ast_hash": "ab4510ba411909f036704625d2177473",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/history/ui/HistoryFilters.tsx": {
+    "mtime": 1796813669.2150784,
+    "seen": 1796813781.2016819,
+    "ast_hash": "85b05fbc80ee903f81bebdfe966fe6be",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/history/ui/HistoryGames.tsx": {
+    "mtime": 1796813626.069846,
+    "seen": 1796813781.2016847,
+    "ast_hash": "9de421acee7f5e5befd942604b4d634a",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/history/ui/HistoryPgnActions.tsx": {
+    "mtime": 1796813669.2150784,
+    "seen": 1796813781.20169,
+    "ast_hash": "8e06ac14b3d93a7a2e19d8047e2fee06",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

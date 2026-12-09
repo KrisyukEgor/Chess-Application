@@ -1,5 +1,3830 @@
 # Changes
 
+## 2026-12-09 — Фаза 2: декомпозиция крупных компонентов
+
+Три агента в непересекающихся зонах разбили `GameView` (501 → 133), `AdminPanel` (450 → 62), `FriendsPanel` (290 → 140) и `HistoryList` → 50 строки. Логика вынесена в `model/use-*`, повторяющиеся статусы и таблицы — в соседние `ui/`-файлы. Поведение сохранено: сверка i18n-ключей, ARIA, `role`, `WS_EVENTS` и CSS-классов до/после — 0 расхождений во всех четырёх слайсах.
+
+Проверки: клиент 23/23, typecheck, сборка (чанк 406 kB), lint — зелёные.
+
+### `apps/client/src/features/admin/model/use-admin-period.ts` — новый файл
+
+```diff
+@@ -0,0 +1,45 @@
++import { useState } from 'react';
++
++import type { AdminStatsParams } from '@/entities/admin';
++import { ru } from '@/shared/i18n';
++
++export type Period = '7' | '30' | '90' | 'custom';
++
++function buildStatsParams(period: Period, from: string, to: string): AdminStatsParams {
++  if (period === 'custom' && from && to) {
++    return {
++      from: new Date(`${from}T00:00:00.000Z`).toISOString(),
++      to: new Date(`${to}T23:59:59.999Z`).toISOString(),
++    };
++  }
++  const days = period === 'custom' ? 7 : Number(period);
++  return { days: days as 7 | 30 | 90 };
++}
++
++function formatPeriodName(period: Period, from: string, to: string) {
++  if (period === 'custom') {
++    if (from && to) return `${from} — ${to}`;
++    return ru.admin.periodDays(7);
++  }
++  return ru.admin.periodDays(Number(period));
++}
++
++export function useAdminPeriod() {
++  const [period, setPeriod] = useState<Period>('7');
++  const [from, setFrom] = useState('');
++  const [to, setTo] = useState('');
++
++  return {
++    period,
++    setPeriod,
++    from,
++    setFrom,
++    to,
++    setTo,
++    customIncomplete: period === 'custom' && (!from || !to),
++    statsParams: buildStatsParams(period, from, to),
++    periodName: formatPeriodName(period, from, to),
++  };
++}
++
++export type AdminPeriodState = ReturnType<typeof useAdminPeriod>;
+```
+
+### `apps/client/src/features/admin/ui/AdminAuditTab.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,57 @@
++import { useAudit } from '@/features/admin/model/use-admin';
++import type { AdminPeriodState } from '@/features/admin/model/use-admin-period';
++import { ru } from '@/shared/i18n';
++
++import styles from './AdminPanel.module.css';
++import { EmptyJournal, SkeletonRows, ZoneError } from './AdminStates';
++
++const AUDIT_ACTIONS: Record<string, string> = {
++  block: ru.admin.block,
++  unblock: ru.admin.unblock,
++  logout: ru.admin.logout,
++};
++
++export function AdminAuditTab({
++  active,
++  period,
++}: {
++  active: boolean;
++  period: AdminPeriodState;
++}) {
++  const audit = useAudit();
++
++  if (!active) return null;
++
++  return (
++    <div className={styles.table} id="admin-panel-audit" role="tabpanel" aria-labelledby="admin-tab-audit">
++      <div className={`${styles.headRow} ${styles.auditRow}`}>
++        <span>{ru.admin.date}</span>
++        <span>{ru.admin.actionLabel}</span>
++        <span>{ru.admin.details}</span>
++      </div>
++      {audit.isLoading && <SkeletonRows />}
++      {audit.error && (
++        <ZoneError message={ru.admin.auditError} onRetry={() => void audit.refetch()} />
++      )}
++      {audit.data?.length === 0 && (
++        <EmptyJournal
++          message={ru.admin.emptyFor(period.periodName)}
++          canExtendPeriod={period.period !== '30'}
++          onExtendPeriod={() => period.setPeriod('30')}
++        />
++      )}
++      {audit.data?.map((entry) => (
++        <div className={`${styles.row} ${styles.auditRow}`} key={entry.id}>
++          <time className="admin-ledger-row__date tnum">
++            {entry.createdAt.slice(0, 16).replace('T', ' ')}
++          </time>
++          <span>{AUDIT_ACTIONS[entry.action] ?? entry.action}</span>
++          <span className="admin-ledger-row__details">
++            {entry.actorId} → {entry.targetId ?? '—'}
++            {entry.reason ? ` · ${ru.admin.reason}: ${entry.reason}` : ''}
++          </span>
++        </div>
++      ))}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/AdminKpiRow.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,105 @@
++import type { ReactNode } from 'react';
++
++import { useAdminStats } from '@/features/admin/model/use-admin';
++import type { AdminPeriodState, Period } from '@/features/admin/model/use-admin-period';
++import { ru } from '@/shared/i18n';
++
++import styles from './AdminPanel.module.css';
++import { ZoneError } from './AdminStates';
++
++function KpiCard({
++  label,
++  value,
++  isDanger,
++  loading,
++  incomplete,
++}: {
++  label: string;
++  value: number | undefined;
++  isDanger: boolean;
++  loading: boolean;
++  incomplete: boolean;
++}) {
++  let content: ReactNode = value;
++  if (loading) content = <span className="admin-ledger-skeleton" aria-hidden="true" />;
++  else if (incomplete || value === undefined) content = '—';
++
++  const danger = isDanger && (value ?? 0) > 0;
++  return (
++    <div className={styles.kpiCard}>
++      <span className={styles.kpiLabel}>{label}</span>
++      <strong className={`${styles.kpiValue}${danger ? ` ${styles.kpiValueDanger}` : ''}`}>
++        {content}
++      </strong>
++    </div>
++  );
++}
++
++export function AdminKpiRow({ period }: { period: AdminPeriodState }) {
++  const stats = useAdminStats(period.statsParams);
++
++  return (
++    <>
++      <section className={styles.kpiGrid} aria-label={ru.admin.stats}>
++        <div className={styles.kpiCard}>
++          <span className={styles.kpiLabel}>{ru.admin.period}</span>
++          <select
++            className="field__input"
++            aria-label={ru.admin.period}
++            value={period.period}
++            onChange={(event) => period.setPeriod(event.target.value as Period)}
++          >
++            <option value="7">{ru.admin.periodDays(7)}</option>
++            <option value="30">{ru.admin.periodDays(30)}</option>
++            <option value="90">{ru.admin.periodDays(90)}</option>
++            <option value="custom">{ru.admin.customPeriod}</option>
++          </select>
++          {period.period === 'custom' && (
++            <div className={styles.dates}>
++              <input
++                className="field__input"
++                type="date"
++                aria-label={ru.admin.from}
++                value={period.from}
++                onChange={(event) => period.setFrom(event.target.value)}
++              />
++              <span aria-hidden="true">—</span>
++              <input
++                className="field__input"
++                type="date"
++                aria-label={ru.admin.to}
++                value={period.to}
++                onChange={(event) => period.setTo(event.target.value)}
++              />
++            </div>
++          )}
++        </div>
++        <KpiCard
++          label={ru.admin.registrations}
++          value={stats.data?.registrations}
++          isDanger={false}
++          loading={stats.isLoading}
++          incomplete={period.customIncomplete}
++        />
++        <KpiCard
++          label={ru.profile.games}
++          value={stats.data?.games}
++          isDanger={false}
++          loading={stats.isLoading}
++          incomplete={period.customIncomplete}
++        />
++        <KpiCard
++          label={ru.admin.blocked}
++          value={stats.data?.blocked}
++          isDanger
++          loading={stats.isLoading}
++          incomplete={period.customIncomplete}
++        />
++      </section>
++      {period.customIncomplete && <p className="room-hint">{ru.admin.periodHint}</p>}
++      {stats.error && (
++        <ZoneError message={ru.admin.statsError} onRetry={() => void stats.refetch()} />
++      )}
++    </>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/AdminPanel.tsx` — изменён
+
+```diff
+@@ -1,204 +1,29 @@
+-import { useEffect, useState } from 'react';
+-import { useForm } from 'react-hook-form';
++import { useState } from 'react';
+ 
+-import type { AdminStatsParams } from '@/entities/admin';
+ import { useSession } from '@/entities/user';
+-import {
+-  useAdminActions,
+-  useAdminStats,
+-  useAdminUsers,
+-  useAudit,
+-  useSettings,
+-} from '@/features/admin/model/use-admin';
++import { useAdminActions } from '@/features/admin/model/use-admin';
++import { useAdminPeriod } from '@/features/admin/model/use-admin-period';
+ import { ru } from '@/shared/i18n';
+ 
++import { AdminAuditTab } from './AdminAuditTab';
++import { AdminKpiRow } from './AdminKpiRow';
+ import styles from './AdminPanel.module.css';
+-
+-type SettingsForm = {
+-  maxObservers: number;
+-  roomTtlMinutes: number;
+-  notificationRetentionDays: number;
+-  mailDailyLimit: number;
+-};
+-
+-type PendingAction = 'block' | 'unblock' | 'logout';
+-type Pending = { id: string; username: string; action: PendingAction };
+-type Period = '7' | '30' | '90' | 'custom';
+-
+-const AUDIT_ACTIONS: Record<string, string> = {
+-  block: ru.admin.block,
+-  unblock: ru.admin.unblock,
+-  logout: ru.admin.logout,
+-};
+-
+-function ZoneError({ message, onRetry }: { message: string; onRetry: () => void }) {
+-  return (
+-    <div className="admin-ledger-error" role="alert">
+-      <span>{message}</span>
+-      <button className="button button--ghost button--small" type="button" onClick={onRetry}>
+-        {ru.admin.retry}
+-      </button>
+-    </div>
+-  );
+-}
++import { AdminSettingsCard } from './AdminSettingsCard';
++import { AdminUsersTab } from './AdminUsersTab';
+ 
+ export function AdminPanel() {
+   const { data: user } = useSession();
+   const [tab, setTab] = useState<'users' | 'audit'>('users');
+-  const [reason, setReason] = useState('');
+-  const [page, setPage] = useState(1);
+-  const [query, setQuery] = useState('');
+-  const [blockedFilter, setBlockedFilter] = useState<'all' | 'active' | 'blocked'>('all');
+-  const [confirm, setConfirm] = useState<Pending | null>(null);
+-  const [period, setPeriod] = useState<Period>('7');
+-  const [from, setFrom] = useState('');
+-  const [to, setTo] = useState('');
+-  const users = useAdminUsers({
+-    page,
+-    query: query.trim() || undefined,
+-    blocked: blockedFilter === 'all' ? undefined : blockedFilter === 'blocked',
+-  });
+-  const audit = useAudit();
+-  const settings = useSettings();
+-  const customIncomplete = period === 'custom' && (!from || !to);
+-  const statsParams: AdminStatsParams =
+-    period === 'custom' && from && to
+-      ? {
+-          from: new Date(`${from}T00:00:00.000Z`).toISOString(),
+-          to: new Date(`${to}T23:59:59.999Z`).toISOString(),
+-        }
+-      : { days: (period === 'custom' ? 7 : Number(period)) as 7 | 30 | 90 };
+-  const stats = useAdminStats(statsParams);
++  const period = useAdminPeriod();
+   const actions = useAdminActions();
+-  const { register, handleSubmit, reset } = useForm<SettingsForm>();
+-
+-  useEffect(() => {
+-    if (settings.data) reset(settings.data);
+-  }, [settings.data, reset]);
+ 
+   if (user?.role !== 'admin') {
+     return <p className="alert alert--error">{ru.admin.forbidden}</p>;
+   }
+ 
+-  const periodName =
+-    period === 'custom'
+-      ? from && to
+-        ? `${from} — ${to}`
+-        : ru.admin.periodDays(7)
+-      : ru.admin.periodDays(Number(period));
+-  const needsReason = confirm?.action === 'block' || confirm?.action === 'unblock';
+-  const actionPending =
+-    actions.block.isPending || actions.unblock.isPending || actions.logout.isPending;
+-  const actionError = actions.block.error || actions.unblock.error || actions.logout.error;
+-  const saveSettings = handleSubmit((values) => actions.settings.mutate(values));
+-
+-  const runAction = (target: Pending) => {
+-    const input = { id: target.id, reason: target.action === 'logout' ? '' : reason.trim() };
+-    const done = { onSuccess: () => setConfirm(null) };
+-    if (target.action === 'block') actions.block.mutate(input, done);
+-    else if (target.action === 'unblock') actions.unblock.mutate(input, done);
+-    else actions.logout.mutate(input, done);
+-  };
+-
+-  const skeletonRows = (
+-    <>
+-      <div className="skeleton-row" aria-hidden="true">
+-        <span />
+-        <span />
+-        <span />
+-      </div>
+-      <div className="skeleton-row" aria-hidden="true">
+-        <span />
+-        <span />
+-        <span />
+-      </div>
+-      <div className="skeleton-row" aria-hidden="true">
+-        <span />
+-        <span />
+-        <span />
+-      </div>
+-    </>
+-  );
+-
+-  const emptyJournal = (
+-    <div className="admin-ledger-empty">
+-      <p>{ru.admin.emptyFor(periodName)}</p>
+-      {period !== '30' && (
+-        <button
+-          className="button button--ghost button--small"
+-          type="button"
+-          onClick={() => setPeriod('30')}
+-        >
+-          {ru.admin.periodDays(30)}
+-        </button>
+-      )}
+-    </div>
+-  );
+-
+   return (
+     <div className={styles.root}>
+-      <section className={styles.kpiGrid} aria-label={ru.admin.stats}>
+-        <div className={styles.kpiCard}>
+-          <span className={styles.kpiLabel}>{ru.admin.period}</span>
+-          <select
+-            className="field__input"
+-            aria-label={ru.admin.period}
+-            value={period}
+-            onChange={(event) => setPeriod(event.target.value as Period)}
+-          >
+-            <option value="7">{ru.admin.periodDays(7)}</option>
+-            <option value="30">{ru.admin.periodDays(30)}</option>
+-            <option value="90">{ru.admin.periodDays(90)}</option>
+-            <option value="custom">{ru.admin.customPeriod}</option>
+-          </select>
+-          {period === 'custom' && (
+-            <div className={styles.dates}>
+-              <input
+-                className="field__input"
+-                type="date"
+-                aria-label={ru.admin.from}
+-                value={from}
+-                onChange={(event) => setFrom(event.target.value)}
+-              />
+-              <span aria-hidden="true">—</span>
+-              <input
+-                className="field__input"
+-                type="date"
+-                aria-label={ru.admin.to}
+-                value={to}
+-                onChange={(event) => setTo(event.target.value)}
+-              />
+-            </div>
+-          )}
+-        </div>
+-        {(
+-          [
+-            [ru.admin.registrations, stats.data?.registrations, false],
+-            [ru.profile.games, stats.data?.games, false],
+-            [ru.admin.blocked, stats.data?.blocked, true],
+-          ] as const
+-        ).map(([label, value, isDanger]) => (
+-          <div className={styles.kpiCard} key={label}>
+-            <span className={styles.kpiLabel}>{label}</span>
+-            <strong
+-              className={`${styles.kpiValue}${isDanger && (value ?? 0) > 0 ? ` ${styles.kpiValueDanger}` : ''}`}
+-            >
+-              {stats.isLoading ? (
+-                <span className="admin-ledger-skeleton" aria-hidden="true" />
+-              ) : customIncomplete || value === undefined ? (
+-                '—'
+-              ) : (
+-                value
+-              )}
+-            </strong>
+-          </div>
+-        ))}
+-      </section>
+-      {customIncomplete && <p className="room-hint">{ru.admin.periodHint}</p>}
+-      {stats.error && (
+-        <ZoneError message={ru.admin.statsError} onRetry={() => void stats.refetch()} />
+-      )}
+-
++      <AdminKpiRow period={period} />
+       <div className={styles.mainGrid}>
+         <section className={styles.card}>
+           <div className={styles.tabs} role="tablist" aria-label={ru.admin.journal}>
+@@ -226,224 +51,11 @@ export function AdminPanel() {
+             </button>
+           </div>
+ 
+-          {tab === 'users' && (
+-            <div className={styles.filters}>
+-              <input
+-                className="field__input"
+-                type="search"
+-                aria-label={ru.admin.player}
+-                placeholder={ru.admin.player}
+-                value={query}
+-                onChange={(event) => {
+-                  setQuery(event.target.value);
+-                  setPage(1);
+-                }}
+-              />
+-              <select
+-                className="field__input"
+-                aria-label={ru.admin.status}
+-                value={blockedFilter}
+-                onChange={(event) => {
+-                  setBlockedFilter(event.target.value as 'all' | 'active' | 'blocked');
+-                  setPage(1);
+-                }}
+-              >
+-                <option value="all">{ru.admin.status}: —</option>
+-                <option value="active">{ru.admin.active}</option>
+-                <option value="blocked">{ru.admin.blocked}</option>
+-              </select>
+-            </div>
+-          )}
+-
+-          {confirm && (
+-            <div className={styles.confirmBanner}>
+-              <span className={styles.confirmLabel}>
+-                {actionError ? (
+-                  <span>
+-                    {ru.admin.actionError}{' '}
+-                    <button
+-                      className="button button--ghost button--small"
+-                      type="button"
+-                      disabled={actionPending}
+-                      onClick={() => runAction(confirm)}
+-                    >
+-                      {ru.admin.retry}
+-                    </button>
+-                  </span>
+-                ) : (
+-                  `${AUDIT_ACTIONS[confirm.action]}: ${confirm.username}`
+-                )}
+-              </span>
+-              {needsReason && (
+-                <input
+-                  className={`field__input ${styles.confirmInput}`}
+-                  aria-label={ru.admin.reason}
+-                  placeholder={ru.admin.reason}
+-                  value={reason}
+-                  onChange={(event) => setReason(event.target.value)}
+-                  maxLength={500}
+-                />
+-              )}
+-              <button
+-                className="button button--danger button--small"
+-                type="button"
+-                disabled={actionPending || (needsReason && !reason.trim())}
+-                onClick={() => runAction(confirm)}
+-              >
+-                {ru.game.confirm}
+-              </button>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                disabled={actionPending}
+-                onClick={() => setConfirm(null)}
+-              >
+-                {ru.friends.cancel}
+-              </button>
+-            </div>
+-          )}
+-
+-          {tab === 'users' ? (
+-            <div className={styles.table} id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
+-              <div className={styles.headRow}>
+-                <span>{ru.admin.player}</span>
+-                <span>{ru.admin.status}</span>
+-                <span>{ru.admin.actionLabel}</span>
+-              </div>
+-              {users.isLoading && skeletonRows}
+-              {users.error && (
+-                <ZoneError message={ru.admin.usersError} onRetry={() => void users.refetch()} />
+-              )}
+-              {users.data?.items.length === 0 && emptyJournal}
+-              {users.data?.items.map((item) => (
+-                <div className={styles.row} key={item.id}>
+-                  <span>{item.username}</span>
+-                  <span
+-                    className={`${styles.status}${item.active ? '' : ` ${styles.statusBlocked}`}`}
+-                  >
+-                    {item.active ? ru.admin.active : ru.admin.blocked}
+-                  </span>
+-                  <span className={styles.actions}>
+-                    <button
+-                      className="button button--ghost button--small"
+-                      type="button"
+-                      onClick={() =>
+-                        setConfirm({
+-                          id: item.id,
+-                          username: item.username,
+-                          action: item.active ? 'block' : 'unblock',
+-                        })
+-                      }
+-                    >
+-                      {item.active ? ru.admin.block : ru.admin.unblock}
+-                    </button>
+-                    <button
+-                      className="button button--ghost button--small"
+-                      type="button"
+-                      onClick={() =>
+-                        setConfirm({ id: item.id, username: item.username, action: 'logout' })
+-                      }
+-                    >
+-                      {ru.admin.logout}
+-                    </button>
+-                  </span>
+-                </div>
+-              ))}
+-              <div className={styles.pager}>
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  disabled={page <= 1}
+-                  onClick={() => {
+-                    setPage((value) => value - 1);
+-                    setConfirm(null);
+-                  }}
+-                >
+-                  {ru.history.prev}
+-                </button>
+-                <span className="tnum">
+-                  {page} / {users.data?.pages ?? page} · {users.data?.total ?? 0}
+-                </span>
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  disabled={!users.data || page >= users.data.pages}
+-                  onClick={() => {
+-                    setPage((value) => value + 1);
+-                    setConfirm(null);
+-                  }}
+-                >
+-                  {ru.history.next}
+-                </button>
+-              </div>
+-            </div>
+-          ) : (
+-            <div className={styles.table} id="admin-panel-audit" role="tabpanel" aria-labelledby="admin-tab-audit">
+-              <div className={`${styles.headRow} ${styles.auditRow}`}>
+-                <span>{ru.admin.date}</span>
+-                <span>{ru.admin.actionLabel}</span>
+-                <span>{ru.admin.details}</span>
+-              </div>
+-              {audit.isLoading && skeletonRows}
+-              {audit.error && (
+-                <ZoneError message={ru.admin.auditError} onRetry={() => void audit.refetch()} />
+-              )}
+-              {audit.data?.length === 0 && emptyJournal}
+-              {audit.data?.map((entry) => (
+-                <div className={`${styles.row} ${styles.auditRow}`} key={entry.id}>
+-                  <time className="admin-ledger-row__date tnum">
+-                    {entry.createdAt.slice(0, 16).replace('T', ' ')}
+-                  </time>
+-                  <span>{AUDIT_ACTIONS[entry.action] ?? entry.action}</span>
+-                  <span className="admin-ledger-row__details">
+-                    {entry.actorId} → {entry.targetId ?? '—'}
+-                    {entry.reason ? ` · ${ru.admin.reason}: ${entry.reason}` : ''}
+-                  </span>
+-                </div>
+-              ))}
+-            </div>
+-          )}
++          <AdminUsersTab active={tab === 'users'} period={period} actions={actions} />
++          <AdminAuditTab active={tab === 'audit'} period={period} />
+         </section>
+ 
+-        <section className={styles.card}>
+-          <h2 className="panel__title">{ru.admin.settings}</h2>
+-          {settings.isLoading && (
+-            <div className="skeleton-row" aria-hidden="true">
+-              <span />
+-              <span />
+-              <span />
+-            </div>
+-          )}
+-          {settings.error && (
+-            <ZoneError message={ru.admin.settingsLoadError} onRetry={() => void settings.refetch()} />
+-          )}
+-          {settings.data && (
+-            <form className="form" onSubmit={saveSettings}>
+-              {(
+-                [
+-                  'maxObservers',
+-                  'roomTtlMinutes',
+-                  'notificationRetentionDays',
+-                  'mailDailyLimit',
+-                ] as const
+-              ).map((key) => (
+-                <label className="field" key={key}>
+-                  <span className="field__label">{ru.admin.settingKeys[key]}</span>
+-                  <input className="field__input" type="number" {...register(key, { valueAsNumber: true })} />
+-                </label>
+-              ))}
+-              <button className="button" type="submit" disabled={actions.settings.isPending}>
+-                {ru.profile.save}
+-              </button>
+-            </form>
+-          )}
+-          {actions.settings.isSuccess && (
+-            <p className="alert alert--success">{ru.profile.saved}</p>
+-          )}
+-          {actions.settings.error && (
+-            <ZoneError message={ru.admin.settingsError} onRetry={() => void saveSettings()} />
+-          )}
+-        </section>
++        <AdminSettingsCard actions={actions} />
+       </div>
+     </div>
+   );
+```
+
+### `apps/client/src/features/admin/ui/AdminSettingsCard.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,72 @@
++import { useEffect } from 'react';
++import { useForm } from 'react-hook-form';
++
++import { useAdminActions, useSettings } from '@/features/admin/model/use-admin';
++import { ru } from '@/shared/i18n';
++
++import styles from './AdminPanel.module.css';
++import { ZoneError } from './AdminStates';
++
++type SettingsForm = {
++  maxObservers: number;
++  roomTtlMinutes: number;
++  notificationRetentionDays: number;
++  mailDailyLimit: number;
++};
++
++export function AdminSettingsCard({
++  actions,
++}: {
++  actions: ReturnType<typeof useAdminActions>;
++}) {
++  const settings = useSettings();
++  const { register, handleSubmit, reset } = useForm<SettingsForm>();
++
++  useEffect(() => {
++    if (settings.data) reset(settings.data);
++  }, [settings.data, reset]);
++
++  const saveSettings = handleSubmit((values) => actions.settings.mutate(values));
++
++  return (
++    <section className={styles.card}>
++      <h2 className="panel__title">{ru.admin.settings}</h2>
++      {settings.isLoading && (
++        <div className="skeleton-row" aria-hidden="true">
++          <span />
++          <span />
++          <span />
++        </div>
++      )}
++      {settings.error && (
++        <ZoneError message={ru.admin.settingsLoadError} onRetry={() => void settings.refetch()} />
++      )}
++      {settings.data && (
++        <form className="form" onSubmit={saveSettings}>
++          {(
++            [
++              'maxObservers',
++              'roomTtlMinutes',
++              'notificationRetentionDays',
++              'mailDailyLimit',
++            ] as const
++          ).map((key) => (
++            <label className="field" key={key}>
++              <span className="field__label">{ru.admin.settingKeys[key]}</span>
++              <input className="field__input" type="number" {...register(key, { valueAsNumber: true })} />
++            </label>
++          ))}
++          <button className="button" type="submit" disabled={actions.settings.isPending}>
++            {ru.profile.save}
++          </button>
++        </form>
++      )}
++      {actions.settings.isSuccess && (
++        <p className="alert alert--success">{ru.profile.saved}</p>
++      )}
++      {actions.settings.error && (
++        <ZoneError message={ru.admin.settingsError} onRetry={() => void saveSettings()} />
++      )}
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/AdminStates.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,51 @@
++import { ru } from '@/shared/i18n';
++
++export function ZoneError({ message, onRetry }: { message: string; onRetry: () => void }) {
++  return (
++    <div className="admin-ledger-error" role="alert">
++      <span>{message}</span>
++      <button className="button button--ghost button--small" type="button" onClick={onRetry}>
++        {ru.admin.retry}
++      </button>
++    </div>
++  );
++}
++
++export function SkeletonRows() {
++  return (
++    <>
++      {[0, 1, 2].map((row) => (
++        <div className="skeleton-row" aria-hidden="true" key={row}>
++          <span />
++          <span />
++          <span />
++        </div>
++      ))}
++    </>
++  );
++}
++
++export function EmptyJournal({
++  message,
++  canExtendPeriod,
++  onExtendPeriod,
++}: {
++  message: string;
++  canExtendPeriod: boolean;
++  onExtendPeriod: () => void;
++}) {
++  return (
++    <div className="admin-ledger-empty">
++      <p>{message}</p>
++      {canExtendPeriod && (
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={onExtendPeriod}
++        >
++          {ru.admin.periodDays(30)}
++        </button>
++      )}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/AdminUsersTab.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,278 @@
++import type { Dispatch, SetStateAction } from 'react';
++import { useState } from 'react';
++
++import { useAdminActions, useAdminUsers } from '@/features/admin/model/use-admin';
++import type { AdminPeriodState } from '@/features/admin/model/use-admin-period';
++import { ru } from '@/shared/i18n';
++
++import styles from './AdminPanel.module.css';
++import { EmptyJournal, SkeletonRows, ZoneError } from './AdminStates';
++
++type PendingAction = 'block' | 'unblock' | 'logout';
++type Pending = { id: string; username: string; action: PendingAction };
++type Actions = ReturnType<typeof useAdminActions>;
++type UsersQuery = ReturnType<typeof useAdminUsers>;
++
++const AUDIT_ACTIONS: Record<string, string> = {
++  block: ru.admin.block,
++  unblock: ru.admin.unblock,
++  logout: ru.admin.logout,
++};
++
++function ConfirmBanner({
++  confirm,
++  reason,
++  setReason,
++  needsReason,
++  pending,
++  error,
++  onRun,
++  onCancel,
++}: {
++  confirm: Pending;
++  reason: string;
++  setReason: (value: string) => void;
++  needsReason: boolean;
++  pending: boolean;
++  error: boolean;
++  onRun: () => void;
++  onCancel: () => void;
++}) {
++  return (
++    <div className={styles.confirmBanner}>
++      <span className={styles.confirmLabel}>
++        {error ? (
++          <span>
++            {ru.admin.actionError}{' '}
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={pending}
++              onClick={onRun}
++            >
++              {ru.admin.retry}
++            </button>
++          </span>
++        ) : (
++          `${AUDIT_ACTIONS[confirm.action]}: ${confirm.username}`
++        )}
++      </span>
++      {needsReason && (
++        <input
++          className={`field__input ${styles.confirmInput}`}
++          aria-label={ru.admin.reason}
++          placeholder={ru.admin.reason}
++          value={reason}
++          onChange={(event) => setReason(event.target.value)}
++          maxLength={500}
++        />
++      )}
++      <button
++        className="button button--danger button--small"
++        type="button"
++        disabled={pending || (needsReason && !reason.trim())}
++        onClick={onRun}
++      >
++        {ru.game.confirm}
++      </button>
++      <button
++        className="button button--ghost button--small"
++        type="button"
++        disabled={pending}
++        onClick={onCancel}
++      >
++        {ru.friends.cancel}
++      </button>
++    </div>
++  );
++}
++
++function UsersTable({
++  users,
++  page,
++  setPage,
++  onConfirm,
++  onClearConfirm,
++  periodName,
++  canExtendPeriod,
++  onExtendPeriod,
++}: {
++  users: UsersQuery;
++  page: number;
++  setPage: Dispatch<SetStateAction<number>>;
++  onConfirm: (pending: Pending) => void;
++  onClearConfirm: () => void;
++  periodName: string;
++  canExtendPeriod: boolean;
++  onExtendPeriod: () => void;
++}) {
++  return (
++    <div className={styles.table} id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
++      <div className={styles.headRow}>
++        <span>{ru.admin.player}</span>
++        <span>{ru.admin.status}</span>
++        <span>{ru.admin.actionLabel}</span>
++      </div>
++      {users.isLoading && <SkeletonRows />}
++      {users.error && (
++        <ZoneError message={ru.admin.usersError} onRetry={() => void users.refetch()} />
++      )}
++      {users.data?.items.length === 0 && (
++        <EmptyJournal
++          message={ru.admin.emptyFor(periodName)}
++          canExtendPeriod={canExtendPeriod}
++          onExtendPeriod={onExtendPeriod}
++        />
++      )}
++      {users.data?.items.map((item) => (
++        <div className={styles.row} key={item.id}>
++          <span>{item.username}</span>
++          <span className={`${styles.status}${item.active ? '' : ` ${styles.statusBlocked}`}`}>
++            {item.active ? ru.admin.active : ru.admin.blocked}
++          </span>
++          <span className={styles.actions}>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              onClick={() =>
++                onConfirm({
++                  id: item.id,
++                  username: item.username,
++                  action: item.active ? 'block' : 'unblock',
++                })
++              }
++            >
++              {item.active ? ru.admin.block : ru.admin.unblock}
++            </button>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              onClick={() => onConfirm({ id: item.id, username: item.username, action: 'logout' })}
++            >
++              {ru.admin.logout}
++            </button>
++          </span>
++        </div>
++      ))}
++      <div className={styles.pager}>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          disabled={page <= 1}
++          onClick={() => {
++            setPage((value) => value - 1);
++            onClearConfirm();
++          }}
++        >
++          {ru.history.prev}
++        </button>
++        <span className="tnum">
++          {page} / {users.data?.pages ?? page} · {users.data?.total ?? 0}
++        </span>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          disabled={!users.data || page >= users.data.pages}
++          onClick={() => {
++            setPage((value) => value + 1);
++            onClearConfirm();
++          }}
++        >
++          {ru.history.next}
++        </button>
++      </div>
++    </div>
++  );
++}
++
++export function AdminUsersTab({
++  active,
++  period,
++  actions,
++}: {
++  active: boolean;
++  period: AdminPeriodState;
++  actions: Actions;
++}) {
++  const [reason, setReason] = useState('');
++  const [page, setPage] = useState(1);
++  const [query, setQuery] = useState('');
++  const [blockedFilter, setBlockedFilter] = useState<'all' | 'active' | 'blocked'>('all');
++  const [confirm, setConfirm] = useState<Pending | null>(null);
++
++  const users = useAdminUsers({
++    page,
++    query: query.trim() || undefined,
++    blocked: blockedFilter === 'all' ? undefined : blockedFilter === 'blocked',
++  });
++
++  const needsReason = confirm?.action === 'block' || confirm?.action === 'unblock';
++  const actionPending =
++    actions.block.isPending || actions.unblock.isPending || actions.logout.isPending;
++  const actionError = actions.block.error || actions.unblock.error || actions.logout.error;
++
++  const runAction = (target: Pending) => {
++    const input = { id: target.id, reason: target.action === 'logout' ? '' : reason.trim() };
++    const done = { onSuccess: () => setConfirm(null) };
++    if (target.action === 'block') actions.block.mutate(input, done);
++    else if (target.action === 'unblock') actions.unblock.mutate(input, done);
++    else actions.logout.mutate(input, done);
++  };
++
++  return (
++    <>
++      {active && (
++        <div className={styles.filters}>
++          <input
++            className="field__input"
++            type="search"
++            aria-label={ru.admin.player}
++            placeholder={ru.admin.player}
++            value={query}
++            onChange={(event) => {
++              setQuery(event.target.value);
++              setPage(1);
++            }}
++          />
++          <select
++            className="field__input"
++            aria-label={ru.admin.status}
++            value={blockedFilter}
++            onChange={(event) => {
++              setBlockedFilter(event.target.value as 'all' | 'active' | 'blocked');
++              setPage(1);
++            }}
++          >
++            <option value="all">{ru.admin.status}: —</option>
++            <option value="active">{ru.admin.active}</option>
++            <option value="blocked">{ru.admin.blocked}</option>
++          </select>
++        </div>
++      )}
++      {confirm && (
++        <ConfirmBanner
++          confirm={confirm}
++          reason={reason}
++          setReason={setReason}
++          needsReason={needsReason}
++          pending={actionPending}
++          error={Boolean(actionError)}
++          onRun={() => runAction(confirm)}
++          onCancel={() => setConfirm(null)}
++        />
++      )}
++      {active && (
++        <UsersTable
++          users={users}
++          page={page}
++          setPage={setPage}
++          onConfirm={setConfirm}
++          onClearConfirm={() => setConfirm(null)}
++          periodName={period.periodName}
++          canExtendPeriod={period.period !== '30'}
++          onExtendPeriod={() => period.setPeriod('30')}
++        />
++      )}
++    </>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/ClubList.tsx` — изменён
+
+```diff
+@@ -1,108 +0,0 @@
+-import type { FriendSummaryDto } from '@chess/shared';
+-import { useState } from 'react';
+-
+-import { useFriendActions, useFriendGames } from '@/features/friends/model/use-friends';
+-import { ru } from '@/shared/i18n';
+-
+-type Props = {
+-  friends: FriendSummaryDto[];
+-  onInvite: (target: { id: string; username: string }) => void;
+-  onFind: () => void;
+-};
+-
+-export function ClubList({ friends, onInvite, onFind }: Props) {
+-  const [expanded, setExpanded] = useState<string | null>(null);
+-  const games = useFriendGames(expanded);
+-  const actions = useFriendActions();
+-
+-  return (
+-    <section className="club-section" id="club-club" aria-label={ru.friends.clubList}>
+-      <h2 className="panel__title">{ru.friends.clubList}</h2>
+-      {friends.length === 0 && (
+-        <div className="club-empty club-empty--inline">
+-          <p className="club-empty__text">{ru.friends.emptyHint}</p>
+-          <button className="button button--ghost button--small" type="button" onClick={onFind}>
+-            {ru.friends.findPlayer}
+-          </button>
+-        </div>
+-      )}
+-      <div className="club-register">
+-        {friends.map((friend) => {
+-          const presence = friend.inGame ? 'game' : friend.online ? 'on' : 'off';
+-          const presenceLabel = friend.inGame
+-            ? ru.friends.inGame
+-            : friend.online
+-              ? ru.friends.online
+-              : ru.friends.offline;
+-          const isOpen = expanded === friend.id;
+-
+-          return (
+-            <div className="friend-entry" key={friend.id}>
+-              <div className="friend-entry__row">
+-                <button
+-                  className="friend-entry__name"
+-                  type="button"
+-                  aria-expanded={isOpen}
+-                  aria-controls={`games-${friend.id}`}
+-                  onClick={() => setExpanded(isOpen ? null : friend.id)}
+-                >
+-                  {friend.username}
+-                </button>
+-                <span className={`friend-entry__presence friend-entry__presence--${presence}`}>
+-                  <span className="friend-entry__dot" aria-hidden="true" />
+-                  {presenceLabel}
+-                </span>
+-                <div className="friend-entry__actions">
+-                  <button
+-                    className="button button--ghost button--small"
+-                    type="button"
+-                    onClick={() => actions.remove.mutate(friend.id)}
+-                  >
+-                    {ru.friends.remove}
+-                  </button>
+-                  <button
+-                    className="button button--ghost button--small"
+-                    type="button"
+-                    onClick={() => actions.block.mutate(friend.id)}
+-                  >
+-                    {ru.friends.block}
+-                  </button>
+-                </div>
+-              </div>
+-              {isOpen && (
+-                <div className="friend-entry__detail" id={`games-${friend.id}`}>
+-                  <div className="friend-entry__detail-head">
+-                    <button
+-                      className="button button--small"
+-                      type="button"
+-                      onClick={() => onInvite(friend)}
+-                    >
+-                      {ru.friends.invite}
+-                    </button>
+-                    <span className="friend-entry__detail-label">{ru.friends.friendGames}</span>
+-                  </div>
+-                  {games.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-                  {games.error && (
+-                    <p className="alert alert--error" role="alert">
+-                      {ru.common.unknownError}
+-                    </p>
+-                  )}
+-                  {games.data?.length === 0 && <p className="room-hint">{ru.friends.noGames}</p>}
+-                  {games.data?.map((game) => (
+-                    <div className="friend-entry-game" key={game.id}>
+-                      <span className="friend-entry-game__date tnum">
+-                        {game.startedAt?.slice(0, 10)}
+-                      </span>
+-                      <span>{ru.history[game.result]}</span>
+-                      <span className="friend-entry-game__meta">{game.category ?? '—'}</span>
+-                    </div>
+-                  ))}
+-                </div>
+-              )}
+-            </div>
+-          );
+-        })}
+-      </div>
+-    </section>
+-  );
+-}
+```
+
+### `apps/client/src/features/friends/ui/FriendRequestsList.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,162 @@
++import type { FriendInvitationDto, FriendRequestDto } from '@chess/shared';
++import { useNavigate } from 'react-router-dom';
++
++import { useFriendActions, useInvitationActions } from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++export type DoorEntry =
++  | { kind: 'request'; due: string; request: FriendRequestDto }
++  | { kind: 'invitation'; due: string; invitation: FriendInvitationDto };
++
++type Props =
++  | { variant: 'door'; entries: DoorEntry[] }
++  | { variant: 'awaiting'; requests: FriendRequestDto[]; invitations: FriendInvitationDto[] };
++
++export function FriendRequestsList(props: Props) {
++  if (props.variant === 'door') return <IncomingList entries={props.entries} />;
++  return <OutgoingList requests={props.requests} invitations={props.invitations} />;
++}
++
++function IncomingList({ entries }: { entries: DoorEntry[] }) {
++  const navigate = useNavigate();
++  const requestActions = useFriendActions();
++  const inviteActions = useInvitationActions();
++
++  return (
++    <section className="club-section" id="club-door" aria-label={ru.friends.atDoor}>
++      <h2 className="panel__title">{ru.friends.atDoor}</h2>
++      {entries.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
++      <div className="club-notes">
++        {entries.map((entry) =>
++          entry.kind === 'request' ? (
++            <article className="notice notice--held club-note" key={`request-${entry.request.id}`}>
++              <div className="club-note__head">
++                <span className="club-note__name">
++                  {entry.request.requesterName ?? entry.request.requesterId}
++                </span>
++                <span className="club-note__kind">{ru.friends.requestLabel}</span>
++                <span className="club-note__when tnum">{entry.request.createdAt.slice(0, 10)}</span>
++              </div>
++              <div className="club-note__actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  onClick={() =>
++                    requestActions.answer.mutate({ id: entry.request.id, action: 'accept' })
++                  }
++                >
++                  {ru.friends.accept}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() =>
++                    requestActions.answer.mutate({ id: entry.request.id, action: 'decline' })
++                  }
++                >
++                  {ru.friends.decline}
++                </button>
++              </div>
++            </article>
++          ) : (
++            <article
++              className="notice notice--held club-note"
++              key={`invitation-${entry.invitation.id}`}
++            >
++              <div className="club-note__head">
++                <span className="club-note__name">
++                  {entry.invitation.inviterName ?? entry.invitation.inviterId}
++                </span>
++                <span className="club-note__kind">{ru.friends.invitationLabel}</span>
++                <span className="club-note__when tnum">
++                  {ru.room.minutes} {entry.invitation.timeControlMinutes ?? '—'} · {ru.room.increment}{' '}
++                  {entry.invitation.timeControlIncrementSeconds ?? '—'}
++                </span>
++              </div>
++              <div className="club-note__actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  onClick={() =>
++                    inviteActions.answer.mutate(
++                      { id: entry.invitation.id, action: 'accept' },
++                      {
++                        onSuccess: (accepted) => {
++                          if (accepted.roomId) navigate(`/room/${accepted.roomId}`);
++                        },
++                      },
++                    )
++                  }
++                >
++                  {ru.friends.acceptInviteAndEnter}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  onClick={() =>
++                    inviteActions.answer.mutate({ id: entry.invitation.id, action: 'decline' })
++                  }
++                >
++                  {ru.friends.decline}
++                </button>
++              </div>
++            </article>
++          ),
++        )}
++      </div>
++    </section>
++  );
++}
++
++function OutgoingList({
++  requests,
++  invitations,
++}: {
++  requests: FriendRequestDto[];
++  invitations: FriendInvitationDto[];
++}) {
++  const requestActions = useFriendActions();
++  const inviteActions = useInvitationActions();
++
++  const rows = [
++    ...requests.map((request) => ({
++      id: `request-${request.id}`,
++      name: request.addresseeName ?? request.addresseeId,
++      kind: ru.friends.requestLabel,
++      when: request.createdAt.slice(0, 10),
++      cancelLabel: ru.friends.cancel,
++      cancel: () => requestActions.answer.mutate({ id: request.id, action: 'cancel' }),
++    })),
++    ...invitations.map((invite) => ({
++      id: `invitation-${invite.id}`,
++      name: invite.inviteeName ?? invite.inviteeId,
++      kind: ru.friends.invitationLabel,
++      when: `${ru.room.minutes} ${invite.timeControlMinutes ?? '—'} · ${ru.room.increment} ${invite.timeControlIncrementSeconds ?? '—'} · ${invite.expiresAt.slice(0, 16).replace('T', ' ')}`,
++      cancelLabel: ru.friends.cancelInvite,
++      cancel: () => inviteActions.answer.mutate({ id: invite.id, action: 'cancel' }),
++    })),
++  ];
++
++  return (
++    <section className="club-section" id="club-awaiting" aria-label={ru.friends.awaiting}>
++      <h2 className="panel__title">{ru.friends.awaiting}</h2>
++      {rows.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
++      <div className="club-register">
++        {rows.map((row) => (
++          <div className="friend-entry friend-entry--plain" key={row.id}>
++            <div className="friend-entry__row">
++              <span className="friend-entry__name-text">{row.name}</span>
++              <span className="friend-entry__kind">{row.kind}</span>
++              <span className="friend-entry__when tnum">{row.when}</span>
++              <div className="friend-entry__actions">
++                <button className="button button--ghost button--small" type="button" onClick={row.cancel}>
++                  {row.cancelLabel}
++                </button>
++              </div>
++            </div>
++          </div>
++        ))}
++      </div>
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/FriendSearch.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,77 @@
++import { useState } from 'react';
++
++import { useSession } from '@/entities/user';
++import { useFriendActions, useFriendSearch } from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++type Props = {
++  onClose: () => void;
++  onInvite: (target: { id: string; username: string }) => void;
++};
++
++export function FriendSearch({ onClose, onInvite }: Props) {
++  const [query, setQuery] = useState('');
++  const { data: user } = useSession();
++  const search = useFriendSearch(query);
++  const actions = useFriendActions();
++  const started = query.length >= 2;
++
++  return (
++    <section className="panel club-search" aria-label={ru.friends.search}>
++      <div className="club-search__head">
++        <h2 className="panel__title">{ru.friends.findPlayer}</h2>
++        <button className="button button--ghost button--small" type="button" onClick={onClose}>
++          {ru.common.dismiss}
++        </button>
++      </div>
++      <label className="field">
++        <span className="field__label">{ru.friends.search}</span>
++        <input
++          autoFocus
++          className="field__input"
++          value={query}
++          onChange={(event) => setQuery(event.target.value)}
++        />
++      </label>
++      {!started && <p className="room-hint">{ru.friends.searchHint}</p>}
++      {started && search.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++      {started && search.error && (
++        <p className="alert alert--error" role="alert">
++          {ru.common.unknownError}
++        </p>
++      )}
++      {started && search.data?.items.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
++      <div className="club-register">
++        {search.data?.items.map((item) => (
++          <div className="friend-entry friend-entry--plain" key={item.id}>
++            <div className="friend-entry__row">
++              <span className="friend-entry__name-text">{item.username}</span>
++              <span className="friend-entry__presence">
++                <span className="friend-entry__dot" aria-hidden="true" />
++                {item.online ? ru.friends.online : ru.friends.offline}
++              </span>
++              <div className="friend-entry__actions">
++                <button
++                  className="button button--small"
++                  type="button"
++                  disabled={item.id === user?.id}
++                  onClick={() => actions.send.mutate(item.id)}
++                >
++                  {ru.friends.add}
++                </button>
++                <button
++                  className="button button--ghost button--small"
++                  type="button"
++                  disabled={item.id === user?.id}
++                  onClick={() => onInvite(item)}
++                >
++                  {ru.friends.invite}
++                </button>
++              </div>
++            </div>
++          </div>
++        ))}
++      </div>
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/FriendsList.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,108 @@
++import type { FriendSummaryDto } from '@chess/shared';
++import { useState } from 'react';
++
++import { useFriendActions, useFriendGames } from '@/features/friends/model/use-friends';
++import { ru } from '@/shared/i18n';
++
++type Props = {
++  friends: FriendSummaryDto[];
++  onInvite: (target: { id: string; username: string }) => void;
++  onFind: () => void;
++};
++
++export function FriendsList({ friends, onInvite, onFind }: Props) {
++  const [expanded, setExpanded] = useState<string | null>(null);
++  const games = useFriendGames(expanded);
++  const actions = useFriendActions();
++
++  return (
++    <section className="club-section" id="club-club" aria-label={ru.friends.clubList}>
++      <h2 className="panel__title">{ru.friends.clubList}</h2>
++      {friends.length === 0 && (
++        <div className="club-empty club-empty--inline">
++          <p className="club-empty__text">{ru.friends.emptyHint}</p>
++          <button className="button button--ghost button--small" type="button" onClick={onFind}>
++            {ru.friends.findPlayer}
++          </button>
++        </div>
++      )}
++      <div className="club-register">
++        {friends.map((friend) => {
++          const presence = friend.inGame ? 'game' : friend.online ? 'on' : 'off';
++          const presenceLabel = friend.inGame
++            ? ru.friends.inGame
++            : friend.online
++              ? ru.friends.online
++              : ru.friends.offline;
++          const isOpen = expanded === friend.id;
++
++          return (
++            <div className="friend-entry" key={friend.id}>
++              <div className="friend-entry__row">
++                <button
++                  className="friend-entry__name"
++                  type="button"
++                  aria-expanded={isOpen}
++                  aria-controls={`games-${friend.id}`}
++                  onClick={() => setExpanded(isOpen ? null : friend.id)}
++                >
++                  {friend.username}
++                </button>
++                <span className={`friend-entry__presence friend-entry__presence--${presence}`}>
++                  <span className="friend-entry__dot" aria-hidden="true" />
++                  {presenceLabel}
++                </span>
++                <div className="friend-entry__actions">
++                  <button
++                    className="button button--ghost button--small"
++                    type="button"
++                    onClick={() => actions.remove.mutate(friend.id)}
++                  >
++                    {ru.friends.remove}
++                  </button>
++                  <button
++                    className="button button--ghost button--small"
++                    type="button"
++                    onClick={() => actions.block.mutate(friend.id)}
++                  >
++                    {ru.friends.block}
++                  </button>
++                </div>
++              </div>
++              {isOpen && (
++                <div className="friend-entry__detail" id={`games-${friend.id}`}>
++                  <div className="friend-entry__detail-head">
++                    <button
++                      className="button button--small"
++                      type="button"
++                      onClick={() => onInvite(friend)}
++                    >
++                      {ru.friends.invite}
++                    </button>
++                    <span className="friend-entry__detail-label">{ru.friends.friendGames}</span>
++                  </div>
++                  {games.isLoading && <p className="page-loader">{ru.common.loading}</p>}
++                  {games.error && (
++                    <p className="alert alert--error" role="alert">
++                      {ru.common.unknownError}
++                    </p>
++                  )}
++                  {games.data?.length === 0 && <p className="room-hint">{ru.friends.noGames}</p>}
++                  {games.data?.map((game) => (
++                    <div className="friend-entry-game" key={game.id}>
++                      <span className="friend-entry-game__date tnum">
++                        {game.startedAt?.slice(0, 10)}
++                      </span>
++                      <span>{ru.history[game.result]}</span>
++                      <span className="friend-entry-game__meta">{game.category ?? '—'}</span>
++                    </div>
++                  ))}
++                </div>
++              )}
++            </div>
++          );
++        })}
++      </div>
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/FriendsPanel.tsx` — изменён
+
+```diff
+@@ -1,27 +1,20 @@
+-import type { FriendInvitationDto, FriendRequestDto } from '@chess/shared';
+ import { useState } from 'react';
+-import { useNavigate } from 'react-router-dom';
+ 
+ import {
+-  useFriendActions,
+   useFriends,
+-  useInvitationActions,
+   useInvitations,
+   useRequests,
+ } from '@/features/friends/model/use-friends';
+ import { ru } from '@/shared/i18n';
+ 
+-import { ClubList } from './ClubList';
++import { type DoorEntry, FriendRequestsList } from './FriendRequestsList';
++import { FriendSearch } from './FriendSearch';
++import { FriendsList } from './FriendsList';
+ import { InviteForm } from './InviteForm';
+-import { SearchPanel } from './SearchPanel';
+ 
+ type Section = 'door' | 'club' | 'awaiting' | 'closed';
+ type InviteTarget = { id: string; username: string };
+ 
+-type DoorEntry =
+-  | { kind: 'request'; due: string; request: FriendRequestDto }
+-  | { kind: 'invitation'; due: string; invitation: FriendInvitationDto };
+-
+ export function FriendsPanel() {
+   const [section, setSection] = useState<Section>('door');
+   const [inviteTarget, setInviteTarget] = useState<InviteTarget | null>(null);
+@@ -107,16 +100,17 @@ export function FriendsPanel() {
+         </div>
+       ) : (
+         <>
+-          {section === 'door' && <DoorSection entries={doorEntries} />}
++          {section === 'door' && <FriendRequestsList variant="door" entries={doorEntries} />}
+           {section === 'club' && (
+-            <ClubList
++            <FriendsList
+               friends={friends.data?.items ?? []}
+               onInvite={setInviteTarget}
+               onFind={() => setSearchOpen(true)}
+             />
+           )}
+           {section === 'awaiting' && (
+-            <AwaitingSection
++            <FriendRequestsList
++              variant="awaiting"
+               requests={outgoing.data ?? []}
+               invitations={outgoingInvites.data ?? []}
+             />
+@@ -131,7 +125,7 @@ export function FriendsPanel() {
+       )}
+ 
+       {searchOpen && (
+-        <SearchPanel onClose={() => setSearchOpen(false)} onInvite={setInviteTarget} />
++        <FriendSearch onClose={() => setSearchOpen(false)} onInvite={setInviteTarget} />
+       )}
+       {inviteTarget && (
+         <InviteForm
+@@ -144,147 +138,3 @@ export function FriendsPanel() {
+     </div>
+   );
+ }
+-
+-function DoorSection({ entries }: { entries: DoorEntry[] }) {
+-  const navigate = useNavigate();
+-  const requestActions = useFriendActions();
+-  const inviteActions = useInvitationActions();
+-
+-  return (
+-    <section className="club-section" id="club-door" aria-label={ru.friends.atDoor}>
+-      <h2 className="panel__title">{ru.friends.atDoor}</h2>
+-      {entries.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
+-      <div className="club-notes">
+-        {entries.map((entry) =>
+-          entry.kind === 'request' ? (
+-            <article className="notice notice--held club-note" key={`request-${entry.request.id}`}>
+-              <div className="club-note__head">
+-                <span className="club-note__name">
+-                  {entry.request.requesterName ?? entry.request.requesterId}
+-                </span>
+-                <span className="club-note__kind">{ru.friends.requestLabel}</span>
+-                <span className="club-note__when tnum">{entry.request.createdAt.slice(0, 10)}</span>
+-              </div>
+-              <div className="club-note__actions">
+-                <button
+-                  className="button button--small"
+-                  type="button"
+-                  onClick={() =>
+-                    requestActions.answer.mutate({ id: entry.request.id, action: 'accept' })
+-                  }
+-                >
+-                  {ru.friends.accept}
+-                </button>
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  onClick={() =>
+-                    requestActions.answer.mutate({ id: entry.request.id, action: 'decline' })
+-                  }
+-                >
+-                  {ru.friends.decline}
+-                </button>
+-              </div>
+-            </article>
+-          ) : (
+-            <article
+-              className="notice notice--held club-note"
+-              key={`invitation-${entry.invitation.id}`}
+-            >
+-              <div className="club-note__head">
+-                <span className="club-note__name">
+-                  {entry.invitation.inviterName ?? entry.invitation.inviterId}
+-                </span>
+-                <span className="club-note__kind">{ru.friends.invitationLabel}</span>
+-                <span className="club-note__when tnum">
+-                  {ru.room.minutes} {entry.invitation.timeControlMinutes ?? '—'} · {ru.room.increment}{' '}
+-                  {entry.invitation.timeControlIncrementSeconds ?? '—'}
+-                </span>
+-              </div>
+-              <div className="club-note__actions">
+-                <button
+-                  className="button button--small"
+-                  type="button"
+-                  onClick={() =>
+-                    inviteActions.answer.mutate(
+-                      { id: entry.invitation.id, action: 'accept' },
+-                      {
+-                        onSuccess: (accepted) => {
+-                          if (accepted.roomId) navigate(`/room/${accepted.roomId}`);
+-                        },
+-                      },
+-                    )
+-                  }
+-                >
+-                  {ru.friends.acceptInviteAndEnter}
+-                </button>
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  onClick={() =>
+-                    inviteActions.answer.mutate({ id: entry.invitation.id, action: 'decline' })
+-                  }
+-                >
+-                  {ru.friends.decline}
+-                </button>
+-              </div>
+-            </article>
+-          ),
+-        )}
+-      </div>
+-    </section>
+-  );
+-}
+-
+-function AwaitingSection({
+-  requests,
+-  invitations,
+-}: {
+-  requests: FriendRequestDto[];
+-  invitations: FriendInvitationDto[];
+-}) {
+-  const requestActions = useFriendActions();
+-  const inviteActions = useInvitationActions();
+-
+-  const rows = [
+-    ...requests.map((request) => ({
+-      id: `request-${request.id}`,
+-      name: request.addresseeName ?? request.addresseeId,
+-      kind: ru.friends.requestLabel,
+-      when: request.createdAt.slice(0, 10),
+-      cancelLabel: ru.friends.cancel,
+-      cancel: () => requestActions.answer.mutate({ id: request.id, action: 'cancel' }),
+-    })),
+-    ...invitations.map((invite) => ({
+-      id: `invitation-${invite.id}`,
+-      name: invite.inviteeName ?? invite.inviteeId,
+-      kind: ru.friends.invitationLabel,
+-      when: `${ru.room.minutes} ${invite.timeControlMinutes ?? '—'} · ${ru.room.increment} ${invite.timeControlIncrementSeconds ?? '—'} · ${invite.expiresAt.slice(0, 16).replace('T', ' ')}`,
+-      cancelLabel: ru.friends.cancelInvite,
+-      cancel: () => inviteActions.answer.mutate({ id: invite.id, action: 'cancel' }),
+-    })),
+-  ];
+-
+-  return (
+-    <section className="club-section" id="club-awaiting" aria-label={ru.friends.awaiting}>
+-      <h2 className="panel__title">{ru.friends.awaiting}</h2>
+-      {rows.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
+-      <div className="club-register">
+-        {rows.map((row) => (
+-          <div className="friend-entry friend-entry--plain" key={row.id}>
+-            <div className="friend-entry__row">
+-              <span className="friend-entry__name-text">{row.name}</span>
+-              <span className="friend-entry__kind">{row.kind}</span>
+-              <span className="friend-entry__when tnum">{row.when}</span>
+-              <div className="friend-entry__actions">
+-                <button className="button button--ghost button--small" type="button" onClick={row.cancel}>
+-                  {row.cancelLabel}
+-                </button>
+-              </div>
+-            </div>
+-          </div>
+-        ))}
+-      </div>
+-    </section>
+-  );
+-}
+```
+
+### `apps/client/src/features/friends/ui/SearchPanel.tsx` — изменён
+
+```diff
+@@ -1,77 +0,0 @@
+-import { useState } from 'react';
+-
+-import { useSession } from '@/entities/user';
+-import { useFriendActions, useFriendSearch } from '@/features/friends/model/use-friends';
+-import { ru } from '@/shared/i18n';
+-
+-type Props = {
+-  onClose: () => void;
+-  onInvite: (target: { id: string; username: string }) => void;
+-};
+-
+-export function SearchPanel({ onClose, onInvite }: Props) {
+-  const [query, setQuery] = useState('');
+-  const { data: user } = useSession();
+-  const search = useFriendSearch(query);
+-  const actions = useFriendActions();
+-  const started = query.length >= 2;
+-
+-  return (
+-    <section className="panel club-search" aria-label={ru.friends.search}>
+-      <div className="club-search__head">
+-        <h2 className="panel__title">{ru.friends.findPlayer}</h2>
+-        <button className="button button--ghost button--small" type="button" onClick={onClose}>
+-          {ru.common.dismiss}
+-        </button>
+-      </div>
+-      <label className="field">
+-        <span className="field__label">{ru.friends.search}</span>
+-        <input
+-          autoFocus
+-          className="field__input"
+-          value={query}
+-          onChange={(event) => setQuery(event.target.value)}
+-        />
+-      </label>
+-      {!started && <p className="room-hint">{ru.friends.searchHint}</p>}
+-      {started && search.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-      {started && search.error && (
+-        <p className="alert alert--error" role="alert">
+-          {ru.common.unknownError}
+-        </p>
+-      )}
+-      {started && search.data?.items.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
+-      <div className="club-register">
+-        {search.data?.items.map((item) => (
+-          <div className="friend-entry friend-entry--plain" key={item.id}>
+-            <div className="friend-entry__row">
+-              <span className="friend-entry__name-text">{item.username}</span>
+-              <span className="friend-entry__presence">
+-                <span className="friend-entry__dot" aria-hidden="true" />
+-                {item.online ? ru.friends.online : ru.friends.offline}
+-              </span>
+-              <div className="friend-entry__actions">
+-                <button
+-                  className="button button--small"
+-                  type="button"
+-                  disabled={item.id === user?.id}
+-                  onClick={() => actions.send.mutate(item.id)}
+-                >
+-                  {ru.friends.add}
+-                </button>
+-                <button
+-                  className="button button--ghost button--small"
+-                  type="button"
+-                  disabled={item.id === user?.id}
+-                  onClick={() => onInvite(item)}
+-                >
+-                  {ru.friends.invite}
+-                </button>
+-              </div>
+-            </div>
+-          </div>
+-        ))}
+-      </div>
+-    </section>
+-  );
+-}
+```
+
+### `apps/client/src/features/game/model/use-game-board.ts` — новый файл
+
+```diff
+@@ -0,0 +1,158 @@
++import type { Color, GameStateDto, Square } from '@chess/shared';
++import { WS_EVENTS } from '@chess/shared';
++import { useCallback, useEffect, useMemo, useState } from 'react';
++
++import {
++  isLegalMove,
++  legalTargets,
++  pieceAt,
++  type Premove,
++  premoveTargets,
++  type PromotionPiece,
++} from '@/entities/game';
++import { unlockSound } from '@/shared/lib/sound';
++
++import { usePremove } from './use-premove';
++
++export type Promotion = { from: Square; to: Square; planned: boolean };
++
++interface UseGameBoardOptions {
++  state: GameStateDto;
++  myColor: Color | null;
++  connected: boolean;
++  send: (event: string, payload: unknown) => void;
++  getRttMs: () => number;
++}
++
++export function useGameBoard({
++  state,
++  myColor,
++  connected,
++  send,
++  getRttMs,
++}: UseGameBoardOptions) {
++  const [selected, setSelected] = useState<Square | null>(null);
++  const [promotion, setPromotion] = useState<Promotion | null>(null);
++  const [illegal, setIllegal] = useState<Square | null>(null);
++
++  useEffect(() => {
++    if (!illegal) return;
++    const timer = window.setTimeout(() => setIllegal(null), 700);
++    return () => window.clearTimeout(timer);
++  }, [illegal]);
++
++  useEffect(() => {
++    setSelected(null);
++    setPromotion(null);
++    setIllegal(null);
++  }, [state.fen]);
++
++  const sendMove = useCallback(
++    (from: Square, to: Square, piece?: PromotionPiece) => {
++      send(WS_EVENTS.GAME.MOVE, {
++        gameId: state.id,
++        move: { from, to, ...(piece ? { promotion: piece } : {}) },
++        messageId: crypto.randomUUID(),
++        halfmove: state.moves.length + 1,
++        fenBefore: state.fen,
++        rttMs: getRttMs(),
++      });
++    },
++    [state, send, getRttMs],
++  );
++
++  const sendPlanned = useCallback(
++    (move: Premove) => sendMove(move.from, move.to, move.promotion),
++    [sendMove],
++  );
++  const { planned, plan, clear, canPlan } = usePremove({
++    state,
++    myColor,
++    connected,
++    onReady: sendPlanned,
++  });
++
++  const canMove = state.status === 'in_progress' && myColor === state.turn && connected;
++  const planning = state.status === 'in_progress' && myColor !== null && state.turn !== myColor;
++
++  const targets = useMemo(() => {
++    if (!selected) return [];
++    if (canMove) return legalTargets(state.fen, selected);
++    return myColor ? premoveTargets(state.fen, myColor, selected) : [];
++  }, [state.fen, selected, canMove, myColor]);
++
++  const onSquareClick = (square: Square) => {
++    if (myColor) unlockSound();
++    if (!canMove && !planning) {
++      setSelected(null);
++      setPromotion(null);
++      return;
++    }
++    if (selected && targets.includes(square)) {
++      const piece = pieceAt(state.fen, selected);
++      if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
++        setSelected(null);
++        setPromotion({ from: selected, to: square, planned: !canMove });
++        return;
++      }
++      setPromotion(null);
++      if (canMove) sendMove(selected, square);
++      else plan({ from: selected, to: square });
++      setSelected(null);
++      return;
++    }
++    if (selected) {
++      const target = pieceAt(state.fen, square);
++      if (target?.color !== myColor) {
++        setIllegal(square);
++        return;
++      }
++    }
++    setPromotion(null);
++    const piece = pieceAt(state.fen, square);
++    setSelected(piece?.color === myColor ? square : null);
++  };
++
++  const onDrop = (from: Square, to: Square) => {
++    if (myColor) unlockSound();
++    setPromotion(null);
++    if (!canMove && !planning) return;
++    const piece = pieceAt(state.fen, from);
++    if (piece?.color !== myColor) return;
++    setSelected(null);
++    const legal = canMove ? isLegalMove(state.fen, from, to) : canPlan(from, to);
++    if (!legal) {
++      setIllegal(to);
++      return;
++    }
++    if (piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
++      setPromotion({ from, to, planned: !canMove });
++      return;
++    }
++    if (canMove) sendMove(from, to);
++    else plan({ from, to });
++  };
++
++  const onPromotion = (choice: Promotion, piece: PromotionPiece) => {
++    unlockSound();
++    if (choice.planned) {
++      plan({ from: choice.from, to: choice.to, promotion: piece });
++    } else {
++      sendMove(choice.from, choice.to, piece);
++    }
++    setPromotion(null);
++  };
++
++  return {
++    selected,
++    illegal,
++    promotion,
++    planned,
++    clear,
++    targets,
++    interactive: canMove || planning,
++    onSquareClick,
++    onDrop,
++    onPromotion,
++  };
++}
+```
+
+### `apps/client/src/features/game/model/use-game-sounds.ts` — новый файл
+
+```diff
+@@ -0,0 +1,35 @@
++import type { Color, GameStateDto } from '@chess/shared';
++import { useEffect, useRef } from 'react';
++
++import { lastMoveColor } from '@/entities/game';
++import { playSound } from '@/shared/lib/sound';
++
++interface UseGameSoundsOptions {
++  state: GameStateDto;
++  myColor: Color | null;
++}
++
++export function useGameSounds({ state, myColor }: UseGameSoundsOptions) {
++  const soundRef = useRef({
++    gameId: state.id,
++    moveCount: state.moves.length,
++    check: state.isCheck,
++  });
++
++  useEffect(() => {
++    const previous = soundRef.current;
++    if (previous.gameId !== state.id) {
++      soundRef.current = { gameId: state.id, moveCount: state.moves.length, check: state.isCheck };
++      return;
++    }
++    if (
++      myColor &&
++      state.moves.length > previous.moveCount &&
++      lastMoveColor(state.moves) === myColor
++    ) {
++      playSound('move');
++    }
++    if (state.isCheck && !previous.check) playSound('check');
++    soundRef.current = { gameId: state.id, moveCount: state.moves.length, check: state.isCheck };
++  }, [state, myColor]);
++}
+```
+
+### `apps/client/src/features/game/ui/GameBoardArea.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,148 @@
++import type { Color, GameStateDto, Square } from '@chess/shared';
++
++import { kingSquare, type Premove, type PromotionPiece } from '@/entities/game';
++import type { Promotion } from '@/features/game/model/use-game-board';
++import { ru } from '@/shared/i18n';
++import { Piece } from '@/shared/ui';
++
++import { Board } from './Board';
++import { Clock } from './Clock';
++
++const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
++
++interface GameBoardAreaProps {
++  state: GameStateDto;
++  myColor: Color | null;
++  connected: boolean;
++  getRttMs: () => number;
++  heldNeedsAction: boolean;
++  flipped: boolean;
++  onToggleFlip: () => void;
++  selected: Square | null;
++  targets: Square[];
++  illegal: Square | null;
++  planned: Premove | null;
++  interactive: boolean;
++  onSquareClick: (square: Square) => void;
++  onDrop: (from: Square, to: Square) => void;
++  promotion: Promotion | null;
++  onPromotion: (promotion: Promotion, piece: PromotionPiece) => void;
++}
++
++export function GameBoardArea({
++  state,
++  myColor,
++  connected,
++  getRttMs,
++  heldNeedsAction,
++  flipped,
++  onToggleFlip,
++  selected,
++  targets,
++  illegal,
++  planned,
++  interactive,
++  onSquareClick,
++  onDrop,
++  promotion,
++  onPromotion,
++}: GameBoardAreaProps) {
++  const topColor: Color = myColor === 'b' ? 'w' : 'b';
++  const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
++  const effectiveStatusTone = state.status === 'finished' ? 'done' : 'idle';
++
++  const statusText = () => {
++    if (!connected) return ru.game.connecting;
++    if (state.status === 'finished') return ru.game.statusFinished;
++    if (state.status === 'waiting') return ru.game.statusWaiting;
++    if (myColor === null) return ru.game.statusSpectating;
++    if (myColor === state.turn) return ru.game.statusYourTurn;
++    return ru.game.statusOpponentTurn;
++  };
++
++  const checkSquare =
++    state.isCheck && state.status === 'in_progress'
++      ? kingSquare(state.fen, state.turn)
++      : null;
++  const lastMove = state.moves.at(-1);
++
++  return (
++    <div className="match-board-column">
++      <p className={`game-status game-status--${effectiveStatusTone}`} role="status">
++        <span className="game-status__dot" aria-hidden="true" />
++        {statusText()}
++        {state.isCheck && state.status === 'in_progress' && (
++          <span className="game-status__check">{ru.game.check}</span>
++        )}
++      </p>
++
++      <div className="board-clock board-clock--top">
++        <Clock
++          state={state}
++          color={topColor}
++          myColor={myColor}
++          connected={connected}
++          heldNeedsAction={heldNeedsAction}
++          getRttMs={getRttMs}
++        />
++      </div>
++
++      <div className="board-stage">
++        <Board
++          fen={state.fen}
++          myColor={myColor}
++          flipped={flipped}
++          selected={selected}
++          targets={targets}
++          illegalSquare={illegal}
++          lastMove={lastMove}
++          checkSquare={checkSquare}
++          premoveFrom={planned?.from ?? null}
++          premoveTo={planned?.to ?? null}
++          interactive={interactive}
++          onSquareClick={onSquareClick}
++          onDrop={onDrop}
++        />
++        {promotion && (
++          <div className="promotion promotion--overlay" role="group" aria-label={ru.game.promotion}>
++            <p className="field__label">{ru.game.promotion}</p>
++            <div className="promotion__choices">
++              {PROMOTIONS.map((piece) => (
++                <button
++                  key={piece}
++                  className="promotion__piece"
++                  type="button"
++                  onClick={() => onPromotion(promotion, piece)}
++                >
++                  <Piece type={piece} color={myColor ?? 'w'} />
++                  <span className="promotion__name">{ru.game.pieces[piece]}</span>
++                </button>
++              ))}
++            </div>
++          </div>
++        )}
++      </div>
++
++      <div className="board-clock board-clock--bottom">
++        <Clock
++          state={state}
++          color={bottomColor}
++          myColor={myColor}
++          connected={connected}
++          heldNeedsAction={heldNeedsAction}
++          getRttMs={getRttMs}
++        />
++      </div>
++
++      <div className="board-tools">
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={onToggleFlip}
++        >
++          {ru.game.flip}
++        </button>
++      </div>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/game/ui/GameControls.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,52 @@
++import type { GameStateDto } from '@chess/shared';
++
++import { ru } from '@/shared/i18n';
++
++interface GameControlsProps {
++  state: GameStateDto;
++  canAct: boolean;
++  confirming: boolean;
++  onDraw: () => void;
++  onTakeback: () => void;
++  onResign: () => void;
++}
++
++export function GameControls({
++  state,
++  canAct,
++  confirming,
++  onDraw,
++  onTakeback,
++  onResign,
++}: GameControlsProps) {
++  if (!canAct) return null;
++
++  return (
++    <div className="actions actions--game">
++      <button
++        className="button button--ghost"
++        type="button"
++        disabled={Boolean(state.drawOffer) || confirming}
++        onClick={onDraw}
++      >
++        {ru.game.drawOffer}
++      </button>
++      <button
++        className="button button--ghost"
++        type="button"
++        disabled={Boolean(state.takebackRequest)}
++        onClick={onTakeback}
++      >
++        {ru.game.takeback}
++      </button>
++      <button
++        className="button button--danger"
++        type="button"
++        disabled={confirming}
++        onClick={onResign}
++      >
++        {ru.game.resign}
++      </button>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -1,28 +1,16 @@
+-import type { Color, GameStateDto, RoomDto, Square } from '@chess/shared';
++import type { Color, GameStateDto, RoomDto } from '@chess/shared';
+ import { WS_EVENTS } from '@chess/shared';
+-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import { type ReactNode, useEffect, useState } from 'react';
+ 
+-import {
+-  formatMove,
+-  isLegalMove,
+-  kingSquare,
+-  lastMoveColor,
+-  legalTargets,
+-  type Notation,
+-  pieceAt,
+-  type Premove,
+-  premoveTargets,
+-  type PromotionPiece,
+-} from '@/entities/game';
+-import { usePremove } from '@/features/game/model/use-premove';
++import type { Notation } from '@/entities/game';
++import { useGameBoard } from '@/features/game/model/use-game-board';
++import { useGameSounds } from '@/features/game/model/use-game-sounds';
+ import { getLocale, ru } from '@/shared/i18n';
+-import { playSound, unlockSound } from '@/shared/lib/sound';
+-import { Piece } from '@/shared/ui';
+ 
+-import { Board } from './Board';
+-import { Clock } from './Clock';
+-
+-type Promotion = { from: Square; to: Square; planned: boolean };
++import { GameBoardArea } from './GameBoardArea';
++import { GameControls } from './GameControls';
++import { HeldPanel } from './HeldPanel';
++import { MoveList } from './MoveList';
+ 
+ interface GameViewProps {
+   state: GameStateDto;
+@@ -36,8 +24,6 @@ interface GameViewProps {
+   heldActions?: ReactNode;
+ }
+ 
+-const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
+-
+ export function GameView({
+   state,
+   room,
+@@ -51,185 +37,29 @@ export function GameView({
+ }: GameViewProps) {
+   const myColor: Color | null =
+     userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
+-  const [selected, setSelected] = useState<Square | null>(null);
+   const [flipped, setFlipped] = useState(myColor === 'b');
+-  const [promotion, setPromotion] = useState<Promotion | null>(null);
+-  const [illegal, setIllegal] = useState<Square | null>(null);
+   const [notation, setNotation] = useState<Notation>('san');
+   const [confirmAction, setConfirmAction] = useState<'resign' | 'draw' | null>(null);
+   const russian = getLocale() === 'ru';
+-  const soundRef = useRef({
+-    gameId: state.id,
+-    moveCount: state.moves.length,
+-    check: state.isCheck,
+-  });
+ 
+-  useEffect(() => {
+-    if (!illegal) return;
+-    const timer = window.setTimeout(() => setIllegal(null), 700);
+-    return () => window.clearTimeout(timer);
+-  }, [illegal]);
+-
+-  useEffect(() => {
+-    setSelected(null);
+-    setPromotion(null);
+-    setIllegal(null);
+-  }, [state.fen]);
++  useGameSounds({ state, myColor });
+ 
+   useEffect(() => {
+     setConfirmAction(null);
+   }, [state.id]);
+ 
+-  useEffect(() => {
+-    const previous = soundRef.current;
+-    if (previous.gameId !== state.id) {
+-      soundRef.current = { gameId: state.id, moveCount: state.moves.length, check: state.isCheck };
+-      return;
+-    }
+-    if (
+-      myColor &&
+-      state.moves.length > previous.moveCount &&
+-      lastMoveColor(state.moves) === myColor
+-    ) {
+-      playSound('move');
+-    }
+-    if (state.isCheck && !previous.check) playSound('check');
+-    soundRef.current = { gameId: state.id, moveCount: state.moves.length, check: state.isCheck };
+-  }, [state, myColor]);
+-
+-  const sendMove = useCallback(
+-    (from: Square, to: Square, piece?: PromotionPiece) => {
+-      send(WS_EVENTS.GAME.MOVE, {
+-        gameId: state.id,
+-        move: { from, to, ...(piece ? { promotion: piece } : {}) },
+-        messageId: crypto.randomUUID(),
+-        halfmove: state.moves.length + 1,
+-        fenBefore: state.fen,
+-        rttMs: getRttMs(),
+-      });
+-    },
+-    [state, send, getRttMs],
+-  );
+-
+-  const sendPlanned = useCallback(
+-    (move: Premove) => sendMove(move.from, move.to, move.promotion),
+-    [sendMove],
+-  );
+-  const { planned, plan, clear, canPlan } = usePremove({
+-    state,
+-    myColor,
+-    connected,
+-    onReady: sendPlanned,
+-  });
+-
+-  const canMove =
+-    state.status === 'in_progress' && myColor === state.turn && connected;
+-  const planning =
+-    state.status === 'in_progress' && myColor !== null && state.turn !== myColor;
+-
+-  const targets = useMemo(() => {
+-    if (!selected) return [];
+-    if (canMove) return legalTargets(state.fen, selected);
+-    return myColor ? premoveTargets(state.fen, myColor, selected) : [];
+-  }, [state.fen, selected, canMove, myColor]);
+-
+-  const handleSquare = (square: Square) => {
+-    if (myColor) unlockSound();
+-    if (!canMove && !planning) {
+-      setSelected(null);
+-      setPromotion(null);
+-      return;
+-    }
+-    if (selected && targets.includes(square)) {
+-      const piece = pieceAt(state.fen, selected);
+-      if (piece?.type === 'p' && (square[1] === '8' || square[1] === '1')) {
+-        setSelected(null);
+-        setPromotion({ from: selected, to: square, planned: !canMove });
+-        return;
+-      }
+-      setPromotion(null);
+-      if (canMove) sendMove(selected, square);
+-      else plan({ from: selected, to: square });
+-      setSelected(null);
+-      return;
+-    }
+-    if (selected) {
+-      const target = pieceAt(state.fen, square);
+-      if (target?.color !== myColor) {
+-        setIllegal(square);
+-        return;
+-      }
+-    }
+-    setPromotion(null);
+-    const piece = pieceAt(state.fen, square);
+-    setSelected(piece?.color === myColor ? square : null);
+-  };
+-
+-  const handleDrop = (from: Square, to: Square) => {
+-    if (myColor) unlockSound();
+-    setPromotion(null);
+-    if (!canMove && !planning) return;
+-    const piece = pieceAt(state.fen, from);
+-    if (piece?.color !== myColor) return;
+-    setSelected(null);
+-    const legal = canMove ? isLegalMove(state.fen, from, to) : canPlan(from, to);
+-    if (!legal) {
+-      setIllegal(to);
+-      return;
+-    }
+-    if (piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
+-      setPromotion({ from, to, planned: !canMove });
+-      return;
+-    }
+-    if (canMove) sendMove(from, to);
+-    else plan({ from, to });
+-  };
++  const board = useGameBoard({ state, myColor, connected, send, getRttMs });
+ 
+   const act = (event: string) => send(event, { gameId: state.id });
+-  const checkSquare =
+-    state.isCheck && state.status === 'in_progress'
+-      ? kingSquare(state.fen, state.turn)
+-      : null;
+-  const lastMove = state.moves.at(-1);
+   const isPlayer = myColor !== null;
+   const canAct = connected && isPlayer && state.status === 'in_progress';
+   const drawByMe = Boolean(state.drawOffer && state.drawOffer.by === myColor);
+-  const drawByThem = Boolean(
+-    state.drawOffer && isPlayer && state.drawOffer.by !== myColor,
+-  );
+-  const takebackByMe = Boolean(
+-    state.takebackRequest && state.takebackRequest.by === myColor,
+-  );
++  const drawByThem = Boolean(state.drawOffer && isPlayer && state.drawOffer.by !== myColor);
++  const takebackByMe = Boolean(state.takebackRequest && state.takebackRequest.by === myColor);
+   const takebackByThem = Boolean(
+     state.takebackRequest && isPlayer && state.takebackRequest.by !== myColor,
+   );
+-
+-  const result =
+-    state.status === 'finished'
+-      ? state.winner === 'draw'
+-        ? ru.game.draw
+-        : state.winner
+-          ? `${ru.game.winner}: ${state.winner === 'w' ? ru.room.white : ru.room.black}`
+-          : ru.game.result
+-      : state.isCheck
+-        ? ru.game.check
+-        : '';
+-  const status = !connected
+-    ? ru.game.connecting
+-    : state.status === 'finished'
+-      ? ru.game.statusFinished
+-      : state.status === 'waiting'
+-        ? ru.game.statusWaiting
+-        : myColor === null
+-          ? ru.game.statusSpectating
+-          : myColor === state.turn
+-            ? ru.game.statusYourTurn
+-            : ru.game.statusOpponentTurn;
+   const heldNeedsAction = drawByThem || takebackByThem || Boolean(confirmAction);
+-  const heldTone = heldNeedsAction ? 'active' : state.status === 'finished' ? 'done' : 'idle';
+-  const effectiveStatusTone = state.status === 'finished' ? 'done' : 'idle';
+-  const topColor: Color = myColor === 'b' ? 'w' : 'b';
+-  const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
+ 
+   return (
+     <>
+@@ -247,254 +77,56 @@ export function GameView({
+         </p>
+       )}
+       <div className="match-card match-card--live">
+-        <div className="match-board-column">
+-          <p className={`game-status game-status--${effectiveStatusTone}`} role="status">
+-            <span className="game-status__dot" aria-hidden="true" />
+-            {status}
+-            {state.isCheck && state.status === 'in_progress' && (
+-              <span className="game-status__check">{ru.game.check}</span>
+-            )}
+-          </p>
+-
+-          <div className="board-clock board-clock--top">
+-            <Clock
+-              state={state}
+-              color={topColor}
+-              myColor={myColor}
+-              connected={connected}
+-              heldNeedsAction={heldNeedsAction}
+-              getRttMs={getRttMs}
+-            />
+-          </div>
+-
+-          <div className="board-stage">
+-            <Board
+-              fen={state.fen}
+-              myColor={myColor}
+-              flipped={flipped}
+-              selected={selected}
+-              targets={targets}
+-              illegalSquare={illegal}
+-              lastMove={lastMove}
+-              checkSquare={checkSquare}
+-              premoveFrom={planned?.from ?? null}
+-              premoveTo={planned?.to ?? null}
+-              interactive={canMove || planning}
+-              onSquareClick={handleSquare}
+-              onDrop={handleDrop}
+-            />
+-            {promotion && (
+-              <div className="promotion promotion--overlay" role="group" aria-label={ru.game.promotion}>
+-                <p className="field__label">{ru.game.promotion}</p>
+-                <div className="promotion__choices">
+-                  {PROMOTIONS.map((piece) => (
+-                    <button
+-                      key={piece}
+-                      className="promotion__piece"
+-                      type="button"
+-                      onClick={() => {
+-                        unlockSound();
+-                        if (promotion.planned) {
+-                          plan({ from: promotion.from, to: promotion.to, promotion: piece });
+-                        } else {
+-                          sendMove(promotion.from, promotion.to, piece);
+-                        }
+-                        setPromotion(null);
+-                      }}
+-                    >
+-                      <Piece type={piece} color={myColor ?? 'w'} />
+-                      <span className="promotion__name">{ru.game.pieces[piece]}</span>
+-                    </button>
+-                  ))}
+-                </div>
+-              </div>
+-            )}
+-          </div>
+-
+-          <div className="board-clock board-clock--bottom">
+-            <Clock
+-              state={state}
+-              color={bottomColor}
+-              myColor={myColor}
+-              connected={connected}
+-              heldNeedsAction={heldNeedsAction}
+-              getRttMs={getRttMs}
+-            />
+-          </div>
+-
+-          <div className="board-tools">
+-            <button
+-              className="button button--ghost button--small"
+-              type="button"
+-              onClick={() => setFlipped((value) => !value)}
+-            >
+-              {ru.game.flip}
+-            </button>
+-          </div>
+-        </div>
++        <GameBoardArea
++          state={state}
++          myColor={myColor}
++          connected={connected}
++          getRttMs={getRttMs}
++          heldNeedsAction={heldNeedsAction}
++          flipped={flipped}
++          onToggleFlip={() => setFlipped((value) => !value)}
++          selected={board.selected}
++          targets={board.targets}
++          illegal={board.illegal}
++          planned={board.planned}
++          interactive={board.interactive}
++          onSquareClick={board.onSquareClick}
++          onDrop={board.onDrop}
++          promotion={board.promotion}
++          onPromotion={board.onPromotion}
++        />
+ 
+         <div className="match-panel">
+-        <div className={`held-slot held-slot--${heldTone}`} aria-live="polite">
+-          {confirmAction ? (
+-            <div className="held-slot__body" role="alertdialog">
+-              <p>{confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}</p>
+-              <div className="actions">
+-                <button
+-                  className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
+-                  type="button"
+-                  onClick={() => {
+-                    act(
+-                      confirmAction === 'resign'
+-                        ? WS_EVENTS.GAME.RESIGN
+-                        : WS_EVENTS.GAME.DRAW_OFFER,
+-                    );
+-                    setConfirmAction(null);
+-                  }}
+-                >
+-                  {ru.game.confirm}
+-                </button>
+-                <button
+-                  className="button button--ghost"
+-                  type="button"
+-                  onClick={() => setConfirmAction(null)}
+-                >
+-                  {ru.game.cancelAction}
+-                </button>
+-              </div>
+-            </div>
+-          ) : drawByThem ? (
+-            <div className="held-slot__body">
+-              <p>{ru.game.drawPendingTheirs}</p>
+-              <div className="actions">
+-                <button className="button" type="button" onClick={() => act(WS_EVENTS.GAME.DRAW_ACCEPT)}>
+-                  {ru.game.drawAccept}
+-                </button>
+-                <button
+-                  className="button button--ghost"
+-                  type="button"
+-                  onClick={() => act(WS_EVENTS.GAME.DRAW_DECLINE)}
+-                >
+-                  {ru.game.drawDecline}
+-                </button>
+-              </div>
+-            </div>
+-          ) : takebackByThem ? (
+-            <div className="held-slot__body">
+-              <p>{ru.game.takebackPendingTheirs}</p>
+-              <div className="actions">
+-                <button
+-                  className="button"
+-                  type="button"
+-                  onClick={() => act(WS_EVENTS.GAME.TAKEBACK_ACCEPT)}
+-                >
+-                  {ru.game.takebackAccept}
+-                </button>
+-                <button
+-                  className="button button--ghost"
+-                  type="button"
+-                  onClick={() => act(WS_EVENTS.GAME.TAKEBACK_DECLINE)}
+-                >
+-                  {ru.game.takebackDecline}
+-                </button>
+-              </div>
+-            </div>
+-          ) : drawByMe ? (
+-            <p className="held-slot__body">{ru.game.drawPendingMine}</p>
+-          ) : takebackByMe ? (
+-            <p className="held-slot__body">{ru.game.takebackPendingMine}</p>
+-          ) : planned ? (
+-            <div className="held-slot__body">
+-              <span>
+-                {ru.game.premovePlanned}: {planned.from} → {planned.to}
+-              </span>
+-              <button className="button button--ghost button--small" type="button" onClick={clear}>
+-                {ru.game.premoveCancel}
+-              </button>
+-            </div>
+-          ) : state.status === 'finished' ? (
+-            <div className="held-slot__body">
+-              <p className="held-slot__title">{result}</p>
+-              {state.reason && <p className="room-hint">{ru.game.reason[state.reason]}</p>}
+-              {heldActions}
+-            </div>
+-          ) : illegal ? (
+-            <p className="held-slot__body held-slot__body--error" role="status">
+-              {ru.game.illegalMove}
+-            </p>
+-          ) : (
+-            <p className="held-slot__empty">{ru.game.heldEmpty}</p>
+-          )}
+-        </div>
+-
+-        <div className="moves-block">
+-          <div className="moves-head">
+-            <h3 className="field__label">{ru.game.moves}</h3>
+-            <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
+-              <button
+-                type="button"
+-                aria-pressed={notation === 'san'}
+-                onClick={() => setNotation('san')}
+-              >
+-                {ru.game.notationSan}
+-              </button>
+-              <button
+-                type="button"
+-                aria-pressed={notation === 'uci'}
+-                onClick={() => setNotation('uci')}
+-              >
+-                {ru.game.notationUci}
+-              </button>
+-            </div>
+-          </div>
+-          {state.moves.length === 0 ? (
+-            <p className="room-hint">{ru.game.noMoves}</p>
+-          ) : (
+-            <ol className="moves">
+-              {Array.from({ length: Math.ceil(state.moves.length / 2) }, (_, index) => (
+-                <li key={index}>
+-                  <span className="moves__num">{index + 1}.</span>{' '}
+-                  {state.moves[index * 2]
+-                    ? formatMove(state.moves[index * 2], notation, russian)
+-                    : ''}{' '}
+-                  {state.moves[index * 2 + 1]
+-                    ? formatMove(state.moves[index * 2 + 1], notation, russian)
+-                    : ''}
+-                </li>
+-              ))}
+-            </ol>
+-          )}
++          <HeldPanel
++            state={state}
++            drawByMe={drawByMe}
++            drawByThem={drawByThem}
++            takebackByMe={takebackByMe}
++            takebackByThem={takebackByThem}
++            confirmAction={confirmAction}
++            onAct={act}
++            onCancelConfirm={() => setConfirmAction(null)}
++            planned={board.planned}
++            onClearPremove={board.clear}
++            illegal={board.illegal}
++            heldActions={heldActions}
++            heldNeedsAction={heldNeedsAction}
++          />
++          <MoveList
++            moves={state.moves}
++            notation={notation}
++            onNotationChange={setNotation}
++            russian={russian}
++          />
++          <GameControls
++            state={state}
++            canAct={canAct}
++            confirming={confirmAction !== null}
++            onDraw={() => setConfirmAction('draw')}
++            onTakeback={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
++            onResign={() => setConfirmAction('resign')}
++          />
+         </div>
+-
+-        {canAct && (
+-          <div className="actions actions--game">
+-            <button
+-              className="button button--ghost"
+-              type="button"
+-              disabled={Boolean(state.drawOffer) || confirmAction !== null}
+-              onClick={() => setConfirmAction('draw')}
+-            >
+-              {ru.game.drawOffer}
+-            </button>
+-            <button
+-              className="button button--ghost"
+-              type="button"
+-              disabled={Boolean(state.takebackRequest)}
+-              onClick={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
+-            >
+-              {ru.game.takeback}
+-            </button>
+-            <button
+-              className="button button--danger"
+-              type="button"
+-              disabled={confirmAction !== null}
+-              onClick={() => setConfirmAction('resign')}
+-            >
+-              {ru.game.resign}
+-            </button>
+-          </div>
+-        )}
+-
+-      </div>
+       </div>
+     </>
+   );
+```
+
+### `apps/client/src/features/game/ui/HeldPanel.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,159 @@
++import type { GameStateDto, Square } from '@chess/shared';
++import { WS_EVENTS } from '@chess/shared';
++import { type ReactNode } from 'react';
++
++import type { Premove } from '@/entities/game';
++import { ru } from '@/shared/i18n';
++
++type ConfirmAction = 'resign' | 'draw' | null;
++
++interface HeldPanelProps {
++  state: GameStateDto;
++  drawByMe: boolean;
++  drawByThem: boolean;
++  takebackByMe: boolean;
++  takebackByThem: boolean;
++  confirmAction: ConfirmAction;
++  onAct: (event: string) => void;
++  onCancelConfirm: () => void;
++  planned: Premove | null;
++  onClearPremove: () => void;
++  illegal: Square | null;
++  heldActions?: ReactNode;
++  heldNeedsAction: boolean;
++}
++
++export function HeldPanel({
++  state,
++  drawByMe,
++  drawByThem,
++  takebackByMe,
++  takebackByThem,
++  confirmAction,
++  onAct,
++  onCancelConfirm,
++  planned,
++  onClearPremove,
++  illegal,
++  heldActions,
++  heldNeedsAction,
++}: HeldPanelProps) {
++  const heldTone = heldNeedsAction ? 'active' : state.status === 'finished' ? 'done' : 'idle';
++
++  const resultText = () => {
++    if (state.status !== 'finished') return state.isCheck ? ru.game.check : '';
++    if (state.winner === 'draw') return ru.game.draw;
++    if (state.winner) {
++      return `${ru.game.winner}: ${state.winner === 'w' ? ru.room.white : ru.room.black}`;
++    }
++    return ru.game.result;
++  };
++
++  const body = () => {
++    if (confirmAction) {
++      return (
++        <div className="held-slot__body" role="alertdialog">
++          <p>{confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}</p>
++          <div className="actions">
++            <button
++              className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
++              type="button"
++              onClick={() => {
++                onAct(
++                  confirmAction === 'resign'
++                    ? WS_EVENTS.GAME.RESIGN
++                    : WS_EVENTS.GAME.DRAW_OFFER,
++                );
++                onCancelConfirm();
++              }}
++            >
++              {ru.game.confirm}
++            </button>
++            <button className="button button--ghost" type="button" onClick={onCancelConfirm}>
++              {ru.game.cancelAction}
++            </button>
++          </div>
++        </div>
++      );
++    }
++    if (drawByThem) {
++      return (
++        <div className="held-slot__body">
++          <p>{ru.game.drawPendingTheirs}</p>
++          <div className="actions">
++            <button className="button" type="button" onClick={() => onAct(WS_EVENTS.GAME.DRAW_ACCEPT)}>
++              {ru.game.drawAccept}
++            </button>
++            <button
++              className="button button--ghost"
++              type="button"
++              onClick={() => onAct(WS_EVENTS.GAME.DRAW_DECLINE)}
++            >
++              {ru.game.drawDecline}
++            </button>
++          </div>
++        </div>
++      );
++    }
++    if (takebackByThem) {
++      return (
++        <div className="held-slot__body">
++          <p>{ru.game.takebackPendingTheirs}</p>
++          <div className="actions">
++            <button
++              className="button"
++              type="button"
++              onClick={() => onAct(WS_EVENTS.GAME.TAKEBACK_ACCEPT)}
++            >
++              {ru.game.takebackAccept}
++            </button>
++            <button
++              className="button button--ghost"
++              type="button"
++              onClick={() => onAct(WS_EVENTS.GAME.TAKEBACK_DECLINE)}
++            >
++              {ru.game.takebackDecline}
++            </button>
++          </div>
++        </div>
++      );
++    }
++    if (drawByMe) return <p className="held-slot__body">{ru.game.drawPendingMine}</p>;
++    if (takebackByMe) return <p className="held-slot__body">{ru.game.takebackPendingMine}</p>;
++    if (planned) {
++      return (
++        <div className="held-slot__body">
++          <span>
++            {ru.game.premovePlanned}: {planned.from} → {planned.to}
++          </span>
++          <button className="button button--ghost button--small" type="button" onClick={onClearPremove}>
++            {ru.game.premoveCancel}
++          </button>
++        </div>
++      );
++    }
++    if (state.status === 'finished') {
++      return (
++        <div className="held-slot__body">
++          <p className="held-slot__title">{resultText()}</p>
++          {state.reason && <p className="room-hint">{ru.game.reason[state.reason]}</p>}
++          {heldActions}
++        </div>
++      );
++    }
++    if (illegal) {
++      return (
++        <p className="held-slot__body held-slot__body--error" role="status">
++          {ru.game.illegalMove}
++        </p>
++      );
++    }
++    return <p className="held-slot__empty">{ru.game.heldEmpty}</p>;
++  };
++
++  return (
++    <div className={`held-slot held-slot--${heldTone}`} aria-live="polite">
++      {body()}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/game/ui/MoveList.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,50 @@
++import type { GameStateDto } from '@chess/shared';
++
++import { formatMove, type Notation } from '@/entities/game';
++import { ru } from '@/shared/i18n';
++
++interface MoveListProps {
++  moves: GameStateDto['moves'];
++  notation: Notation;
++  onNotationChange: (notation: Notation) => void;
++  russian: boolean;
++}
++
++export function MoveList({ moves, notation, onNotationChange, russian }: MoveListProps) {
++  return (
++    <div className="moves-block">
++      <div className="moves-head">
++        <h3 className="field__label">{ru.game.moves}</h3>
++        <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
++          <button
++            type="button"
++            aria-pressed={notation === 'san'}
++            onClick={() => onNotationChange('san')}
++          >
++            {ru.game.notationSan}
++          </button>
++          <button
++            type="button"
++            aria-pressed={notation === 'uci'}
++            onClick={() => onNotationChange('uci')}
++          >
++            {ru.game.notationUci}
++          </button>
++        </div>
++      </div>
++      {moves.length === 0 ? (
++        <p className="room-hint">{ru.game.noMoves}</p>
++      ) : (
++        <ol className="moves">
++          {Array.from({ length: Math.ceil(moves.length / 2) }, (_, index) => (
++            <li key={index}>
++              <span className="moves__num">{index + 1}.</span>{' '}
++              {moves[index * 2] ? formatMove(moves[index * 2], notation, russian) : ''}{' '}
++              {moves[index * 2 + 1] ? formatMove(moves[index * 2 + 1], notation, russian) : ''}
++            </li>
++          ))}
++        </ol>
++      )}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/history/ui/HistoryFilters.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,187 @@
++import { useEffect, useRef } from 'react';
++import { useForm } from 'react-hook-form';
++
++import type { HistoryListParams } from '@/entities/history';
++import { serializeListParams } from '@/features/history/model/journal';
++import { ru } from '@/shared/i18n';
++
++import { PgnExportButton } from './HistoryPgnActions';
++
++type Filters = {
++  result: '' | 'win' | 'loss' | 'draw';
++  category: '' | 'bullet' | 'blitz' | 'rapid';
++  color: '' | 'w' | 'b';
++  opponent: string;
++  from: string;
++  to: string;
++};
++
++type FilterKey = Exclude<keyof HistoryListParams, 'page'>;
++
++type Props = {
++  params: HistoryListParams;
++  onApply: (search: string) => void;
++  onClear: () => void;
++  onExportError: (message: string) => void;
++};
++
++function toFilters(params: HistoryListParams): Filters {
++  return {
++    result: params.result ?? '',
++    category: params.category ?? '',
++    color: params.color ?? '',
++    opponent: params.opponent ?? '',
++    from: params.from ?? '',
++    to: params.to ?? '',
++  };
++}
++
++export function HistoryFilters({ params, onApply, onClear, onExportError }: Props) {
++  const { register, handleSubmit, reset } = useForm<Filters>({ defaultValues: toFilters(params) });
++  const filtersRef = useRef<HTMLDetailsElement>(null);
++  const applied = chips(params);
++
++  useEffect(() => reset(toFilters(params)), [params, reset]);
++
++  const apply = handleSubmit((values) => {
++    onApply(
++      serializeListParams({
++        ...params,
++        page: 1,
++        result: values.result || undefined,
++        category: values.category || undefined,
++        color: values.color || undefined,
++        opponent: values.opponent || undefined,
++        from: values.from || undefined,
++        to: values.to || undefined,
++      }),
++    );
++    if (filtersRef.current) filtersRef.current.open = false;
++  });
++
++  const clear = () => {
++    reset(toFilters({}));
++    onClear();
++  };
++
++  return (
++    <details className="journal-filter" ref={filtersRef}>
++      <summary className="journal-filter__toggle">
++        {ru.history.filters}
++        {applied.length > 0 && <span className="journal-filter__count">{applied.length}</span>}
++      </summary>
++      <form className="journal-filter__form" onSubmit={apply}>
++        <label className="field">
++          <span className="field__label">{ru.history.result}</span>
++          <select className="field__input" {...register('result')}>
++            <option value="">{ru.history.all}</option>
++            <option value="win">{ru.history.win}</option>
++            <option value="loss">{ru.history.loss}</option>
++            <option value="draw">{ru.history.draw}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.category}</span>
++          <select className="field__input" {...register('category')}>
++            <option value="">{ru.history.all}</option>
++            <option value="bullet">{ru.profile.bullet}</option>
++            <option value="blitz">{ru.profile.blitz}</option>
++            <option value="rapid">{ru.profile.rapid}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.color}</span>
++          <select className="field__input" {...register('color')}>
++            <option value="">{ru.history.all}</option>
++            <option value="w">{ru.room.white}</option>
++            <option value="b">{ru.room.black}</option>
++          </select>
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.opponent}</span>
++          <input className="field__input" {...register('opponent')} />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.from}</span>
++          <input className="field__input" type="date" {...register('from')} />
++        </label>
++        <label className="field">
++          <span className="field__label">{ru.history.to}</span>
++          <input className="field__input" type="date" {...register('to')} />
++        </label>
++        <div className="actions journal-filter__actions">
++          <button className="button button--small" type="submit">
++            {ru.history.apply}
++          </button>
++          <button className="button button--ghost button--small" type="button" onClick={clear}>
++            {ru.history.reset}
++          </button>
++          <PgnExportButton params={params} onError={onExportError} />
++        </div>
++      </form>
++    </details>
++  );
++}
++
++type AppliedProps = {
++  params: HistoryListParams;
++  onApply: (search: string) => void;
++  onClear: () => void;
++};
++
++function chips(params: HistoryListParams): { key: FilterKey; label: string }[] {
++  const result: { key: FilterKey; label: string }[] = [];
++  if (params.result) result.push({ key: 'result', label: ru.history[params.result] });
++  if (params.category) {
++    result.push({
++      key: 'category',
++      label: `${ru.history.category}: ${ru.profile[params.category]}`,
++    });
++  }
++  if (params.color) {
++    result.push({
++      key: 'color',
++      label: `${ru.history.color}: ${params.color === 'w' ? ru.room.white : ru.room.black}`,
++    });
++  }
++  if (params.opponent) {
++    result.push({ key: 'opponent', label: `${ru.history.opponent}: ${params.opponent}` });
++  }
++  if (params.from) result.push({ key: 'from', label: `${ru.history.from}: ${params.from}` });
++  if (params.to) result.push({ key: 'to', label: `${ru.history.to}: ${params.to}` });
++  return result;
++}
++
++export function AppliedFilters({ params, onApply, onClear }: AppliedProps) {
++  const applied = chips(params);
++  const removeFilter = (key: FilterKey) => {
++    const next: HistoryListParams = { ...params, page: 1 };
++    delete next[key];
++    onApply(serializeListParams(next));
++  };
++
++  if (applied.length === 0) return null;
++
++  return (
++    <ul className="journal-chips" aria-label={ru.history.appliedFilters}>
++      {applied.map((chip) => (
++        <li key={chip.key}>
++          <button
++            className="journal-chip"
++            type="button"
++            aria-label={`${ru.history.removeFilter}: ${chip.label}`}
++            onClick={() => removeFilter(chip.key)}
++          >
++            {chip.label}
++            <span aria-hidden="true">×</span>
++          </button>
++        </li>
++      ))}
++      <li>
++        <button className="journal-chip journal-chip--reset" type="button" onClick={onClear}>
++          {ru.history.resetAll}
++        </button>
++      </li>
++    </ul>
++  );
++}
+```
+
+### `apps/client/src/features/history/ui/HistoryGames.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,112 @@
++import type { GameHistoryItemDto } from '@chess/shared';
++import type { RefObject } from 'react';
++import { Link } from 'react-router-dom';
++
++import type { HistoryListParams } from '@/entities/history';
++import { groupByMonth, serializeListParams, shortDate } from '@/features/history/model/journal';
++import { useHistoryPages } from '@/features/history/model/use-history';
++import { getLocale, ru } from '@/shared/i18n';
++
++type Props = {
++  list: ReturnType<typeof useHistoryPages>;
++  params: HistoryListParams;
++  onPageChange: (page: number) => void;
++  importRef: RefObject<HTMLDetailsElement | null>;
++};
++
++function opponentName(game: GameHistoryItemDto): string {
++  return game.myColor === 'w'
++    ? (game.blackName ?? game.blackPlayerId ?? '—')
++    : (game.whiteName ?? game.whitePlayerId ?? '—');
++}
++
++export function HistoryGames({ list, params, onPageChange, importRef }: Props) {
++  const { data, hasNextPage, isFetchingNextPage, isLoading, error } = list;
++  const page = params.page ?? 1;
++  const items = data?.pages.flatMap((result) => result.items) ?? [];
++  const groups = groupByMonth(
++    items,
++    getLocale() === 'ru' ? 'ru-RU' : 'en-US',
++    ru.history.undated,
++  );
++  const back = serializeListParams(params);
++  const detailPath = (id: string) =>
++    `/history/${id}${back ? `?back=${encodeURIComponent(back)}` : ''}`;
++
++  return (
++    <>
++      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
++      {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++
++      {data && items.length === 0 && !isLoading && (
++        <section className="journal-blank">
++          <h2 className="journal-blank__title">{ru.history.emptyTitle}</h2>
++          <p className="journal-blank__hint">{ru.history.emptyHint}</p>
++          <div className="actions">
++            <Link className="button" to="/room">
++              {ru.history.playGame}
++            </Link>
++            <button
++              className="button button--ghost"
++              type="button"
++              onClick={() => {
++                if (importRef.current) importRef.current.open = true;
++              }}
++            >
++              {ru.history.importTitle}
++            </button>
++          </div>
++        </section>
++      )}
++
++      {data && items.length > 0 && (
++        <div className="journal-games">
++          {groups.map((group) => (
++            <section className="journal-month" key={group.key}>
++              <h2 className="journal-month__label">{group.label}</h2>
++              <div className="journal-month__entries">
++                {group.items.map((game, index) => (
++                  <Link
++                    className={`journal-game journal-game--${game.result}${index === 0 ? ' journal-game--lead' : ''}`}
++                    key={game.id}
++                    to={detailPath(game.id)}
++                  >
++                    <time className="journal-game__date" dateTime={game.startedAt}>
++                      {shortDate(game.startedAt)}
++                    </time>
++                    <span className="journal-game__body">
++                      <span className="journal-game__top">
++                        <strong className="journal-game__opponent">{opponentName(game)}</strong>
++                        <span className={`journal-game__result journal-game__result--${game.result}`}>
++                          {ru.history[game.result]}
++                        </span>
++                      </span>
++                      <span className="journal-game__meta">
++                        {game.myColor === 'w' ? ru.room.white : ru.room.black} ·{' '}
++                        {game.category ? ru.profile[game.category] : '—'} · {game.plies}{' '}
++                        {ru.history.plies}
++                        {game.isImported && (
++                          <span className="journal-game__imported"> · {ru.history.importedNote}</span>
++                        )}
++                      </span>
++                    </span>
++                  </Link>
++                ))}
++              </div>
++            </section>
++          ))}
++          {hasNextPage && (
++            <button
++              className="button button--ghost journal-more"
++              type="button"
++              disabled={isFetchingNextPage}
++              onClick={() => onPageChange(page + 1)}
++            >
++              {ru.history.showMore(data.pages[0]?.total ?? 0)}
++            </button>
++          )}
++        </div>
++      )}
++    </>
++  );
++}
+```
+
+### `apps/client/src/features/history/ui/HistoryList.tsx` — изменён
+
+```diff
+@@ -1,343 +1,50 @@
+-import type { GameHistoryItemDto } from '@chess/shared';
+ import { useEffect, useMemo, useRef, useState } from 'react';
+-import { useForm } from 'react-hook-form';
+-import { Link, useSearchParams } from 'react-router-dom';
++import { useSearchParams } from 'react-router-dom';
+ 
+-import { exportAllPgn, type HistoryListParams } from '@/entities/history';
+-import {
+-  groupByMonth,
+-  parseListParams,
+-  serializeListParams,
+-  shortDate,
+-} from '@/features/history/model/journal';
+-import { useHistoryPages, useImportPgn } from '@/features/history/model/use-history';
+-import { getLocale, ru } from '@/shared/i18n';
++import { parseListParams, serializeListParams } from '@/features/history/model/journal';
++import { useHistoryPages } from '@/features/history/model/use-history';
+ 
+-type Filters = {
+-  result: '' | 'win' | 'loss' | 'draw';
+-  category: '' | 'bullet' | 'blitz' | 'rapid';
+-  color: '' | 'w' | 'b';
+-  opponent: string;
+-  from: string;
+-  to: string;
+-};
+-
+-type FilterKey = Exclude<keyof HistoryListParams, 'page'>;
+-
+-function toFilters(params: HistoryListParams): Filters {
+-  return {
+-    result: params.result ?? '',
+-    category: params.category ?? '',
+-    color: params.color ?? '',
+-    opponent: params.opponent ?? '',
+-    from: params.from ?? '',
+-    to: params.to ?? '',
+-  };
+-}
+-
+-function download(text: string, name: string): void {
+-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+-  const anchor = document.createElement('a');
+-  anchor.href = url;
+-  anchor.download = name;
+-  anchor.click();
+-  URL.revokeObjectURL(url);
+-}
+-
+-function opponentName(game: GameHistoryItemDto): string {
+-  return game.myColor === 'w'
+-    ? (game.blackName ?? game.blackPlayerId ?? '—')
+-    : (game.whiteName ?? game.whitePlayerId ?? '—');
+-}
++import { AppliedFilters, HistoryFilters } from './HistoryFilters';
++import { HistoryGames } from './HistoryGames';
++import { HistoryImport } from './HistoryPgnActions';
+ 
+ export function HistoryList() {
+   const [searchParams, setSearchParams] = useSearchParams();
+   const search = searchParams.toString();
+   const params = useMemo(() => parseListParams(search), [search]);
+   const page = params.page ?? 1;
+-  const { register, handleSubmit, reset } = useForm<Filters>({ defaultValues: toFilters(params) });
+   const list = useHistoryPages(params);
+-  const importing = useImportPgn();
+-  const [pgn, setPgn] = useState('');
+   const [exportError, setExportError] = useState('');
+-  const filtersRef = useRef<HTMLDetailsElement>(null);
+   const importRef = useRef<HTMLDetailsElement>(null);
+ 
+-  useEffect(() => reset(toFilters(params)), [params, reset]);
+-
+-  const { data, hasNextPage, isFetchingNextPage, isLoading, error, fetchNextPage } = list;
++  const { data, hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+   useEffect(() => {
+     if (data && hasNextPage && !isFetchingNextPage && data.pages.length < page) {
+       void fetchNextPage();
+     }
+   }, [data, hasNextPage, isFetchingNextPage, fetchNextPage, page]);
+ 
+-  const apply = handleSubmit((values) => {
+-    setSearchParams(
+-      serializeListParams({
+-        ...params,
+-        page: 1,
+-        result: values.result || undefined,
+-        category: values.category || undefined,
+-        color: values.color || undefined,
+-        opponent: values.opponent || undefined,
+-        from: values.from || undefined,
+-        to: values.to || undefined,
+-      }),
+-    );
+-    if (filtersRef.current) filtersRef.current.open = false;
+-  });
+-
+-  const removeFilter = (key: FilterKey) => {
+-    const next: HistoryListParams = { ...params, page: 1 };
+-    delete next[key];
+-    setSearchParams(serializeListParams(next));
+-  };
+-
+-  const chips: { key: FilterKey; label: string }[] = [];
+-  if (params.result) chips.push({ key: 'result', label: ru.history[params.result] });
+-  if (params.category) {
+-    chips.push({
+-      key: 'category',
+-      label: `${ru.history.category}: ${ru.profile[params.category]}`,
+-    });
+-  }
+-  if (params.color) {
+-    chips.push({
+-      key: 'color',
+-      label: `${ru.history.color}: ${params.color === 'w' ? ru.room.white : ru.room.black}`,
+-    });
+-  }
+-  if (params.opponent) {
+-    chips.push({ key: 'opponent', label: `${ru.history.opponent}: ${params.opponent}` });
+-  }
+-  if (params.from) chips.push({ key: 'from', label: `${ru.history.from}: ${params.from}` });
+-  if (params.to) chips.push({ key: 'to', label: `${ru.history.to}: ${params.to}` });
+-
+-  const items = data?.pages.flatMap((result) => result.items) ?? [];
+-  const groups = groupByMonth(
+-    items,
+-    getLocale() === 'ru' ? 'ru-RU' : 'en-US',
+-    ru.history.undated,
+-  );
+-  const back = serializeListParams(params);
+-  const detailPath = (id: string) =>
+-    `/history/${id}${back ? `?back=${encodeURIComponent(back)}` : ''}`;
++  const onApply = (next: string) => setSearchParams(next);
++  const onClear = () => setSearchParams('');
++  const onPageChange = (next: number) =>
++    setSearchParams(serializeListParams({ ...params, page: next }));
+ 
+   return (
+     <div className="journal-games-page">
+       <div className="journal-toolbar">
+-        <details className="journal-filter" ref={filtersRef}>
+-          <summary className="journal-filter__toggle">
+-            {ru.history.filters}
+-            {chips.length > 0 && <span className="journal-filter__count">{chips.length}</span>}
+-          </summary>
+-          <form className="journal-filter__form" onSubmit={apply}>
+-            <label className="field">
+-              <span className="field__label">{ru.history.result}</span>
+-              <select className="field__input" {...register('result')}>
+-                <option value="">{ru.history.all}</option>
+-                <option value="win">{ru.history.win}</option>
+-                <option value="loss">{ru.history.loss}</option>
+-                <option value="draw">{ru.history.draw}</option>
+-              </select>
+-            </label>
+-            <label className="field">
+-              <span className="field__label">{ru.history.category}</span>
+-              <select className="field__input" {...register('category')}>
+-                <option value="">{ru.history.all}</option>
+-                <option value="bullet">{ru.profile.bullet}</option>
+-                <option value="blitz">{ru.profile.blitz}</option>
+-                <option value="rapid">{ru.profile.rapid}</option>
+-              </select>
+-            </label>
+-            <label className="field">
+-              <span className="field__label">{ru.history.color}</span>
+-              <select className="field__input" {...register('color')}>
+-                <option value="">{ru.history.all}</option>
+-                <option value="w">{ru.room.white}</option>
+-                <option value="b">{ru.room.black}</option>
+-              </select>
+-            </label>
+-            <label className="field">
+-              <span className="field__label">{ru.history.opponent}</span>
+-              <input className="field__input" {...register('opponent')} />
+-            </label>
+-            <label className="field">
+-              <span className="field__label">{ru.history.from}</span>
+-              <input className="field__input" type="date" {...register('from')} />
+-            </label>
+-            <label className="field">
+-              <span className="field__label">{ru.history.to}</span>
+-              <input className="field__input" type="date" {...register('to')} />
+-            </label>
+-            <div className="actions journal-filter__actions">
+-              <button className="button button--small" type="submit">
+-                {ru.history.apply}
+-              </button>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                onClick={() => {
+-                  reset(toFilters({}));
+-                  setSearchParams('');
+-                }}
+-              >
+-                {ru.history.reset}
+-              </button>
+-              <button
+-                className="button button--ghost button--small"
+-                type="button"
+-                onClick={() =>
+-                  exportAllPgn(params)
+-                    .then((text) => download(text, 'games.pgn'))
+-                    .catch(() => setExportError(ru.common.unknownError))
+-                }
+-              >
+-                {ru.history.exportAll}
+-              </button>
+-            </div>
+-          </form>
+-        </details>
+-
+-        <details className="journal-import" ref={importRef}>
+-          <summary className="journal-import__toggle">{ru.history.importTitle}</summary>
+-          <div className="journal-import__body">
+-            <textarea
+-              className="field__input journal-import__text"
+-              value={pgn}
+-              onChange={(event) => setPgn(event.target.value)}
+-              placeholder={ru.history.importHint}
+-              rows={4}
+-            />
+-            <input
+-              className="field__input"
+-              type="file"
+-              accept=".pgn,.txt,text/plain"
+-              onChange={(event) => {
+-                const file = event.target.files?.[0];
+-                if (file) void file.text().then(setPgn);
+-              }}
+-            />
+-            <button
+-              className="button button--small"
+-              type="button"
+-              disabled={importing.isPending || !pgn.trim()}
+-              onClick={() => importing.mutate(pgn.trim(), { onSuccess: () => setPgn('') })}
+-            >
+-              {ru.history.import}
+-            </button>
+-            {importing.data && (
+-              <p className="alert alert--success" role="status">
+-                {ru.history.importedCount}: {importing.data.imported}
+-                {importing.data.errors.length > 0 &&
+-                  ` · ${importing.data.errors.map((issue) => `${issue.game}${issue.move ? `:${issue.move}` : ''}`).join(', ')}`}
+-              </p>
+-            )}
+-            {importing.error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
+-          </div>
+-        </details>
++        <HistoryFilters
++          params={params}
++          onApply={onApply}
++          onClear={onClear}
++          onExportError={setExportError}
++        />
++        <HistoryImport importRef={importRef} />
+       </div>
+ 
+-      {chips.length > 0 && (
+-        <ul className="journal-chips" aria-label={ru.history.appliedFilters}>
+-          {chips.map((chip) => (
+-            <li key={chip.key}>
+-              <button
+-                className="journal-chip"
+-                type="button"
+-                aria-label={`${ru.history.removeFilter}: ${chip.label}`}
+-                onClick={() => removeFilter(chip.key)}
+-              >
+-                {chip.label}
+-                <span aria-hidden="true">×</span>
+-              </button>
+-            </li>
+-          ))}
+-          <li>
+-            <button className="journal-chip journal-chip--reset" type="button" onClick={() => {
+-              reset(toFilters({}));
+-              setSearchParams('');
+-            }}>
+-              {ru.history.resetAll}
+-            </button>
+-          </li>
+-        </ul>
+-      )}
++      <AppliedFilters params={params} onApply={onApply} onClear={onClear} />
+ 
+       {exportError && <p className="alert alert--error" role="alert">{exportError}</p>}
+-      {isLoading && <p className="page-loader">{ru.common.loading}</p>}
+-      {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
+-
+-      {data && items.length === 0 && !isLoading && (
+-        <section className="journal-blank">
+-          <h2 className="journal-blank__title">{ru.history.emptyTitle}</h2>
+-          <p className="journal-blank__hint">{ru.history.emptyHint}</p>
+-          <div className="actions">
+-            <Link className="button" to="/room">
+-              {ru.history.playGame}
+-            </Link>
+-            <button
+-              className="button button--ghost"
+-              type="button"
+-              onClick={() => {
+-                if (importRef.current) importRef.current.open = true;
+-              }}
+-            >
+-              {ru.history.importTitle}
+-            </button>
+-          </div>
+-        </section>
+-      )}
+-
+-      {data && items.length > 0 && (
+-        <div className="journal-games">
+-          {groups.map((group) => (
+-            <section className="journal-month" key={group.key}>
+-              <h2 className="journal-month__label">{group.label}</h2>
+-              <div className="journal-month__entries">
+-                {group.items.map((game, index) => (
+-                  <Link
+-                    className={`journal-game journal-game--${game.result}${index === 0 ? ' journal-game--lead' : ''}`}
+-                    key={game.id}
+-                    to={detailPath(game.id)}
+-                  >
+-                    <time className="journal-game__date" dateTime={game.startedAt}>
+-                      {shortDate(game.startedAt)}
+-                    </time>
+-                    <span className="journal-game__body">
+-                      <span className="journal-game__top">
+-                        <strong className="journal-game__opponent">{opponentName(game)}</strong>
+-                        <span className={`journal-game__result journal-game__result--${game.result}`}>
+-                          {ru.history[game.result]}
+-                        </span>
+-                      </span>
+-                      <span className="journal-game__meta">
+-                        {game.myColor === 'w' ? ru.room.white : ru.room.black} ·{' '}
+-                        {game.category ? ru.profile[game.category] : '—'} · {game.plies}{' '}
+-                        {ru.history.plies}
+-                        {game.isImported && (
+-                          <span className="journal-game__imported"> · {ru.history.importedNote}</span>
+-                        )}
+-                      </span>
+-                    </span>
+-                  </Link>
+-                ))}
+-              </div>
+-            </section>
+-          ))}
+-          {hasNextPage && (
+-            <button
+-              className="button button--ghost journal-more"
+-              type="button"
+-              disabled={isFetchingNextPage}
+-              onClick={() => setSearchParams(serializeListParams({ ...params, page: page + 1 }))}
+-            >
+-              {ru.history.showMore(data.pages[0]?.total ?? 0)}
+-            </button>
+-          )}
+-        </div>
+-      )}
++      <HistoryGames list={list} params={params} onPageChange={onPageChange} importRef={importRef} />
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/features/history/ui/HistoryPgnActions.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,84 @@
++import { type RefObject, useState } from 'react';
++
++import { exportAllPgn, type HistoryListParams } from '@/entities/history';
++import { useImportPgn } from '@/features/history/model/use-history';
++import { ru } from '@/shared/i18n';
++
++function download(text: string, name: string): void {
++  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
++  const anchor = document.createElement('a');
++  anchor.href = url;
++  anchor.download = name;
++  anchor.click();
++  URL.revokeObjectURL(url);
++}
++
++type ExportProps = {
++  params: HistoryListParams;
++  onError: (message: string) => void;
++};
++
++export function PgnExportButton({ params, onError }: ExportProps) {
++  return (
++    <button
++      className="button button--ghost button--small"
++      type="button"
++      onClick={() =>
++        exportAllPgn(params)
++          .then((text) => download(text, 'games.pgn'))
++          .catch(() => onError(ru.common.unknownError))
++      }
++    >
++      {ru.history.exportAll}
++    </button>
++  );
++}
++
++type ImportProps = {
++  importRef: RefObject<HTMLDetailsElement | null>;
++};
++
++export function HistoryImport({ importRef }: ImportProps) {
++  const [pgn, setPgn] = useState('');
++  const importing = useImportPgn();
++
++  return (
++    <details className="journal-import" ref={importRef}>
++      <summary className="journal-import__toggle">{ru.history.importTitle}</summary>
++      <div className="journal-import__body">
++        <textarea
++          className="field__input journal-import__text"
++          value={pgn}
++          onChange={(event) => setPgn(event.target.value)}
++          placeholder={ru.history.importHint}
++          rows={4}
++        />
++        <input
++          className="field__input"
++          type="file"
++          accept=".pgn,.txt,text/plain"
++          onChange={(event) => {
++            const file = event.target.files?.[0];
++            if (file) void file.text().then(setPgn);
++          }}
++        />
++        <button
++          className="button button--small"
++          type="button"
++          disabled={importing.isPending || !pgn.trim()}
++          onClick={() => importing.mutate(pgn.trim(), { onSuccess: () => setPgn('') })}
++        >
++          {ru.history.import}
++        </button>
++        {importing.data && (
++          <p className="alert alert--success" role="status">
++            {ru.history.importedCount}: {importing.data.imported}
++            {importing.data.errors.length > 0 &&
++              ` · ${importing.data.errors.map((issue) => `${issue.game}${issue.move ? `:${issue.move}` : ''}`).join(', ')}`}
++          </p>
++        )}
++        {importing.error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
++      </div>
++    </details>
++  );
++}
+```
+
 ## 2026-12-09 — Фаза 1: AbortSignal, queryKeys и data-mode
 
 GET-функции entities принимают `signal?: AbortSignal`, query-хуки передают `signal` из TanStack Query. Ключи кэша вынесены в фабрики `entities/<entity>/model/query-keys.ts` и экспортированы через баррели; инвалидация друзей/админки/профиля/уведомлений/истории теперь использует префиксы фабрик (у старого кода инвалидация друзей не совпадала с ключами). Удалён последний `data-mode` с публичного профиля.

@@ -9,7 +9,7 @@ type Props = {
   onInvite: (target: { id: string; username: string }) => void;
 };
 
-export function SearchPanel({ onClose, onInvite }: Props) {
+export function FriendSearch({ onClose, onInvite }: Props) {
   const [query, setQuery] = useState('');
   const { data: user } = useSession();
   const search = useFriendSearch(query);
