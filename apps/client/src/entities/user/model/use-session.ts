@@ -1,12 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { fetchSession } from '@/entities/user/api/auth';
-
-export const sessionKey = ['session'] as const;
+import { sessionKeys } from '@/entities/user/model/query-keys';
 
 export function useSession() {
   return useQuery({
-    queryKey: sessionKey,
+    queryKey: sessionKeys.session,
     queryFn: fetchSession,
     retry: false,
     staleTime: 5 * 60 * 1000,

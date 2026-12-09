@@ -5,31 +5,32 @@ import {
   getCountries,
   getMyProfile,
   getPublicProfile,
+  profileKeys,
   updateProfile,
 } from '@/entities/profile';
 import { clearSessionCache, deleteAccount } from '@/entities/user';
 
 export function useMyProfile() {
-  return useQuery({ queryKey: ['profile', 'me'], queryFn: getMyProfile });
+  return useQuery({ queryKey: profileKeys.me, queryFn: ({ signal }) => getMyProfile(signal) });
 }
 
 export function usePublicProfile(id: string) {
   return useQuery({
-    queryKey: ['profile', id],
-    queryFn: () => getPublicProfile(id),
+    queryKey: profileKeys.byId(id),
+    queryFn: ({ signal }) => getPublicProfile(id, signal),
     enabled: Boolean(id),
   });
 }
 
 export function useCountries() {
-  return useQuery({ queryKey: ['countries'], queryFn: getCountries });
+  return useQuery({ queryKey: profileKeys.countries, queryFn: ({ signal }) => getCountries(signal) });
 }
 
 export function useUpdateProfile() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: updateProfile,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['profile'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: profileKeys.all }),
   });
 }
 

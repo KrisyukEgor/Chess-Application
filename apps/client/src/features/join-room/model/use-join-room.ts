@@ -8,7 +8,7 @@ export function useJoinRoom() {
   const navigate = useNavigate();
 
   return useMutation({
-    mutationFn: getRoomByCode,
+    mutationFn: (code: string) => getRoomByCode(code),
     onSuccess: (room) => {
       queryClient.setQueryData(roomKey(room.id), room);
       void navigate(`/room/${room.id}`);

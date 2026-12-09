@@ -2,6 +2,7 @@ import type { AdminSettingsDto } from '@chess/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
+  adminKeys,
   type AdminListParams,
   type AdminStatsParams,
   blockUser,
@@ -15,26 +16,25 @@ import {
 } from '@/entities/admin';
 
 export function useAdminUsers(params: AdminListParams) {
-  return useQuery({ queryKey: ['admin-users', params], queryFn: () => listAdminUsers(params) });
+  return useQuery({ queryKey: adminKeys.users(params), queryFn: ({ signal }) => listAdminUsers(params, signal) });
 }
 
 export function useAudit() {
-  return useQuery({ queryKey: ['admin-audit'], queryFn: () => getAudit() });
+  return useQuery({ queryKey: adminKeys.audit, queryFn: ({ signal }) => getAudit(1, signal) });
 }
 
 export function useSettings() {
-  return useQuery({ queryKey: ['admin-settings'], queryFn: getSettings });
+  return useQuery({ queryKey: adminKeys.settings, queryFn: ({ signal }) => getSettings(signal) });
 }
 
 export function useAdminStats(params: AdminStatsParams = { days: 7 }) {
-  return useQuery({ queryKey: ['admin-stats', params], queryFn: () => getAdminStats(params) });
+  return useQuery({ queryKey: adminKeys.stats(params), queryFn: ({ signal }) => getAdminStats(params, signal) });
 }
 
 export function useAdminActions() {
   const queryClient = useQueryClient();
   const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-    queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
+    queryClient.invalidateQueries({ queryKey: adminKeys.all });
   };
   return {
     block: useMutation({
@@ -51,7 +51,7 @@ export function useAdminActions() {
     }),
     settings: useMutation({
       mutationFn: updateSettings,
-      onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-settings'] }),
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: adminKeys.settings }),
     }),
   };
 }

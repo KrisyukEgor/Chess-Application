@@ -25,20 +25,26 @@ function query(params: HistoryListParams): string {
   return result ? `?${result}` : '';
 }
 
-export function getHistory(params: HistoryListParams = {}): Promise<GameHistoryPageDto> {
-  return apiRequest<GameHistoryPageDto>(`/games${query(params)}`);
+export function getHistory(
+  params: HistoryListParams = {},
+  signal?: AbortSignal,
+): Promise<GameHistoryPageDto> {
+  return apiRequest<GameHistoryPageDto>(`/games${query(params)}`, { signal });
 }
 
-export function getGameHistory(id: string): Promise<GameHistoryDetailDto> {
-  return apiRequest<GameHistoryDetailDto>(`/games/${id}`);
+export function getGameHistory(id: string, signal?: AbortSignal): Promise<GameHistoryDetailDto> {
+  return apiRequest<GameHistoryDetailDto>(`/games/${id}`, { signal });
 }
 
 export function exportPgn(id: string): Promise<string> {
   return apiRequestText(`/games/${id}/pgn`);
 }
 
-export function exportAllPgn(params: HistoryListParams = {}): Promise<string> {
-  return apiRequestText(`/games/export${query(params)}`);
+export function exportAllPgn(
+  params: HistoryListParams = {},
+  signal?: AbortSignal,
+): Promise<string> {
+  return apiRequestText(`/games/export${query(params)}`, { signal });
 }
 
 export function importPgn(pgn: string): Promise<GameImportResultDto> {

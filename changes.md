@@ -1,5 +1,845 @@
 # Changes
 
+## 2026-12-09 — Фаза 1: AbortSignal, queryKeys и data-mode
+
+GET-функции entities принимают `signal?: AbortSignal`, query-хуки передают `signal` из TanStack Query. Ключи кэша вынесены в фабрики `entities/<entity>/model/query-keys.ts` и экспортированы через баррели; инвалидация друзей/админки/профиля/уведомлений/истории теперь использует префиксы фабрик (у старого кода инвалидация друзей не совпадала с ключами). Удалён последний `data-mode` с публичного профиля.
+
+Проверки: клиент 23/23, typecheck, сборка (чанк 406 kB), lint. `grep data-mode` и `grep 'queryKey: ['` по `apps/client/src` — пусто.
+
+### `apps/client/src/entities/admin/api/admin.ts` — изменён
+
+```diff
+@@ -22,8 +22,11 @@ function query(params: AdminListParams): string {
+   return result ? `?${result}` : '';
+ }
+ 
+-export function listAdminUsers(params: AdminListParams = {}): Promise<AdminUserPageDto> {
+-  return apiRequest<AdminUserPageDto>(`/admin/users${query(params)}`);
++export function listAdminUsers(
++  params: AdminListParams = {},
++  signal?: AbortSignal,
++): Promise<AdminUserPageDto> {
++  return apiRequest<AdminUserPageDto>(`/admin/users${query(params)}`, { signal });
+ }
+ 
+ export function blockUser(id: string, reason: string): Promise<void> {
+@@ -47,12 +50,12 @@ export function forceLogout(id: string, reason: string): Promise<void> {
+   });
+ }
+ 
+-export function getAudit(page = 1): Promise<AuditLogDto[]> {
+-  return apiRequest<AuditLogDto[]>(`/admin/audit?page=${page}`);
++export function getAudit(page = 1, signal?: AbortSignal): Promise<AuditLogDto[]> {
++  return apiRequest<AuditLogDto[]>(`/admin/audit?page=${page}`, { signal });
+ }
+ 
+-export function getSettings(): Promise<AdminSettingsDto> {
+-  return apiRequest<AdminSettingsDto>('/admin/settings');
++export function getSettings(signal?: AbortSignal): Promise<AdminSettingsDto> {
++  return apiRequest<AdminSettingsDto>('/admin/settings', { signal });
+ }
+ 
+ export function updateSettings(input: Partial<AdminSettingsDto>): Promise<AdminSettingsDto> {
+@@ -68,10 +71,13 @@ export interface AdminStatsParams {
+   to?: string;
+ }
+ 
+-export function getAdminStats(params: AdminStatsParams): Promise<AdminStatsDto> {
++export function getAdminStats(
++  params: AdminStatsParams,
++  signal?: AbortSignal,
++): Promise<AdminStatsDto> {
+   const search = new URLSearchParams();
+   if (params.days) search.set('days', String(params.days));
+   if (params.from) search.set('from', params.from);
+   if (params.to) search.set('to', params.to);
+-  return apiRequest<AdminStatsDto>(`/admin/stats?${search.toString()}`);
++  return apiRequest<AdminStatsDto>(`/admin/stats?${search.toString()}`, { signal });
+ }
+```
+
+### `apps/client/src/entities/admin/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
+ export * from './api/admin';
++export * from './model/query-keys';
+```
+
+### `apps/client/src/entities/admin/model/query-keys.ts` — новый файл
+
+```diff
+@@ -0,0 +1,9 @@
++import type { AdminListParams, AdminStatsParams } from '@/entities/admin/api/admin';
++
++export const adminKeys = {
++  all: ['admin'] as const,
++  users: (params: AdminListParams) => ['admin', 'users', params] as const,
++  audit: ['admin', 'audit'] as const,
++  settings: ['admin', 'settings'] as const,
++  stats: (params: AdminStatsParams) => ['admin', 'stats', params] as const,
++} as const;
+```
+
+### `apps/client/src/entities/friend/api/friends.ts` — изменён
+
+```diff
+@@ -7,16 +7,19 @@ import type {
+ 
+ import { apiRequest } from '@/shared/api';
+ 
+-export function searchFriends(query: string): Promise<FriendListDto> {
+-  return apiRequest<FriendListDto>(`/friends/search?q=${encodeURIComponent(query)}`);
++export function searchFriends(query: string, signal?: AbortSignal): Promise<FriendListDto> {
++  return apiRequest<FriendListDto>(`/friends/search?q=${encodeURIComponent(query)}`, { signal });
+ }
+ 
+-export function listFriends(): Promise<FriendListDto> {
+-  return apiRequest<FriendListDto>('/friends');
++export function listFriends(signal?: AbortSignal): Promise<FriendListDto> {
++  return apiRequest<FriendListDto>('/friends', { signal });
+ }
+ 
+-export function listRequests(direction: 'incoming' | 'outgoing'): Promise<FriendRequestDto[]> {
+-  return apiRequest<FriendRequestDto[]>(`/friends/requests?direction=${direction}`);
++export function listRequests(
++  direction: 'incoming' | 'outgoing',
++  signal?: AbortSignal,
++): Promise<FriendRequestDto[]> {
++  return apiRequest<FriendRequestDto[]>(`/friends/requests?direction=${direction}`, { signal });
+ }
+ 
+ export function sendFriendRequest(userId: string): Promise<FriendRequestDto> {
+@@ -42,8 +45,8 @@ export function unblockFriend(id: string): Promise<void> {
+   return apiRequest<void>(`/friends/${id}/block`, { method: 'DELETE' });
+ }
+ 
+-export function friendGames(id: string): Promise<GameHistoryItemDto[]> {
+-  return apiRequest<GameHistoryItemDto[]>(`/friends/${id}/games`);
++export function friendGames(id: string, signal?: AbortSignal): Promise<GameHistoryItemDto[]> {
++  return apiRequest<GameHistoryItemDto[]>(`/friends/${id}/games`, { signal });
+ }
+ 
+ export interface CreateInvitationInput {
+@@ -63,9 +66,11 @@ export function createInvitation(
+ 
+ export function listInvitations(
+   direction: 'incoming' | 'outgoing',
++  signal?: AbortSignal,
+ ): Promise<FriendInvitationDto[]> {
+   return apiRequest<FriendInvitationDto[]>(
+     `/friends/invitations?direction=${direction}`,
++    { signal },
+   );
+ }
+ 
+```
+
+### `apps/client/src/entities/friend/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
+ export * from './api/friends';
++export * from './model/query-keys';
+```
+
+### `apps/client/src/entities/friend/model/query-keys.ts` — новый файл
+
+```diff
+@@ -0,0 +1,8 @@
++export const friendKeys = {
++  all: ['friend'] as const,
++  list: ['friend', 'list'] as const,
++  requests: (direction: 'incoming' | 'outgoing') => ['friend', 'requests', direction] as const,
++  search: (query: string) => ['friend', 'search', query] as const,
++  games: (id: string) => ['friend', 'games', id] as const,
++  invitations: (direction: 'incoming' | 'outgoing') => ['friend', 'invitations', direction] as const,
++} as const;
+```
+
+### `apps/client/src/entities/game/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ export * from './model/board-view';
+ export * from './model/notation';
+ export * from './model/premove';
+-export { gameKey, useGame } from './model/use-game';
++export * from './model/query-keys';
++export { useGame } from './model/use-game';
+```
+
+### `apps/client/src/entities/game/model/query-keys.ts` — новый файл
+
+```diff
+@@ -0,0 +1,6 @@
++export const gameKeys = {
++  all: ['game'] as const,
++  detail: (id: string) => ['game', id] as const,
++} as const;
++
++export const gameKey = gameKeys.detail;
+```
+
+### `apps/client/src/entities/game/model/use-game.ts` — изменён
+
+```diff
+@@ -5,10 +5,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
+ import type { Socket } from 'socket.io-client';
+ 
+ import { createGameSocket } from '@/entities/game/api/socket';
++import { gameKeys } from '@/entities/game/model/query-keys';
+ import { RttTracker } from '@/entities/game/model/rtt';
+ 
+-export const gameKey = (id: string) => ['game', id] as const;
+-
+ export function useGame(gameId: string | undefined) {
+   const queryClient = useQueryClient();
+   const socketRef = useRef<Socket | null>(null);
+@@ -43,7 +42,7 @@ export function useGame(gameId: string | undefined) {
+       setState(next);
+       setConnected(true);
+       setError(null);
+-      queryClient.setQueryData(gameKey(gameId), next);
++      queryClient.setQueryData(gameKeys.detail(gameId), next);
+     };
+     const onError = (payload: GameErrorDto) => setError(payload.message);
+     const onException = (payload: { message?: string }) =>
+```
+
+### `apps/client/src/entities/history/api/history.ts` — изменён
+
+```diff
+@@ -25,20 +25,26 @@ function query(params: HistoryListParams): string {
+   return result ? `?${result}` : '';
+ }
+ 
+-export function getHistory(params: HistoryListParams = {}): Promise<GameHistoryPageDto> {
+-  return apiRequest<GameHistoryPageDto>(`/games${query(params)}`);
++export function getHistory(
++  params: HistoryListParams = {},
++  signal?: AbortSignal,
++): Promise<GameHistoryPageDto> {
++  return apiRequest<GameHistoryPageDto>(`/games${query(params)}`, { signal });
+ }
+ 
+-export function getGameHistory(id: string): Promise<GameHistoryDetailDto> {
+-  return apiRequest<GameHistoryDetailDto>(`/games/${id}`);
++export function getGameHistory(id: string, signal?: AbortSignal): Promise<GameHistoryDetailDto> {
++  return apiRequest<GameHistoryDetailDto>(`/games/${id}`, { signal });
+ }
+ 
+ export function exportPgn(id: string): Promise<string> {
+   return apiRequestText(`/games/${id}/pgn`);
+ }
+ 
+-export function exportAllPgn(params: HistoryListParams = {}): Promise<string> {
+-  return apiRequestText(`/games/export${query(params)}`);
++export function exportAllPgn(
++  params: HistoryListParams = {},
++  signal?: AbortSignal,
++): Promise<string> {
++  return apiRequestText(`/games/export${query(params)}`, { signal });
+ }
+ 
+ export function importPgn(pgn: string): Promise<GameImportResultDto> {
+```
+
+### `apps/client/src/entities/history/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
+ export * from './api/history';
++export * from './model/query-keys';
+```
+
+### `apps/client/src/entities/history/model/query-keys.ts` — новый файл
+
+```diff
+@@ -0,0 +1,11 @@
++import type { HistoryListParams } from '@/entities/history/api/history';
++
++export const historyKeys = {
++  all: ['history'] as const,
++  list: (params: HistoryListParams) => ['history', params] as const,
++  pages: (params: HistoryListParams) => ['history', params, 'pages'] as const,
++  detail: (id: string) => ['game-history', id] as const,
++} as const;
++
++export const historyKey = historyKeys.list;
++export const gameHistoryKey = historyKeys.detail;
+```
+
+### `apps/client/src/entities/notification/api/notifications.ts` — изменён
+
+```diff
+@@ -6,12 +6,15 @@ import type {
+ 
+ import { apiRequest } from '@/shared/api';
+ 
+-export function getNotifications(page = 1): Promise<NotificationPageDto> {
+-  return apiRequest<NotificationPageDto>(`/notifications?page=${page}`);
++export function getNotifications(
++  page = 1,
++  signal?: AbortSignal,
++): Promise<NotificationPageDto> {
++  return apiRequest<NotificationPageDto>(`/notifications?page=${page}`, { signal });
+ }
+ 
+-export function getUnreadCount(): Promise<{ count: number }> {
+-  return apiRequest<{ count: number }>('/notifications/unread-count');
++export function getUnreadCount(signal?: AbortSignal): Promise<{ count: number }> {
++  return apiRequest<{ count: number }>('/notifications/unread-count', { signal });
+ }
+ 
+ export function markRead(id: string): Promise<NotificationDto> {
+@@ -26,8 +29,8 @@ export function removeNotification(id: string): Promise<void> {
+   return apiRequest<void>(`/notifications/${id}`, { method: 'DELETE' });
+ }
+ 
+-export function getNotificationSettings(): Promise<NotificationSettingsDto> {
+-  return apiRequest<NotificationSettingsDto>('/notifications/settings');
++export function getNotificationSettings(signal?: AbortSignal): Promise<NotificationSettingsDto> {
++  return apiRequest<NotificationSettingsDto>('/notifications/settings', { signal });
+ }
+ 
+ export function updateNotificationSettings(
+```
+
+### `apps/client/src/entities/notification/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
+ export * from './api/notifications';
++export * from './model/query-keys';
+```
+
+### `apps/client/src/entities/notification/model/query-keys.ts` — новый файл
+
+```diff
+@@ -0,0 +1,6 @@
++export const notificationKeys = {
++  all: ['notifications'] as const,
++  list: (page: number) => ['notifications', page] as const,
++  unread: ['notifications', 'unread'] as const,
++  settings: ['notifications', 'settings'] as const,
++} as const;
+```
+
+### `apps/client/src/entities/profile/api/profile.ts` — изменён
+
+```diff
+@@ -2,12 +2,12 @@ import type { CountryDto, ProfileDto, UpdateProfileDto } from '@chess/shared';
+ 
+ import { apiRequest } from '@/shared/api';
+ 
+-export function getMyProfile(): Promise<ProfileDto> {
+-  return apiRequest<ProfileDto>('/profile/me');
++export function getMyProfile(signal?: AbortSignal): Promise<ProfileDto> {
++  return apiRequest<ProfileDto>('/profile/me', { signal });
+ }
+ 
+-export function getPublicProfile(id: string): Promise<ProfileDto> {
+-  return apiRequest<ProfileDto>(`/profiles/${id}`);
++export function getPublicProfile(id: string, signal?: AbortSignal): Promise<ProfileDto> {
++  return apiRequest<ProfileDto>(`/profiles/${id}`, { signal });
+ }
+ 
+ export function updateProfile(input: UpdateProfileDto): Promise<ProfileDto> {
+@@ -17,6 +17,6 @@ export function updateProfile(input: UpdateProfileDto): Promise<ProfileDto> {
+   });
+ }
+ 
+-export function getCountries(): Promise<CountryDto[]> {
+-  return apiRequest<CountryDto[]>('/countries');
++export function getCountries(signal?: AbortSignal): Promise<CountryDto[]> {
++  return apiRequest<CountryDto[]>('/countries', { signal });
+ }
+```
+
+### `apps/client/src/entities/profile/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
+ export * from './api/profile';
++export * from './model/query-keys';
+```
+
+### `apps/client/src/entities/profile/model/query-keys.ts` — новый файл
+
+```diff
+@@ -0,0 +1,6 @@
++export const profileKeys = {
++  all: ['profile'] as const,
++  me: ['profile', 'me'] as const,
++  byId: (id: string) => ['profile', id] as const,
++  countries: ['countries'] as const,
++} as const;
+```
+
+### `apps/client/src/entities/room/api/rooms.ts` — изменён
+
+```diff
+@@ -14,12 +14,12 @@ export function createRoom(dto: CreateRoomDto): Promise<RoomDto> {
+   });
+ }
+ 
+-export function getRoom(id: string): Promise<RoomDto> {
+-  return apiRequest<RoomDto>(`/rooms/${id}`);
++export function getRoom(id: string, signal?: AbortSignal): Promise<RoomDto> {
++  return apiRequest<RoomDto>(`/rooms/${id}`, { signal });
+ }
+ 
+-export function getRoomByCode(code: string): Promise<RoomDto> {
+-  return apiRequest<RoomDto>(`/rooms/code/${encodeURIComponent(code.trim())}`);
++export function getRoomByCode(code: string, signal?: AbortSignal): Promise<RoomDto> {
++  return apiRequest<RoomDto>(`/rooms/code/${encodeURIComponent(code.trim())}`, { signal });
+ }
+ 
+ export function joinRoom(id: string, role: RoomRole): Promise<JoinRoomResult> {
+```
+
+### `apps/client/src/entities/room/index.ts` — изменён
+
+```diff
+@@ -9,4 +9,5 @@ export {
+   leaveRoom,
+   requestRematch,
+ } from './api/rooms';
+-export { roomKey, useRoom } from './model/use-room';
++export * from './model/query-keys';
++export { useRoom } from './model/use-room';
+```
+
+### `apps/client/src/entities/room/model/query-keys.ts` — новый файл
+
+```diff
+@@ -0,0 +1,6 @@
++export const roomKeys = {
++  all: ['room'] as const,
++  detail: (id: string) => ['room', id] as const,
++} as const;
++
++export const roomKey = roomKeys.detail;
+```
+
+### `apps/client/src/entities/room/model/use-room.ts` — изменён
+
+```diff
+@@ -1,13 +1,12 @@
+ import { useQuery } from '@tanstack/react-query';
+ 
+ import { getRoom } from '@/entities/room/api/rooms';
+-
+-export const roomKey = (id: string) => ['room', id] as const;
++import { roomKeys } from '@/entities/room/model/query-keys';
+ 
+ export function useRoom(id: string | undefined) {
+   return useQuery({
+-    queryKey: roomKey(id ?? ''),
+-    queryFn: () => getRoom(id!),
++    queryKey: roomKeys.detail(id ?? ''),
++    queryFn: ({ signal }) => getRoom(id!, signal),
+     enabled: Boolean(id),
+     refetchInterval: (query) => (query.state.data?.status === 'waiting' ? 2000 : false),
+   });
+```
+
+### `apps/client/src/entities/user/api/sessions.ts` — изменён
+
+```diff
+@@ -2,8 +2,8 @@ import type { SessionsResponseDto } from '@chess/shared';
+ 
+ import { apiRequest } from '@/shared/api';
+ 
+-export async function fetchSessions(): Promise<SessionsResponseDto['sessions']> {
+-  const data = await apiRequest<SessionsResponseDto>('/auth/sessions');
++export async function fetchSessions(signal?: AbortSignal): Promise<SessionsResponseDto['sessions']> {
++  const data = await apiRequest<SessionsResponseDto>('/auth/sessions', { signal });
+   return data.sessions;
+ }
+ 
+```
+
+### `apps/client/src/entities/user/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ export * from './api/auth';
+ export * from './api/sessions';
++export * from './model/query-keys';
+ export * from './model/session-cache';
+ export * from './model/use-session';
+```
+
+### `apps/client/src/entities/user/model/query-keys.ts` — новый файл
+
+```diff
+@@ -0,0 +1,7 @@
++export const sessionKeys = {
++  session: ['session'] as const,
++  sessions: ['sessions'] as const,
++} as const;
++
++export const sessionKey = sessionKeys.session;
++export const sessionsKey = sessionKeys.sessions;
+```
+
+### `apps/client/src/entities/user/model/use-session.ts` — изменён
+
+```diff
+@@ -1,12 +1,11 @@
+ import { useQuery } from '@tanstack/react-query';
+ 
+ import { fetchSession } from '@/entities/user/api/auth';
+-
+-export const sessionKey = ['session'] as const;
++import { sessionKeys } from '@/entities/user/model/query-keys';
+ 
+ export function useSession() {
+   return useQuery({
+-    queryKey: sessionKey,
++    queryKey: sessionKeys.session,
+     queryFn: fetchSession,
+     retry: false,
+     staleTime: 5 * 60 * 1000,
+```
+
+### `apps/client/src/features/admin/model/use-admin.ts` — изменён
+
+```diff
+@@ -2,6 +2,7 @@ import type { AdminSettingsDto } from '@chess/shared';
+ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+ 
+ import {
++  adminKeys,
+   type AdminListParams,
+   type AdminStatsParams,
+   blockUser,
+@@ -15,26 +16,25 @@ import {
+ } from '@/entities/admin';
+ 
+ export function useAdminUsers(params: AdminListParams) {
+-  return useQuery({ queryKey: ['admin-users', params], queryFn: () => listAdminUsers(params) });
++  return useQuery({ queryKey: adminKeys.users(params), queryFn: ({ signal }) => listAdminUsers(params, signal) });
+ }
+ 
+ export function useAudit() {
+-  return useQuery({ queryKey: ['admin-audit'], queryFn: () => getAudit() });
++  return useQuery({ queryKey: adminKeys.audit, queryFn: ({ signal }) => getAudit(1, signal) });
+ }
+ 
+ export function useSettings() {
+-  return useQuery({ queryKey: ['admin-settings'], queryFn: getSettings });
++  return useQuery({ queryKey: adminKeys.settings, queryFn: ({ signal }) => getSettings(signal) });
+ }
+ 
+ export function useAdminStats(params: AdminStatsParams = { days: 7 }) {
+-  return useQuery({ queryKey: ['admin-stats', params], queryFn: () => getAdminStats(params) });
++  return useQuery({ queryKey: adminKeys.stats(params), queryFn: ({ signal }) => getAdminStats(params, signal) });
+ }
+ 
+ export function useAdminActions() {
+   const queryClient = useQueryClient();
+   const invalidate = () => {
+-    queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+-    queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
++    queryClient.invalidateQueries({ queryKey: adminKeys.all });
+   };
+   return {
+     block: useMutation({
+@@ -51,7 +51,7 @@ export function useAdminActions() {
+     }),
+     settings: useMutation({
+       mutationFn: updateSettings,
+-      onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-settings'] }),
++      onSuccess: () => queryClient.invalidateQueries({ queryKey: adminKeys.settings }),
+     }),
+   };
+ }
+```
+
+### `apps/client/src/features/friends/model/use-friends.ts` — изменён
+
+```diff
+@@ -7,6 +7,7 @@ import {
+   createInvitation,
+   type CreateInvitationInput,
+   friendGames,
++  friendKeys,
+   listFriends,
+   listInvitations,
+   listRequests,
+@@ -17,42 +18,42 @@ import {
+ } from '@/entities/friend';
+ 
+ export function useFriends() {
+-  return useQuery({ queryKey: ['friends'], queryFn: listFriends });
++  return useQuery({ queryKey: friendKeys.list, queryFn: ({ signal }) => listFriends(signal) });
+ }
+ 
+ export function useRequests(direction: 'incoming' | 'outgoing') {
+   return useQuery({
+-    queryKey: ['friend-requests', direction],
+-    queryFn: () => listRequests(direction),
++    queryKey: friendKeys.requests(direction),
++    queryFn: ({ signal }) => listRequests(direction, signal),
+   });
+ }
+ 
+ export function useFriendSearch(query: string) {
+   return useQuery({
+-    queryKey: ['friend-search', query],
+-    queryFn: () => searchFriends(query),
++    queryKey: friendKeys.search(query),
++    queryFn: ({ signal }) => searchFriends(query, signal),
+     enabled: query.length >= 2,
+   });
+ }
+ 
+ export function useFriendGames(id: string | null) {
+   return useQuery({
+-    queryKey: ['friend-games', id],
+-    queryFn: () => friendGames(id!),
++    queryKey: friendKeys.games(id ?? ''),
++    queryFn: ({ signal }) => friendGames(id!, signal),
+     enabled: Boolean(id),
+   });
+ }
+ 
+ export function useInvitations(direction: 'incoming' | 'outgoing') {
+   return useQuery({
+-    queryKey: ['friend-invitations', direction],
+-    queryFn: () => listInvitations(direction),
++    queryKey: friendKeys.invitations(direction),
++    queryFn: ({ signal }) => listInvitations(direction, signal),
+   });
+ }
+ 
+ export function useInvitationActions() {
+   const queryClient = useQueryClient();
+-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['friend'] });
++  const invalidate = () => queryClient.invalidateQueries({ queryKey: friendKeys.all });
+   return {
+     send: useMutation({ mutationFn: createInvitation, onSuccess: invalidate }),
+     answer: useMutation({
+@@ -72,7 +73,7 @@ export type { CreateInvitationInput };
+ 
+ export function useFriendActions() {
+   const queryClient = useQueryClient();
+-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['friend'] });
++  const invalidate = () => queryClient.invalidateQueries({ queryKey: friendKeys.all });
+   const invalidateRequests = invalidate;
+ 
+   return {
+```
+
+### `apps/client/src/features/history/model/use-history.ts` — изменён
+
+```diff
+@@ -3,24 +3,22 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
+ import {
+   getGameHistory,
+   getHistory,
++  historyKeys,
+   type HistoryListParams,
+   importPgn,
+ } from '@/entities/history';
+ 
+-export const historyKey = (params: HistoryListParams) => ['history', params] as const;
+-export const gameHistoryKey = (id: string) => ['game-history', id] as const;
+-
+ export function useHistory(params: HistoryListParams) {
+   return useQuery({
+-    queryKey: historyKey(params),
+-    queryFn: () => getHistory(params),
++    queryKey: historyKeys.list(params),
++    queryFn: ({ signal }) => getHistory(params, signal),
+   });
+ }
+ 
+ export function useHistoryPages(params: HistoryListParams) {
+   return useInfiniteQuery({
+-    queryKey: [...historyKey(params), 'pages'],
+-    queryFn: ({ pageParam }) => getHistory({ ...params, page: pageParam }),
++    queryKey: historyKeys.pages(params),
++    queryFn: ({ pageParam, signal }) => getHistory({ ...params, page: pageParam }, signal),
+     initialPageParam: 1,
+     getNextPageParam: (last) => (last.page < last.pages ? last.page + 1 : undefined),
+   });
+@@ -28,8 +26,8 @@ export function useHistoryPages(params: HistoryListParams) {
+ 
+ export function useGameHistory(id: string) {
+   return useQuery({
+-    queryKey: gameHistoryKey(id),
+-    queryFn: () => getGameHistory(id),
++    queryKey: historyKeys.detail(id),
++    queryFn: ({ signal }) => getGameHistory(id, signal),
+     enabled: Boolean(id),
+   });
+ }
+@@ -38,6 +36,6 @@ export function useImportPgn() {
+   const queryClient = useQueryClient();
+   return useMutation({
+     mutationFn: importPgn,
+-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['history'] }),
++    onSuccess: () => queryClient.invalidateQueries({ queryKey: historyKeys.all }),
+   });
+ }
+```
+
+### `apps/client/src/features/join-room/model/use-join-room.ts` — изменён
+
+```diff
+@@ -8,7 +8,7 @@ export function useJoinRoom() {
+   const navigate = useNavigate();
+ 
+   return useMutation({
+-    mutationFn: getRoomByCode,
++    mutationFn: (code: string) => getRoomByCode(code),
+     onSuccess: (room) => {
+       queryClient.setQueryData(roomKey(room.id), room);
+       void navigate(`/room/${room.id}`);
+```
+
+### `apps/client/src/features/notifications/model/use-notifications.ts` — изменён
+
+```diff
+@@ -6,6 +6,7 @@ import {
+   getUnreadCount,
+   markAllRead,
+   markRead,
++  notificationKeys,
+   removeNotification,
+   updateNotificationSettings,
+ } from '@/entities/notification';
+@@ -14,30 +15,30 @@ const REFRESH_MS = 15_000;
+ 
+ export function useNotifications(page = 1) {
+   return useQuery({
+-    queryKey: ['notifications', page],
+-    queryFn: () => getNotifications(page),
++    queryKey: notificationKeys.list(page),
++    queryFn: ({ signal }) => getNotifications(page, signal),
+     refetchInterval: REFRESH_MS,
+   });
+ }
+ 
+ export function useUnreadCount() {
+   return useQuery({
+-    queryKey: ['notifications', 'unread'],
+-    queryFn: getUnreadCount,
++    queryKey: notificationKeys.unread,
++    queryFn: ({ signal }) => getUnreadCount(signal),
+     refetchInterval: REFRESH_MS,
+   });
+ }
+ 
+ export function useNotificationSettings() {
+   return useQuery({
+-    queryKey: ['notifications', 'settings'],
+-    queryFn: getNotificationSettings,
++    queryKey: notificationKeys.settings,
++    queryFn: ({ signal }) => getNotificationSettings(signal),
+   });
+ }
+ 
+ export function useNotificationActions() {
+   const queryClient = useQueryClient();
+-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['notifications'] });
++  const invalidate = () => queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+ 
+   return {
+     read: useMutation({ mutationFn: markRead, onSuccess: invalidate }),
+```
+
+### `apps/client/src/features/profile/model/use-profile.ts` — изменён
+
+```diff
+@@ -5,31 +5,32 @@ import {
+   getCountries,
+   getMyProfile,
+   getPublicProfile,
++  profileKeys,
+   updateProfile,
+ } from '@/entities/profile';
+ import { clearSessionCache, deleteAccount } from '@/entities/user';
+ 
+ export function useMyProfile() {
+-  return useQuery({ queryKey: ['profile', 'me'], queryFn: getMyProfile });
++  return useQuery({ queryKey: profileKeys.me, queryFn: ({ signal }) => getMyProfile(signal) });
+ }
+ 
+ export function usePublicProfile(id: string) {
+   return useQuery({
+-    queryKey: ['profile', id],
+-    queryFn: () => getPublicProfile(id),
++    queryKey: profileKeys.byId(id),
++    queryFn: ({ signal }) => getPublicProfile(id, signal),
+     enabled: Boolean(id),
+   });
+ }
+ 
+ export function useCountries() {
+-  return useQuery({ queryKey: ['countries'], queryFn: getCountries });
++  return useQuery({ queryKey: profileKeys.countries, queryFn: ({ signal }) => getCountries(signal) });
+ }
+ 
+ export function useUpdateProfile() {
+   const queryClient = useQueryClient();
+   return useMutation({
+     mutationFn: updateProfile,
+-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['profile'] }),
++    onSuccess: () => queryClient.invalidateQueries({ queryKey: profileKeys.all }),
+   });
+ }
+ 
+```
+
+### `apps/client/src/features/sessions/model/use-sessions.ts` — изменён
+
+```diff
+@@ -1,13 +1,11 @@
+ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+ 
+-import { fetchSessions, revokeSession } from '@/entities/user';
+-
+-export const sessionsKey = ['sessions'] as const;
++import { fetchSessions, revokeSession, sessionKeys } from '@/entities/user';
+ 
+ export function useSessions() {
+   return useQuery({
+-    queryKey: sessionsKey,
+-    queryFn: fetchSessions,
++    queryKey: sessionKeys.sessions,
++    queryFn: ({ signal }) => fetchSessions(signal),
+   });
+ }
+ 
+@@ -16,6 +14,6 @@ export function useRevokeSession() {
+ 
+   return useMutation({
+     mutationFn: revokeSession,
+-    onSettled: () => queryClient.invalidateQueries({ queryKey: sessionsKey }),
++    onSettled: () => queryClient.invalidateQueries({ queryKey: sessionKeys.sessions }),
+   });
+ }
+```
+
+### `apps/client/src/pages/profile-public/ui/PublicProfilePage.tsx` — изменён
+
+```diff
+@@ -6,7 +6,7 @@ import { ru } from '@/shared/i18n';
+ export function PublicProfilePage() {
+   const { id = '' } = useParams();
+   return (
+-    <div className="page page--wide profile-canvas" data-mode="sheet">
++    <div className="page page--wide profile-canvas">
+       <Link className="profile-back" to="/friends">
+         ← {ru.nav.friends}
+       </Link>
+```
+
 ## 2026-12-09 — Изоляция часов от доски (perf guard)
 
 Таймер 200 мс и расчёт оставшегося времени вынесены из `GameView` в отдельный компонент `Clock`; теперь тик ререндерит только часы, доска и панель ходов не перерисовываются. Логика привязки к `serverTime` и RTT сохранена. Поправлен порядок импортов в роутере.

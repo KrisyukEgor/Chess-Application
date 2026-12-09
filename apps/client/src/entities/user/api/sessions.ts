@@ -2,8 +2,8 @@ import type { SessionsResponseDto } from '@chess/shared';
 
 import { apiRequest } from '@/shared/api';
 
-export async function fetchSessions(): Promise<SessionsResponseDto['sessions']> {
-  const data = await apiRequest<SessionsResponseDto>('/auth/sessions');
+export async function fetchSessions(signal?: AbortSignal): Promise<SessionsResponseDto['sessions']> {
+  const data = await apiRequest<SessionsResponseDto>('/auth/sessions', { signal });
   return data.sessions;
 }
 

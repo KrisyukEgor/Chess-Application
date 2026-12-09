@@ -7,16 +7,19 @@ import type {
 
 import { apiRequest } from '@/shared/api';
 
-export function searchFriends(query: string): Promise<FriendListDto> {
-  return apiRequest<FriendListDto>(`/friends/search?q=${encodeURIComponent(query)}`);
+export function searchFriends(query: string, signal?: AbortSignal): Promise<FriendListDto> {
+  return apiRequest<FriendListDto>(`/friends/search?q=${encodeURIComponent(query)}`, { signal });
 }
 
-export function listFriends(): Promise<FriendListDto> {
-  return apiRequest<FriendListDto>('/friends');
+export function listFriends(signal?: AbortSignal): Promise<FriendListDto> {
+  return apiRequest<FriendListDto>('/friends', { signal });
 }
 
-export function listRequests(direction: 'incoming' | 'outgoing'): Promise<FriendRequestDto[]> {
-  return apiRequest<FriendRequestDto[]>(`/friends/requests?direction=${direction}`);
+export function listRequests(
+  direction: 'incoming' | 'outgoing',
+  signal?: AbortSignal,
+): Promise<FriendRequestDto[]> {
+  return apiRequest<FriendRequestDto[]>(`/friends/requests?direction=${direction}`, { signal });
 }
 
 export function sendFriendRequest(userId: string): Promise<FriendRequestDto> {
@@ -42,8 +45,8 @@ export function unblockFriend(id: string): Promise<void> {
   return apiRequest<void>(`/friends/${id}/block`, { method: 'DELETE' });
 }
 
-export function friendGames(id: string): Promise<GameHistoryItemDto[]> {
-  return apiRequest<GameHistoryItemDto[]>(`/friends/${id}/games`);
+export function friendGames(id: string, signal?: AbortSignal): Promise<GameHistoryItemDto[]> {
+  return apiRequest<GameHistoryItemDto[]>(`/friends/${id}/games`, { signal });
 }
 
 export interface CreateInvitationInput {
@@ -63,9 +66,11 @@ export function createInvitation(
 
 export function listInvitations(
   direction: 'incoming' | 'outgoing',
+  signal?: AbortSignal,
 ): Promise<FriendInvitationDto[]> {
   return apiRequest<FriendInvitationDto[]>(
     `/friends/invitations?direction=${direction}`,
+    { signal },
   );
 }
 

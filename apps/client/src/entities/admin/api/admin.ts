@@ -22,8 +22,11 @@ function query(params: AdminListParams): string {
   return result ? `?${result}` : '';
 }
 
-export function listAdminUsers(params: AdminListParams = {}): Promise<AdminUserPageDto> {
-  return apiRequest<AdminUserPageDto>(`/admin/users${query(params)}`);
+export function listAdminUsers(
+  params: AdminListParams = {},
+  signal?: AbortSignal,
+): Promise<AdminUserPageDto> {
+  return apiRequest<AdminUserPageDto>(`/admin/users${query(params)}`, { signal });
 }
 
 export function blockUser(id: string, reason: string): Promise<void> {
@@ -47,12 +50,12 @@ export function forceLogout(id: string, reason: string): Promise<void> {
   });
 }
 
-export function getAudit(page = 1): Promise<AuditLogDto[]> {
-  return apiRequest<AuditLogDto[]>(`/admin/audit?page=${page}`);
+export function getAudit(page = 1, signal?: AbortSignal): Promise<AuditLogDto[]> {
+  return apiRequest<AuditLogDto[]>(`/admin/audit?page=${page}`, { signal });
 }
 
-export function getSettings(): Promise<AdminSettingsDto> {
-  return apiRequest<AdminSettingsDto>('/admin/settings');
+export function getSettings(signal?: AbortSignal): Promise<AdminSettingsDto> {
+  return apiRequest<AdminSettingsDto>('/admin/settings', { signal });
 }
 
 export function updateSettings(input: Partial<AdminSettingsDto>): Promise<AdminSettingsDto> {
@@ -68,10 +71,13 @@ export interface AdminStatsParams {
   to?: string;
 }
 
-export function getAdminStats(params: AdminStatsParams): Promise<AdminStatsDto> {
+export function getAdminStats(
+  params: AdminStatsParams,
+  signal?: AbortSignal,
+): Promise<AdminStatsDto> {
   const search = new URLSearchParams();
   if (params.days) search.set('days', String(params.days));
   if (params.from) search.set('from', params.from);
   if (params.to) search.set('to', params.to);
-  return apiRequest<AdminStatsDto>(`/admin/stats?${search.toString()}`);
+  return apiRequest<AdminStatsDto>(`/admin/stats?${search.toString()}`, { signal });
 }

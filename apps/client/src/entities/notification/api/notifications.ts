@@ -6,12 +6,15 @@ import type {
 
 import { apiRequest } from '@/shared/api';
 
-export function getNotifications(page = 1): Promise<NotificationPageDto> {
-  return apiRequest<NotificationPageDto>(`/notifications?page=${page}`);
+export function getNotifications(
+  page = 1,
+  signal?: AbortSignal,
+): Promise<NotificationPageDto> {
+  return apiRequest<NotificationPageDto>(`/notifications?page=${page}`, { signal });
 }
 
-export function getUnreadCount(): Promise<{ count: number }> {
-  return apiRequest<{ count: number }>('/notifications/unread-count');
+export function getUnreadCount(signal?: AbortSignal): Promise<{ count: number }> {
+  return apiRequest<{ count: number }>('/notifications/unread-count', { signal });
 }
 
 export function markRead(id: string): Promise<NotificationDto> {
@@ -26,8 +29,8 @@ export function removeNotification(id: string): Promise<void> {
   return apiRequest<void>(`/notifications/${id}`, { method: 'DELETE' });
 }
 
-export function getNotificationSettings(): Promise<NotificationSettingsDto> {
-  return apiRequest<NotificationSettingsDto>('/notifications/settings');
+export function getNotificationSettings(signal?: AbortSignal): Promise<NotificationSettingsDto> {
+  return apiRequest<NotificationSettingsDto>('/notifications/settings', { signal });
 }
 
 export function updateNotificationSettings(

@@ -7,6 +7,7 @@ import {
   createInvitation,
   type CreateInvitationInput,
   friendGames,
+  friendKeys,
   listFriends,
   listInvitations,
   listRequests,
@@ -17,42 +18,42 @@ import {
 } from '@/entities/friend';
 
 export function useFriends() {
-  return useQuery({ queryKey: ['friends'], queryFn: listFriends });
+  return useQuery({ queryKey: friendKeys.list, queryFn: ({ signal }) => listFriends(signal) });
 }
 
 export function useRequests(direction: 'incoming' | 'outgoing') {
   return useQuery({
-    queryKey: ['friend-requests', direction],
-    queryFn: () => listRequests(direction),
+    queryKey: friendKeys.requests(direction),
+    queryFn: ({ signal }) => listRequests(direction, signal),
   });
 }
 
 export function useFriendSearch(query: string) {
   return useQuery({
-    queryKey: ['friend-search', query],
-    queryFn: () => searchFriends(query),
+    queryKey: friendKeys.search(query),
+    queryFn: ({ signal }) => searchFriends(query, signal),
     enabled: query.length >= 2,
   });
 }
 
 export function useFriendGames(id: string | null) {
   return useQuery({
-    queryKey: ['friend-games', id],
-    queryFn: () => friendGames(id!),
+    queryKey: friendKeys.games(id ?? ''),
+    queryFn: ({ signal }) => friendGames(id!, signal),
     enabled: Boolean(id),
   });
 }
 
 export function useInvitations(direction: 'incoming' | 'outgoing') {
   return useQuery({
-    queryKey: ['friend-invitations', direction],
-    queryFn: () => listInvitations(direction),
+    queryKey: friendKeys.invitations(direction),
+    queryFn: ({ signal }) => listInvitations(direction, signal),
   });
 }
 
 export function useInvitationActions() {
   const queryClient = useQueryClient();
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['friend'] });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: friendKeys.all });
   return {
     send: useMutation({ mutationFn: createInvitation, onSuccess: invalidate }),
     answer: useMutation({
@@ -72,7 +73,7 @@ export type { CreateInvitationInput };
 
 export function useFriendActions() {
   const queryClient = useQueryClient();
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['friend'] });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: friendKeys.all });
   const invalidateRequests = invalidate;
 
   return {

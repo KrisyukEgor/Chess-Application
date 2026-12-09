@@ -14,12 +14,12 @@ export function createRoom(dto: CreateRoomDto): Promise<RoomDto> {
   });
 }
 
-export function getRoom(id: string): Promise<RoomDto> {
-  return apiRequest<RoomDto>(`/rooms/${id}`);
+export function getRoom(id: string, signal?: AbortSignal): Promise<RoomDto> {
+  return apiRequest<RoomDto>(`/rooms/${id}`, { signal });
 }
 
-export function getRoomByCode(code: string): Promise<RoomDto> {
-  return apiRequest<RoomDto>(`/rooms/code/${encodeURIComponent(code.trim())}`);
+export function getRoomByCode(code: string, signal?: AbortSignal): Promise<RoomDto> {
+  return apiRequest<RoomDto>(`/rooms/code/${encodeURIComponent(code.trim())}`, { signal });
 }
 
 export function joinRoom(id: string, role: RoomRole): Promise<JoinRoomResult> {

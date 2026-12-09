@@ -5,9 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 
 import { createGameSocket } from '@/entities/game/api/socket';
+import { gameKeys } from '@/entities/game/model/query-keys';
 import { RttTracker } from '@/entities/game/model/rtt';
-
-export const gameKey = (id: string) => ['game', id] as const;
 
 export function useGame(gameId: string | undefined) {
   const queryClient = useQueryClient();
@@ -43,7 +42,7 @@ export function useGame(gameId: string | undefined) {
       setState(next);
       setConnected(true);
       setError(null);
-      queryClient.setQueryData(gameKey(gameId), next);
+      queryClient.setQueryData(gameKeys.detail(gameId), next);
     };
     const onError = (payload: GameErrorDto) => setError(payload.message);
     const onException = (payload: { message?: string }) =>

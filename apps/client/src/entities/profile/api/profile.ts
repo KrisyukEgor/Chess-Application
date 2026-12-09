@@ -2,12 +2,12 @@ import type { CountryDto, ProfileDto, UpdateProfileDto } from '@chess/shared';
 
 import { apiRequest } from '@/shared/api';
 
-export function getMyProfile(): Promise<ProfileDto> {
-  return apiRequest<ProfileDto>('/profile/me');
+export function getMyProfile(signal?: AbortSignal): Promise<ProfileDto> {
+  return apiRequest<ProfileDto>('/profile/me', { signal });
 }
 
-export function getPublicProfile(id: string): Promise<ProfileDto> {
-  return apiRequest<ProfileDto>(`/profiles/${id}`);
+export function getPublicProfile(id: string, signal?: AbortSignal): Promise<ProfileDto> {
+  return apiRequest<ProfileDto>(`/profiles/${id}`, { signal });
 }
 
 export function updateProfile(input: UpdateProfileDto): Promise<ProfileDto> {
@@ -17,6 +17,6 @@ export function updateProfile(input: UpdateProfileDto): Promise<ProfileDto> {
   });
 }
 
-export function getCountries(): Promise<CountryDto[]> {
-  return apiRequest<CountryDto[]>('/countries');
+export function getCountries(signal?: AbortSignal): Promise<CountryDto[]> {
+  return apiRequest<CountryDto[]>('/countries', { signal });
 }

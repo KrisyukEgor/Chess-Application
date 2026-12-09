@@ -3,24 +3,22 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   getGameHistory,
   getHistory,
+  historyKeys,
   type HistoryListParams,
   importPgn,
 } from '@/entities/history';
 
-export const historyKey = (params: HistoryListParams) => ['history', params] as const;
-export const gameHistoryKey = (id: string) => ['game-history', id] as const;
-
 export function useHistory(params: HistoryListParams) {
   return useQuery({
-    queryKey: historyKey(params),
-    queryFn: () => getHistory(params),
+    queryKey: historyKeys.list(params),
+    queryFn: ({ signal }) => getHistory(params, signal),
   });
 }
 
 export function useHistoryPages(params: HistoryListParams) {
   return useInfiniteQuery({
-    queryKey: [...historyKey(params), 'pages'],
-    queryFn: ({ pageParam }) => getHistory({ ...params, page: pageParam }),
+    queryKey: historyKeys.pages(params),
+    queryFn: ({ pageParam, signal }) => getHistory({ ...params, page: pageParam }, signal),
     initialPageParam: 1,
     getNextPageParam: (last) => (last.page < last.pages ? last.page + 1 : undefined),
   });
@@ -28,8 +26,8 @@ export function useHistoryPages(params: HistoryListParams) {
 
 export function useGameHistory(id: string) {
   return useQuery({
-    queryKey: gameHistoryKey(id),
-    queryFn: () => getGameHistory(id),
+    queryKey: historyKeys.detail(id),
+    queryFn: ({ signal }) => getGameHistory(id, signal),
     enabled: Boolean(id),
   });
 }
@@ -38,6 +36,6 @@ export function useImportPgn() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: importPgn,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['history'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: historyKeys.all }),
   });
 }

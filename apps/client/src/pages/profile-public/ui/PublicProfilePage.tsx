@@ -6,7 +6,7 @@ import { ru } from '@/shared/i18n';
 export function PublicProfilePage() {
   const { id = '' } = useParams();
   return (
-    <div className="page page--wide profile-canvas" data-mode="sheet">
+    <div className="page page--wide profile-canvas">
       <Link className="profile-back" to="/friends">
         ← {ru.nav.friends}
       </Link>
