@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, type ReactNode,Suspense } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 
 import { RequireSession } from '@/app/guards/RequireSession';

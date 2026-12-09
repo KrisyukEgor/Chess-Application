@@ -3,7 +3,6 @@ import { WS_EVENTS } from '@chess/shared';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  formatClock,
   formatMove,
   isLegalMove,
   kingSquare,
@@ -14,7 +13,6 @@ import {
   type Premove,
   premoveTargets,
   type PromotionPiece,
-  remainingMs,
 } from '@/entities/game';
 import { usePremove } from '@/features/game/model/use-premove';
 import { getLocale, ru } from '@/shared/i18n';
@@ -22,6 +20,7 @@ import { playSound, unlockSound } from '@/shared/lib/sound';
 import { Piece } from '@/shared/ui';
 
 import { Board } from './Board';
+import { Clock } from './Clock';
 
 type Promotion = { from: Square; to: Square; planned: boolean };
 
@@ -59,29 +58,11 @@ export function GameView({
   const [notation, setNotation] = useState<Notation>('san');
   const [confirmAction, setConfirmAction] = useState<'resign' | 'draw' | null>(null);
   const russian = getLocale() === 'ru';
-  const [now, setNow] = useState(() => Date.now());
   const soundRef = useRef({
     gameId: state.id,
     moveCount: state.moves.length,
     check: state.isCheck,
   });
-  const clockRef = useRef({
-    serverTime: state.serverTime,
-    localAt: Date.now(),
-    rttMs: getRttMs(),
-  });
-  if (clockRef.current.serverTime !== state.serverTime) {
-    clockRef.current = {
-      serverTime: state.serverTime,
-      localAt: Date.now(),
-      rttMs: getRttMs(),
-    };
-  }
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 200);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     if (!illegal) return;
@@ -244,37 +225,11 @@ export function GameView({
           : myColor === state.turn
             ? ru.game.statusYourTurn
             : ru.game.statusOpponentTurn;
-  const clockMs = (color: Color) => remainingMs(state, color, now, clockRef.current);
   const heldNeedsAction = drawByThem || takebackByThem || Boolean(confirmAction);
   const heldTone = heldNeedsAction ? 'active' : state.status === 'finished' ? 'done' : 'idle';
   const effectiveStatusTone = state.status === 'finished' ? 'done' : 'idle';
   const topColor: Color = myColor === 'b' ? 'w' : 'b';
   const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
-
-  const renderClock = (color: Color) => {
-    const time = clockMs(color);
-    const active =
-      state.turn === color &&
-      state.status === 'in_progress' &&
-      connected &&
-      !heldNeedsAction;
-    return (
-      <div
-        className={`clock clock--${color}${active ? ' clock--active' : ''}${
-          time !== undefined && time < 30_000 ? ' clock--low' : ''
-        }`}
-      >
-        <span className="clock__swatch" aria-hidden="true" />
-        <span className="clock__name">
-          {color === myColor ? ru.game.you : color === 'w' ? ru.room.white : ru.room.black}
-          {time !== undefined && time < 30_000 && (
-            <span className="clock__flag">{ru.game.lowTime}</span>
-          )}
-        </span>
-        <span className="clock__time">{formatClock(time)}</span>
-      </div>
-    );
-  };
 
   return (
     <>
@@ -301,7 +256,16 @@ export function GameView({
             )}
           </p>
 
-          <div className="board-clock board-clock--top">{renderClock(topColor)}</div>
+          <div className="board-clock board-clock--top">
+            <Clock
+              state={state}
+              color={topColor}
+              myColor={myColor}
+              connected={connected}
+              heldNeedsAction={heldNeedsAction}
+              getRttMs={getRttMs}
+            />
+          </div>
 
           <div className="board-stage">
             <Board
@@ -347,7 +311,16 @@ export function GameView({
             )}
           </div>
 
-          <div className="board-clock board-clock--bottom">{renderClock(bottomColor)}</div>
+          <div className="board-clock board-clock--bottom">
+            <Clock
+              state={state}
+              color={bottomColor}
+              myColor={myColor}
+              connected={connected}
+              heldNeedsAction={heldNeedsAction}
+              getRttMs={getRttMs}
+            />
+          </div>
 
           <div className="board-tools">
             <button

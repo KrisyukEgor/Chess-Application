@@ -1,50 +1,50 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-28T00:00:00.000Z",
+  "generatedAt": "2026-12-07T00:00:00.000Z",
   "title": "Design System: Chess Application",
   "extensions": {
     "colorMeta": {
       "primary": {
         "role": "primary",
-        "displayName": "Club Green",
-        "canonical": "#205b49",
-        "tonalRamp": ["#0d2b22", "#123b2f", "#194b3c", "#205b49", "#2e745e", "#4a8f78", "#8ab6a5", "#d6e8e0"]
+        "displayName": "Green Focus",
+        "canonical": "#3fa36c",
+        "tonalRamp": ["#0e2418", "#153a26", "#1f5638", "#3fa36c", "#62bd8b", "#8ad4a8", "#b9e7cb", "#e4f5ea"]
       },
       "accent": {
         "role": "secondary",
         "displayName": "Brass",
-        "canonical": "#a97b3c",
-        "tonalRamp": ["#3d2b13", "#573c1b", "#775524", "#a97b3c", "#c19555", "#d6ac75", "#e6cba4", "#f6e8d2"]
+        "canonical": "#d4a359",
+        "tonalRamp": ["#35290f", "#513c16", "#785924", "#d4a359", "#e0b87c", "#ecd0a3", "#f4e2c6", "#fbf3e5"]
       },
       "surface": {
         "role": "neutral",
-        "displayName": "Paper",
-        "canonical": "#fbf8f0",
-        "tonalRamp": ["#2c2d27", "#48483e", "#6d6b5d", "#9c9786", "#c9c1af", "#e3d9c4", "#f3ecdd", "#fbf8f0"]
+        "displayName": "Graphite",
+        "canonical": "#201e1a",
+        "tonalRamp": ["#0d0c0a", "#141310", "#1a1916", "#201e1a", "#2a2722", "#35312a", "#454037", "#5a554a"]
       },
       "board-dark": {
         "role": "neutral",
-        "displayName": "Baize",
-        "canonical": "#4c7b60",
-        "tonalRamp": ["#15251b", "#20392a", "#2d523c", "#4c7b60", "#67957a", "#8bb29b", "#b7d0bf", "#e0ebe2"]
+        "displayName": "Board Green",
+        "canonical": "#769656",
+        "tonalRamp": ["#243a1c", "#345229", "#456c36", "#769656", "#8fae6e", "#a9c68c", "#c9dcb3", "#e5efd9"]
       },
       "danger": {
         "role": "error",
-        "displayName": "Red Chalk",
-        "canonical": "#a13a2f",
-        "tonalRamp": ["#3a1411", "#5a1e19", "#7d2b23", "#a13a2f", "#bd574b", "#d48276", "#e9b5ad", "#f8ded9"]
+        "displayName": "Coral",
+        "canonical": "#e06c5f",
+        "tonalRamp": ["#3a1715", "#5a2320", "#85362f", "#e06c5f", "#ea8c82", "#f2b0a8", "#f8d0cb", "#fde9e6"]
       }
     },
     "typographyMeta": {
       "body": { "displayName": "Body", "purpose": "Forms, labels, prose and move list." },
-      "clock": { "displayName": "Clock", "purpose": "Timers and room codes; tabular numerals." }
+      "clock": { "displayName": "Clock", "purpose": "Timers, room codes and move numbers; tabular numerals." }
     },
     "shadows": [
-      { "name": "card", "value": "0 14px 30px rgba(52, 41, 23, 0.16)", "purpose": "Room card and auth card ambient depth." },
-      { "name": "card-dark", "value": "0 14px 32px rgba(0, 0, 0, 0.4)", "purpose": "Same role in the dark theme." }
+      { "name": "card", "value": "0 12px 28px rgba(0, 0, 0, 0.35)", "purpose": "Dark-theme card depth." },
+      { "name": "card-light", "value": "0 10px 24px rgba(18, 18, 16, 0.08)", "purpose": "Light-theme card depth." }
     ],
     "motion": [
-      { "name": "deal", "value": "transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1)", "purpose": "The single authored moment: room card becomes the game panel." }
+      { "name": "deal", "value": "transform 220ms ease-out", "purpose": "The single authored moment: room card becomes the game panel." }
     ],
     "breakpoints": [
       { "name": "board-stack", "value": "900px" },
@@ -57,9 +57,9 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Main action: create room, accept draw, make the decisive choice.",
+      "description": "Main action: play, create room, sign in.",
       "html": "<button class=\"ds-btn-primary\">Создать комнату</button>",
-      "css": ".ds-btn-primary { background: var(--primary, #205b49); color: var(--primary-text, #f8f4e8); padding: 11px 16px; border: 1px solid var(--primary, #205b49); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-primary:hover { filter: brightness(1.08); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.55; cursor: default; }"
+      "css": ".ds-btn-primary { background: var(--primary, #3fa36c); color: var(--primary-text, #0d1611); padding: 11px 16px; border: 1px solid var(--primary, #3fa36c); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-primary:hover { filter: brightness(1.08); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.55; cursor: default; }"
     },
     {
       "name": "Ghost Button",
@@ -67,22 +67,22 @@
       "refersTo": "button-ghost",
       "description": "Secondary action that never competes with the primary one.",
       "html": "<button class=\"ds-btn-ghost\">Отклонить</button>",
-      "css": ".ds-btn-ghost { background: transparent; color: var(--text, #232920); padding: 11px 16px; border: 1px solid var(--border, #cfc3ab); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-ghost:hover { filter: brightness(1.08); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; }"
+      "css": ".ds-btn-ghost { background: transparent; color: var(--text, #f0efea); padding: 11px 16px; border: 1px solid var(--border, rgba(255, 255, 255, 0.09)); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-ghost:hover { filter: brightness(1.08); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: 2px; }"
     },
     {
       "name": "Danger Button",
       "kind": "button",
       "refersTo": "button-danger",
-      "description": "Resignation and other irreversible actions.",
+      "description": "Resignation, block and other irreversible actions.",
       "html": "<button class=\"ds-btn-danger\">Сдаться</button>",
-      "css": ".ds-btn-danger { background: var(--danger, #a13a2f); color: var(--surface, #fbf8f0); padding: 11px 16px; border: 1px solid var(--danger, #a13a2f); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-danger:hover { filter: brightness(1.08); } .ds-btn-danger:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; }"
+      "css": ".ds-btn-danger { background: var(--danger, #e06c5f); color: var(--surface, #201e1a); padding: 11px 16px; border: 1px solid var(--danger, #e06c5f); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-danger:hover { filter: brightness(1.08); } .ds-btn-danger:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: 2px; }"
     },
     {
       "name": "Text Field",
       "kind": "input",
-      "description": "Paper field with a brass focus ring and red error state.",
+      "description": "Neutral field with an accent focus ring and danger error state.",
       "html": "<label class=\"ds-field\"><span>Код комнаты</span><input class=\"ds-field__input\" type=\"text\" /></label>",
-      "css": ".ds-field { display: grid; gap: 6px; font-size: 0.875rem; color: var(--muted, #626954); } .ds-field__input { width: 100%; padding: 10px 12px; font: 1rem/1.5 inherit; color: var(--text, #232920); background: var(--surface, #fbf8f0); border: 1px solid var(--border, #cfc3ab); border-radius: 10px; caret-color: var(--primary, #205b49); } .ds-field__input:hover { border-color: var(--accent, #a97b3c); } .ds-field__input:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 1px; } .ds-field__input:invalid { border-color: var(--danger, #a13a2f); }"
+      "css": ".ds-field { display: grid; gap: 6px; font-size: 0.875rem; color: var(--muted, #9c9a92); } .ds-field__input { width: 100%; padding: 10px 12px; font: 1rem/1.5 inherit; font-variant-numeric: tabular-nums; color: var(--text, #f0efea); background: var(--surface, #201e1a); border: 1px solid var(--border, rgba(255, 255, 255, 0.09)); border-radius: 10px; caret-color: var(--primary, #3fa36c); } .ds-field__input:hover { border-color: var(--accent, #d4a359); } .ds-field__input:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: 1px; } .ds-field__input:invalid { border-color: var(--danger, #e06c5f); }"
     },
     {
       "name": "Match Card",
@@ -90,15 +90,15 @@
       "refersTo": "card",
       "description": "The single surface that holds the room and then the game.",
       "html": "<section class=\"ds-match-card\"><h2>Комната</h2></section>",
-      "css": ".ds-match-card { display: grid; gap: 16px; padding: 24px; background: var(--surface, #fbf8f0); border: 1px solid var(--border, #cfc3ab); border-radius: 16px; box-shadow: 0 14px 30px rgba(52, 41, 23, 0.16); }"
+      "css": ".ds-match-card { display: grid; gap: 16px; padding: 24px; background: var(--surface, #201e1a); border: 1px solid var(--border, rgba(255, 255, 255, 0.09)); border-radius: 16px; box-shadow: var(--shadow, 0 12px 28px rgba(0, 0, 0, 0.35)); }"
     },
     {
       "name": "Board Square",
       "kind": "custom",
       "refersTo": "board",
-      "description": "Baize or paper square; brass marks selection and the last move.",
+      "description": "Board squares only; accent marks selection, target and last move.",
       "html": "<button class=\"ds-square ds-square--dark\"><span class=\"ds-piece\">♞</span></button>",
-      "css": ".ds-square { position: relative; display: grid; place-items: center; padding: 0; border: 0; aspect-ratio: 1; font: inherit; cursor: pointer; } .ds-square--light { background: var(--board-light, #e9ddc2); } .ds-square--dark { background: var(--board-dark, #4c7b60); } .ds-square--selected { box-shadow: inset 0 0 0 4px var(--accent, #a97b3c); } .ds-square--target::after { content: ''; width: 22%; aspect-ratio: 1; border-radius: 50%; background: var(--accent, #a97b3c); } .ds-square:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: -2px; } .ds-piece { font-family: 'Segoe UI Symbol', Georgia, serif; font-size: 46px; line-height: 1; }"
+      "css": ".ds-square { position: relative; display: grid; place-items: center; padding: 0; border: 0; aspect-ratio: 1; font: inherit; cursor: pointer; } .ds-square--light { background: var(--board-light, #eeeed2); } .ds-square--dark { background: var(--board-dark, #769656); } .ds-square--selected { box-shadow: inset 0 0 0 4px var(--accent, #d4a359); } .ds-square--target::after { content: ''; width: 22%; aspect-ratio: 1; border-radius: 50%; background: var(--accent, #d4a359); } .ds-square:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: -2px; } .ds-piece { font-family: 'Segoe UI Symbol', Georgia, serif; font-size: 46px; line-height: 1; }"
     },
     {
       "name": "Held Notice",
@@ -106,30 +106,31 @@
       "refersTo": "notice-held",
       "description": "An unanswered draw or takeback request stays visible until answered.",
       "html": "<p class=\"ds-notice-held\">Соперник предлагает ничью</p>",
-      "css": ".ds-notice-held { padding: 12px; font-size: 0.9rem; color: var(--text, #232920); background: var(--accent-soft, #f2e5c8); border: 1px solid var(--accent, #a97b3c); border-radius: 10px; }"
+      "css": ".ds-notice-held { padding: 12px; font-size: 0.9rem; color: var(--text, #f0efea); background: var(--accent-soft, rgba(212, 163, 89, 0.16)); border: 1px solid var(--accent, #d4a359); border-radius: 10px; }"
     }
   ],
   "narrative": {
-    "northStar": "Клубный стол",
-    "overview": "Интерфейс — не витрина и не спортивный терминал, а стол в шахматном клубе: тёплая бумага, зелёное сукно под фигурами, деревянная рамка и латунные метки. Комната и живая партия занимают одно и то же место.",
+    "northStar": "Тёмный минимализм (dark-first)",
+    "overview": "Тихая рабочая поверхность: тёмный фон и нейтральные карточки, доска с зелёными полями и точечные акценты на действиях и состояниях. Светлая тема включается через data-theme=\"light\", data-mode не используется.",
     "keyCharacteristics": [
-      "Сукно — только фон доски; интерфейс остаётся бумажным.",
-      "Латунь обозначает состояние и активный выбор.",
-      "Цифры времени и кода комнаты — табулярные."
+      "60% фон, 30% поверхности, 10% акценты — только в точках фокуса.",
+      "Акцент обозначает состояние и активный выбор, а не украшение.",
+      "Часы, коды и таблицы используют табулярные цифры."
     ],
     "rules": [
-      { "name": "The Suicide-Free Surface Rule", "body": "Текстура сукна и дерева не выходит за пределы доски.", "section": "colors" },
+      { "name": "The Board Boundary Rule", "body": "Цвета доски не выходят за пределы доски: интерфейс остаётся нейтральным.", "section": "colors" },
       { "name": "The Tabular Rule", "body": "Всё, что меняется во времени, использует табулярные цифры.", "section": "typography" }
     ],
     "dos": [
-      "Do держать сукно и дерево только на доске.",
-      "Do подсвечивать состояние латунью до ответа игрока.",
-      "Do показывать часы и код табулярными цифрами."
+      "Do держать акценты точечными и сохранять состояние до ответа игрока.",
+      "Do показывать часы, коды и таблицы табулярными цифрами.",
+      "Do брать значения из :root и DESIGN.md."
     ],
     "donts": [
       "Don't использовать градиентный текст, свечение и вложенные карточки.",
-      "Don't превращать текстуры доски в фон интерфейса.",
-      "Don't ставить серый текст на цветном фоне."
+      "Don't выносить цвета доски в фон интерфейса или добавлять декоративные анимации.",
+      "Don't хардкодить пользовательские строки и значения токенов.",
+      "Don't заводить data-mode."
     ],
     "notCanonized": "Шахматные фигуры — системные Unicode-глифы как содержимое доски, а не иконки интерфейса; это известный компромисс, а не правило для будущих экранов."
   }

@@ -1,0 +1,14 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "Chess DB",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "chess_db",
+      "Username": "chess",
+      "Password": "chess_password",
+      "SSLMode": "prefer"
+    }
+  }
+}

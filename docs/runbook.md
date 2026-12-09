@@ -6,7 +6,7 @@
 
 ```bash
 pnpm install
-docker compose up -d                 # postgres :5432 + mailpit (SMTP :1025, инбокс :8025)
+docker compose up -d                 # postgres :5432 + mailpit (:1025/:8025) + pgAdmin :5050
 ```
 
 `apps/server/.env` (или окружение процесса):
@@ -29,6 +29,13 @@ SMTP_SECURE=false
 письма видны в веб-инбоксе http://localhost:8025. Если `SMTP_HOST` пуст, используется
 `ConsoleMailer` и письма только печатаются в лог сервера; в обоих случаях копия
 остаётся в таблице `EmailOutbox`.
+
+pgAdmin доступен на http://localhost:5050. Логин/пароль по умолчанию —
+`admin@chess-app.dev` / `admin` (переопределяются переменными `PGADMIN_EMAIL` и
+`PGADMIN_PASSWORD`). Домен должен быть «обычным» — pgAdmin отклоняет `.local` и другие
+зарезервированные зоны при проверке адреса. Подключение к `postgres:5432` / `chess_db` предзадано через
+`docker/pgadmin/servers.json`; пароль БД в нём — значение по умолчанию из compose,
+если меняешь `POSTGRES_PASSWORD`, поправь и этот файл.
 
 ```bash
 pnpm prisma:generate                         # сгенерировать Prisma Client

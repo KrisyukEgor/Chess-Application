@@ -1,5 +1,843 @@
 # Changes
 
+## 2026-12-09 — Изоляция часов от доски (perf guard)
+
+Таймер 200 мс и расчёт оставшегося времени вынесены из `GameView` в отдельный компонент `Clock`; теперь тик ререндерит только часы, доска и панель ходов не перерисовываются. Логика привязки к `serverTime` и RTT сохранена. Поправлен порядок импортов в роутере.
+
+Проверки: клиент 23/23, typecheck, сборка (максимальный чанк 406 kB < 500 kB), lint — зелёные.
+
+### `apps/client/src/app/router.tsx` — изменён
+
+```diff
+@@ -1,4 +1,4 @@
+-import { lazy, Suspense, type ReactNode } from 'react';
++import { lazy, type ReactNode,Suspense } from 'react';
+ import { createBrowserRouter, Navigate } from 'react-router-dom';
+ 
+ import { RequireSession } from '@/app/guards/RequireSession';
+```
+
+### `apps/client/src/features/game/ui/Clock.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,60 @@
++import type { Color, GameStateDto } from '@chess/shared';
++import { useEffect, useRef, useState } from 'react';
++
++import { formatClock, remainingMs } from '@/entities/game';
++import { ru } from '@/shared/i18n';
++
++interface ClockProps {
++  state: GameStateDto;
++  color: Color;
++  myColor: Color | null;
++  connected: boolean;
++  heldNeedsAction: boolean;
++  getRttMs: () => number;
++}
++
++export function Clock({
++  state,
++  color,
++  myColor,
++  connected,
++  heldNeedsAction,
++  getRttMs,
++}: ClockProps) {
++  const [now, setNow] = useState(() => Date.now());
++  const anchor = useRef({
++    serverTime: state.serverTime,
++    localAt: Date.now(),
++    rttMs: getRttMs(),
++  });
++  if (anchor.current.serverTime !== state.serverTime) {
++    anchor.current = {
++      serverTime: state.serverTime,
++      localAt: Date.now(),
++      rttMs: getRttMs(),
++    };
++  }
++
++  useEffect(() => {
++    const timer = window.setInterval(() => setNow(Date.now()), 200);
++    return () => window.clearInterval(timer);
++  }, []);
++
++  const time = remainingMs(state, color, now, anchor.current);
++  const low = time !== undefined && time < 30_000;
++  const active =
++    state.turn === color && state.status === 'in_progress' && connected && !heldNeedsAction;
++
++  return (
++    <div
++      className={`clock clock--${color}${active ? ' clock--active' : ''}${low ? ' clock--low' : ''}`}
++    >
++      <span className="clock__swatch" aria-hidden="true" />
++      <span className="clock__name">
++        {color === myColor ? ru.game.you : color === 'w' ? ru.room.white : ru.room.black}
++        {low && <span className="clock__flag">{ru.game.lowTime}</span>}
++      </span>
++      <span className="clock__time">{formatClock(time)}</span>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -3,7 +3,6 @@ import { WS_EVENTS } from '@chess/shared';
+ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ 
+ import {
+-  formatClock,
+   formatMove,
+   isLegalMove,
+   kingSquare,
+@@ -14,7 +13,6 @@ import {
+   type Premove,
+   premoveTargets,
+   type PromotionPiece,
+-  remainingMs,
+ } from '@/entities/game';
+ import { usePremove } from '@/features/game/model/use-premove';
+ import { getLocale, ru } from '@/shared/i18n';
+@@ -22,6 +20,7 @@ import { playSound, unlockSound } from '@/shared/lib/sound';
+ import { Piece } from '@/shared/ui';
+ 
+ import { Board } from './Board';
++import { Clock } from './Clock';
+ 
+ type Promotion = { from: Square; to: Square; planned: boolean };
+ 
+@@ -59,29 +58,11 @@ export function GameView({
+   const [notation, setNotation] = useState<Notation>('san');
+   const [confirmAction, setConfirmAction] = useState<'resign' | 'draw' | null>(null);
+   const russian = getLocale() === 'ru';
+-  const [now, setNow] = useState(() => Date.now());
+   const soundRef = useRef({
+     gameId: state.id,
+     moveCount: state.moves.length,
+     check: state.isCheck,
+   });
+-  const clockRef = useRef({
+-    serverTime: state.serverTime,
+-    localAt: Date.now(),
+-    rttMs: getRttMs(),
+-  });
+-  if (clockRef.current.serverTime !== state.serverTime) {
+-    clockRef.current = {
+-      serverTime: state.serverTime,
+-      localAt: Date.now(),
+-      rttMs: getRttMs(),
+-    };
+-  }
+-
+-  useEffect(() => {
+-    const timer = window.setInterval(() => setNow(Date.now()), 200);
+-    return () => window.clearInterval(timer);
+-  }, []);
+ 
+   useEffect(() => {
+     if (!illegal) return;
+@@ -244,38 +225,12 @@ export function GameView({
+           : myColor === state.turn
+             ? ru.game.statusYourTurn
+             : ru.game.statusOpponentTurn;
+-  const clockMs = (color: Color) => remainingMs(state, color, now, clockRef.current);
+   const heldNeedsAction = drawByThem || takebackByThem || Boolean(confirmAction);
+   const heldTone = heldNeedsAction ? 'active' : state.status === 'finished' ? 'done' : 'idle';
+   const effectiveStatusTone = state.status === 'finished' ? 'done' : 'idle';
+   const topColor: Color = myColor === 'b' ? 'w' : 'b';
+   const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
+ 
+-  const renderClock = (color: Color) => {
+-    const time = clockMs(color);
+-    const active =
+-      state.turn === color &&
+-      state.status === 'in_progress' &&
+-      connected &&
+-      !heldNeedsAction;
+-    return (
+-      <div
+-        className={`clock clock--${color}${active ? ' clock--active' : ''}${
+-          time !== undefined && time < 30_000 ? ' clock--low' : ''
+-        }`}
+-      >
+-        <span className="clock__swatch" aria-hidden="true" />
+-        <span className="clock__name">
+-          {color === myColor ? ru.game.you : color === 'w' ? ru.room.white : ru.room.black}
+-          {time !== undefined && time < 30_000 && (
+-            <span className="clock__flag">{ru.game.lowTime}</span>
+-          )}
+-        </span>
+-        <span className="clock__time">{formatClock(time)}</span>
+-      </div>
+-    );
+-  };
+-
+   return (
+     <>
+       {error && (
+@@ -301,7 +256,16 @@ export function GameView({
+             )}
+           </p>
+ 
+-          <div className="board-clock board-clock--top">{renderClock(topColor)}</div>
++          <div className="board-clock board-clock--top">
++            <Clock
++              state={state}
++              color={topColor}
++              myColor={myColor}
++              connected={connected}
++              heldNeedsAction={heldNeedsAction}
++              getRttMs={getRttMs}
++            />
++          </div>
+ 
+           <div className="board-stage">
+             <Board
+@@ -347,7 +311,16 @@ export function GameView({
+             )}
+           </div>
+ 
+-          <div className="board-clock board-clock--bottom">{renderClock(bottomColor)}</div>
++          <div className="board-clock board-clock--bottom">
++            <Clock
++              state={state}
++              color={bottomColor}
++              myColor={myColor}
++              connected={connected}
++              heldNeedsAction={heldNeedsAction}
++              getRttMs={getRttMs}
++            />
++          </div>
+ 
+           <div className="board-tools">
+             <button
+```
+
+## 2026-12-07 — Синхронизация DESIGN.md и скиллов фронтенда
+
+`DESIGN.md` приведён к реальным токенам `apps/client/src/index.css`: dark-first (`--bg: #161512`), светлая тема через `data-theme="light"`, палитра 60-30-10, правило границы доски, табулярные цифры, CSS Modules, трек «Клубный стол» убран. Синхронизирован сайдкар `.impeccable/design.json` и surface brief.
+
+Скиллы frontend-fsd, react-component-craft, ui-system-and-a11y и frontend-perf-guard теперь ссылаются на `DESIGN.md` как источник дизайн-системы; дублирующие правила из `frontend-fsd` удалены.
+
+Проверки: `python3 -m json.tool .impeccable/design.json`, `impeccable context` показывает новые токены и North Star.
+
+### `.impeccable/design.json` — изменён
+
+```diff
+@@ -1,50 +1,50 @@
+ {
+   "schemaVersion": 2,
+-  "generatedAt": "2026-11-28T00:00:00.000Z",
++  "generatedAt": "2026-12-07T00:00:00.000Z",
+   "title": "Design System: Chess Application",
+   "extensions": {
+     "colorMeta": {
+       "primary": {
+         "role": "primary",
+-        "displayName": "Club Green",
+-        "canonical": "#205b49",
+-        "tonalRamp": ["#0d2b22", "#123b2f", "#194b3c", "#205b49", "#2e745e", "#4a8f78", "#8ab6a5", "#d6e8e0"]
++        "displayName": "Green Focus",
++        "canonical": "#3fa36c",
++        "tonalRamp": ["#0e2418", "#153a26", "#1f5638", "#3fa36c", "#62bd8b", "#8ad4a8", "#b9e7cb", "#e4f5ea"]
+       },
+       "accent": {
+         "role": "secondary",
+         "displayName": "Brass",
+-        "canonical": "#a97b3c",
+-        "tonalRamp": ["#3d2b13", "#573c1b", "#775524", "#a97b3c", "#c19555", "#d6ac75", "#e6cba4", "#f6e8d2"]
++        "canonical": "#d4a359",
++        "tonalRamp": ["#35290f", "#513c16", "#785924", "#d4a359", "#e0b87c", "#ecd0a3", "#f4e2c6", "#fbf3e5"]
+       },
+       "surface": {
+         "role": "neutral",
+-        "displayName": "Paper",
+-        "canonical": "#fbf8f0",
+-        "tonalRamp": ["#2c2d27", "#48483e", "#6d6b5d", "#9c9786", "#c9c1af", "#e3d9c4", "#f3ecdd", "#fbf8f0"]
++        "displayName": "Graphite",
++        "canonical": "#201e1a",
++        "tonalRamp": ["#0d0c0a", "#141310", "#1a1916", "#201e1a", "#2a2722", "#35312a", "#454037", "#5a554a"]
+       },
+       "board-dark": {
+         "role": "neutral",
+-        "displayName": "Baize",
+-        "canonical": "#4c7b60",
+-        "tonalRamp": ["#15251b", "#20392a", "#2d523c", "#4c7b60", "#67957a", "#8bb29b", "#b7d0bf", "#e0ebe2"]
++        "displayName": "Board Green",
++        "canonical": "#769656",
++        "tonalRamp": ["#243a1c", "#345229", "#456c36", "#769656", "#8fae6e", "#a9c68c", "#c9dcb3", "#e5efd9"]
+       },
+       "danger": {
+         "role": "error",
+-        "displayName": "Red Chalk",
+-        "canonical": "#a13a2f",
+-        "tonalRamp": ["#3a1411", "#5a1e19", "#7d2b23", "#a13a2f", "#bd574b", "#d48276", "#e9b5ad", "#f8ded9"]
++        "displayName": "Coral",
++        "canonical": "#e06c5f",
++        "tonalRamp": ["#3a1715", "#5a2320", "#85362f", "#e06c5f", "#ea8c82", "#f2b0a8", "#f8d0cb", "#fde9e6"]
+       }
+     },
+     "typographyMeta": {
+       "body": { "displayName": "Body", "purpose": "Forms, labels, prose and move list." },
+-      "clock": { "displayName": "Clock", "purpose": "Timers and room codes; tabular numerals." }
++      "clock": { "displayName": "Clock", "purpose": "Timers, room codes and move numbers; tabular numerals." }
+     },
+     "shadows": [
+-      { "name": "card", "value": "0 14px 30px rgba(52, 41, 23, 0.16)", "purpose": "Room card and auth card ambient depth." },
+-      { "name": "card-dark", "value": "0 14px 32px rgba(0, 0, 0, 0.4)", "purpose": "Same role in the dark theme." }
++      { "name": "card", "value": "0 12px 28px rgba(0, 0, 0, 0.35)", "purpose": "Dark-theme card depth." },
++      { "name": "card-light", "value": "0 10px 24px rgba(18, 18, 16, 0.08)", "purpose": "Light-theme card depth." }
+     ],
+     "motion": [
+-      { "name": "deal", "value": "transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1)", "purpose": "The single authored moment: room card becomes the game panel." }
++      { "name": "deal", "value": "transform 220ms ease-out", "purpose": "The single authored moment: room card becomes the game panel." }
+     ],
+     "breakpoints": [
+       { "name": "board-stack", "value": "900px" },
+@@ -57,9 +57,9 @@
+       "name": "Primary Button",
+       "kind": "button",
+       "refersTo": "button-primary",
+-      "description": "Main action: create room, accept draw, make the decisive choice.",
++      "description": "Main action: play, create room, sign in.",
+       "html": "<button class=\"ds-btn-primary\">Создать комнату</button>",
+-      "css": ".ds-btn-primary { background: var(--primary, #205b49); color: var(--primary-text, #f8f4e8); padding: 11px 16px; border: 1px solid var(--primary, #205b49); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-primary:hover { filter: brightness(1.08); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.55; cursor: default; }"
++      "css": ".ds-btn-primary { background: var(--primary, #3fa36c); color: var(--primary-text, #0d1611); padding: 11px 16px; border: 1px solid var(--primary, #3fa36c); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-primary:hover { filter: brightness(1.08); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.55; cursor: default; }"
+     },
+     {
+       "name": "Ghost Button",
+@@ -67,22 +67,22 @@
+       "refersTo": "button-ghost",
+       "description": "Secondary action that never competes with the primary one.",
+       "html": "<button class=\"ds-btn-ghost\">Отклонить</button>",
+-      "css": ".ds-btn-ghost { background: transparent; color: var(--text, #232920); padding: 11px 16px; border: 1px solid var(--border, #cfc3ab); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-ghost:hover { filter: brightness(1.08); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; }"
++      "css": ".ds-btn-ghost { background: transparent; color: var(--text, #f0efea); padding: 11px 16px; border: 1px solid var(--border, rgba(255, 255, 255, 0.09)); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-ghost:hover { filter: brightness(1.08); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: 2px; }"
+     },
+     {
+       "name": "Danger Button",
+       "kind": "button",
+       "refersTo": "button-danger",
+-      "description": "Resignation and other irreversible actions.",
++      "description": "Resignation, block and other irreversible actions.",
+       "html": "<button class=\"ds-btn-danger\">Сдаться</button>",
+-      "css": ".ds-btn-danger { background: var(--danger, #a13a2f); color: var(--surface, #fbf8f0); padding: 11px 16px; border: 1px solid var(--danger, #a13a2f); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-danger:hover { filter: brightness(1.08); } .ds-btn-danger:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 2px; }"
++      "css": ".ds-btn-danger { background: var(--danger, #e06c5f); color: var(--surface, #201e1a); padding: 11px 16px; border: 1px solid var(--danger, #e06c5f); border-radius: 10px; font: 600 1rem/1.5 inherit; cursor: pointer; } .ds-btn-danger:hover { filter: brightness(1.08); } .ds-btn-danger:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: 2px; }"
+     },
+     {
+       "name": "Text Field",
+       "kind": "input",
+-      "description": "Paper field with a brass focus ring and red error state.",
++      "description": "Neutral field with an accent focus ring and danger error state.",
+       "html": "<label class=\"ds-field\"><span>Код комнаты</span><input class=\"ds-field__input\" type=\"text\" /></label>",
+-      "css": ".ds-field { display: grid; gap: 6px; font-size: 0.875rem; color: var(--muted, #626954); } .ds-field__input { width: 100%; padding: 10px 12px; font: 1rem/1.5 inherit; color: var(--text, #232920); background: var(--surface, #fbf8f0); border: 1px solid var(--border, #cfc3ab); border-radius: 10px; caret-color: var(--primary, #205b49); } .ds-field__input:hover { border-color: var(--accent, #a97b3c); } .ds-field__input:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: 1px; } .ds-field__input:invalid { border-color: var(--danger, #a13a2f); }"
++      "css": ".ds-field { display: grid; gap: 6px; font-size: 0.875rem; color: var(--muted, #9c9a92); } .ds-field__input { width: 100%; padding: 10px 12px; font: 1rem/1.5 inherit; font-variant-numeric: tabular-nums; color: var(--text, #f0efea); background: var(--surface, #201e1a); border: 1px solid var(--border, rgba(255, 255, 255, 0.09)); border-radius: 10px; caret-color: var(--primary, #3fa36c); } .ds-field__input:hover { border-color: var(--accent, #d4a359); } .ds-field__input:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: 1px; } .ds-field__input:invalid { border-color: var(--danger, #e06c5f); }"
+     },
+     {
+       "name": "Match Card",
+@@ -90,15 +90,15 @@
+       "refersTo": "card",
+       "description": "The single surface that holds the room and then the game.",
+       "html": "<section class=\"ds-match-card\"><h2>Комната</h2></section>",
+-      "css": ".ds-match-card { display: grid; gap: 16px; padding: 24px; background: var(--surface, #fbf8f0); border: 1px solid var(--border, #cfc3ab); border-radius: 16px; box-shadow: 0 14px 30px rgba(52, 41, 23, 0.16); }"
++      "css": ".ds-match-card { display: grid; gap: 16px; padding: 24px; background: var(--surface, #201e1a); border: 1px solid var(--border, rgba(255, 255, 255, 0.09)); border-radius: 16px; box-shadow: var(--shadow, 0 12px 28px rgba(0, 0, 0, 0.35)); }"
+     },
+     {
+       "name": "Board Square",
+       "kind": "custom",
+       "refersTo": "board",
+-      "description": "Baize or paper square; brass marks selection and the last move.",
++      "description": "Board squares only; accent marks selection, target and last move.",
+       "html": "<button class=\"ds-square ds-square--dark\"><span class=\"ds-piece\">♞</span></button>",
+-      "css": ".ds-square { position: relative; display: grid; place-items: center; padding: 0; border: 0; aspect-ratio: 1; font: inherit; cursor: pointer; } .ds-square--light { background: var(--board-light, #e9ddc2); } .ds-square--dark { background: var(--board-dark, #4c7b60); } .ds-square--selected { box-shadow: inset 0 0 0 4px var(--accent, #a97b3c); } .ds-square--target::after { content: ''; width: 22%; aspect-ratio: 1; border-radius: 50%; background: var(--accent, #a97b3c); } .ds-square:focus-visible { outline: 2px solid var(--accent, #a97b3c); outline-offset: -2px; } .ds-piece { font-family: 'Segoe UI Symbol', Georgia, serif; font-size: 46px; line-height: 1; }"
++      "css": ".ds-square { position: relative; display: grid; place-items: center; padding: 0; border: 0; aspect-ratio: 1; font: inherit; cursor: pointer; } .ds-square--light { background: var(--board-light, #eeeed2); } .ds-square--dark { background: var(--board-dark, #769656); } .ds-square--selected { box-shadow: inset 0 0 0 4px var(--accent, #d4a359); } .ds-square--target::after { content: ''; width: 22%; aspect-ratio: 1; border-radius: 50%; background: var(--accent, #d4a359); } .ds-square:focus-visible { outline: 2px solid var(--accent, #d4a359); outline-offset: -2px; } .ds-piece { font-family: 'Segoe UI Symbol', Georgia, serif; font-size: 46px; line-height: 1; }"
+     },
+     {
+       "name": "Held Notice",
+@@ -106,30 +106,31 @@
+       "refersTo": "notice-held",
+       "description": "An unanswered draw or takeback request stays visible until answered.",
+       "html": "<p class=\"ds-notice-held\">Соперник предлагает ничью</p>",
+-      "css": ".ds-notice-held { padding: 12px; font-size: 0.9rem; color: var(--text, #232920); background: var(--accent-soft, #f2e5c8); border: 1px solid var(--accent, #a97b3c); border-radius: 10px; }"
++      "css": ".ds-notice-held { padding: 12px; font-size: 0.9rem; color: var(--text, #f0efea); background: var(--accent-soft, rgba(212, 163, 89, 0.16)); border: 1px solid var(--accent, #d4a359); border-radius: 10px; }"
+     }
+   ],
+   "narrative": {
+-    "northStar": "Клубный стол",
+-    "overview": "Интерфейс — не витрина и не спортивный терминал, а стол в шахматном клубе: тёплая бумага, зелёное сукно под фигурами, деревянная рамка и латунные метки. Комната и живая партия занимают одно и то же место.",
++    "northStar": "Тёмный минимализм (dark-first)",
++    "overview": "Тихая рабочая поверхность: тёмный фон и нейтральные карточки, доска с зелёными полями и точечные акценты на действиях и состояниях. Светлая тема включается через data-theme=\"light\", data-mode не используется.",
+     "keyCharacteristics": [
+-      "Сукно — только фон доски; интерфейс остаётся бумажным.",
+-      "Латунь обозначает состояние и активный выбор.",
+-      "Цифры времени и кода комнаты — табулярные."
++      "60% фон, 30% поверхности, 10% акценты — только в точках фокуса.",
++      "Акцент обозначает состояние и активный выбор, а не украшение.",
++      "Часы, коды и таблицы используют табулярные цифры."
+     ],
+     "rules": [
+-      { "name": "The Suicide-Free Surface Rule", "body": "Текстура сукна и дерева не выходит за пределы доски.", "section": "colors" },
++      { "name": "The Board Boundary Rule", "body": "Цвета доски не выходят за пределы доски: интерфейс остаётся нейтральным.", "section": "colors" },
+       { "name": "The Tabular Rule", "body": "Всё, что меняется во времени, использует табулярные цифры.", "section": "typography" }
+     ],
+     "dos": [
+-      "Do держать сукно и дерево только на доске.",
+-      "Do подсвечивать состояние латунью до ответа игрока.",
+-      "Do показывать часы и код табулярными цифрами."
++      "Do держать акценты точечными и сохранять состояние до ответа игрока.",
++      "Do показывать часы, коды и таблицы табулярными цифрами.",
++      "Do брать значения из :root и DESIGN.md."
+     ],
+     "donts": [
+       "Don't использовать градиентный текст, свечение и вложенные карточки.",
+-      "Don't превращать текстуры доски в фон интерфейса.",
+-      "Don't ставить серый текст на цветном фоне."
++      "Don't выносить цвета доски в фон интерфейса или добавлять декоративные анимации.",
++      "Don't хардкодить пользовательские строки и значения токенов.",
++      "Don't заводить data-mode."
+     ],
+     "notCanonized": "Шахматные фигуры — системные Unicode-глифы как содержимое доски, а не иконки интерфейса; это известный компромисс, а не правило для будущих экранов."
+   }
+```
+
+### `.opencode/skills/frontend-fsd/SKILL.md` — изменён
+
+```diff
+@@ -106,16 +106,12 @@ Access-токен слать в `Authorization`. Refresh остаётся cookie
+ 
+ ## Стили
+ 
+-Локальные стили новых слайсов и страниц — в `*.module.css` рядом с компонентом (`ui/<Name>.module.css`). Глобальные `:root`-токены, reset и базовые примитивы (`.button`, `.field__input`, `.alert`, `.badge`) остаются в `index.css`; старые глобальные классы переносим в модули только при переписывании компонента.
++Локальные стили новых слайсов и страниц — в `*.module.css` рядом с компонентом (`ui/<Name>.module.css`). Глобальные `:root`-токены, reset и базовые примитивы (`.button`, `.field__input`, `.alert`, `.badge`) остаются в `index.css`. Источник палитры и типографики — `DESIGN.md`; значения токенов в компонентах не дублируются. Старые глобальные классы переносим в модули только при переписывании компонента.
+ 
+ ## Чистота кода и UI/UX
+ 
+-- **Размер компонента**: если компонент превышает ~180–200 строк или содержит несколько независимых зон, дроби его на подкомпоненты (`ui/`) и хуки (`model/`) внутри того же слайса.
+-- **Единая дизайн-система**: все страницы используют общие `:root`-токены (`--bg`, `--surface`, `--border`, `--primary`) по правилу 60-30-10 и `tabular-nums` для часов, кодов и таблиц; `data-mode` не заводить.
+-- **Интерактивные паттерны**: выпадающие меню и поповеры закрываются по клику вне и `Escape` (`aria-expanded`), а панели подтверждения показываются только по тригеру.
+-- **Строгий i18n**: никаких захардкоженных пользовательских строк — все тексты, ошибки и плейсхолдеры берутся из `shared/i18n`.
+-- **Состояния данных**: каждый блок с запросом явно обрабатывает `loading`, `error` (с повтором) и `empty`.
+-- **Переиспользуемые UI-хуки**: общую логику (например, закрытие по клику вне и `Escape`) выносить в `shared/lib` (`useDismissable`), не дублировать в компонентах.
+-- **Разделение `ui/` и `model/`**: таймеры, эффекты и сложные формы выносить в `model/use-*.ts`, оставляя в `ui/` только рендер.
+-- **Фабрика `queryKeys`**: ключи TanStack Query хранить в одном месте в `entities/<entity>/model/`, а не строками по разным файлам.
+-- **Плоский JSX**: избегать вложенных тернарников в разметке — использовать ранние возвраты или короткие хелперы.
++Следуй `DESIGN.md` и трём соседним скиллам, не дублируя их правила здесь:
++
++- `react-component-craft` — декомпозиция, переиспользование, i18n, состояния `loading`/`error`/`empty`.
++- `ui-system-and-a11y` — 60-30-10, CSS Modules, `tabular-nums`, доступные меню и статусы.
++- `frontend-perf-guard` — чанки, изоляция таймеров, мемоизация, дебаунс.
+```
+
+### `.opencode/skills/frontend-perf-guard/SKILL.md` — изменён
+
+```diff
+@@ -8,6 +8,8 @@ description: >-
+ 
+ # Frontend Performance Guard
+ 
++Не меняй токены и компоненты из `DESIGN.md` ради скорости: оптимизация не должна ломать дизайн-систему.
++
+ 1. **Code Splitting**: новые страницы и тяжёлые модули в `app/router.tsx` подключаются через `React.lazy` + `Suspense`, чтобы стартовый JS-чанк не превышал 500 kB.
+ 2. **Изоляция частых обновлений**: тикающие таймеры (часы партии `200ms`) и анимации живут в отдельном компоненте, не вызывая ререндер доски (`Board`) или больших таблиц.
+ 3. **Мемоизация по делу**: тяжёлые повторяющиеся элементы (клетки доски, строки больших таблиц) оборачиваются в `React.memo` при наличии частых обновлений родителя.
+```
+
+### `.opencode/skills/react-component-craft/SKILL.md` — изменён
+
+```diff
+@@ -9,6 +9,8 @@ description: >-
+ 
+ # React Component Craft
+ 
++Источник дизайн-системы — `DESIGN.md`; стили и доступность — в `ui-system-and-a11y`, производительность — в `frontend-perf-guard`.
++
+ 1. **Декомпозиция до начала кода**: перед написанием компонента сразу проектируй дерево подкомпонентов (`ui/`) и хуков (`model/use-*.ts`). Каждая самостоятельная зона (шапка, фильтры, таблица/список, форма, модалка, таймер) выносится в отдельный небольшой файл (< 150–180 строк) с одной ответственностью.
+ 2. **Переиспользование существующего**: перед созданием любого UI-элемента, хелпера или хука сначала проверь `shared/ui`, `shared/lib` и `entities/*/ui` (через `graphify query` или поиск). Если паттерн нужен в двух и более местах (дропдаун, подтверждение, пагинация, формат даты, `URLSearchParams`, `useDismissable`) — сразу используй существующий или вынеси в `shared/`, не дублируй.
+ 3. **Плоский JSX**: никаких вложенных тернарников (`a ? b : c ? d : e`). Используй ранние возвраты и короткие хелперы.
+```
+
+### `.opencode/skills/ui-system-and-a11y/SKILL.md` — изменён
+
+```diff
+@@ -8,6 +8,8 @@ description: >-
+ 
+ # UI System & Accessibility
+ 
++Источник палитры, типографики и компонентов — `DESIGN.md`; hex-значения в компонентах не дублируются. Токены заданы в `:root`, тёмная тема по умолчанию, светлая — через `data-theme="light"`.
++
+ 1. **Палитра 60-30-10**: 60% фон (`--bg`), 30% поверхности (`--surface` / `--surface-alt` + `--border`), 10% акценты (`--primary`, `--accent`, семантика только точечно). `data-mode` не заводить.
+ 2. **CSS Modules**: локальные стили новых слайсов и страниц — в `*.module.css` рядом с компонентом; в `index.css` остаются только `:root`-токены, reset и базовые примитивы.
+ 3. **Типографика**: `font-variant-numeric: tabular-nums` обязателен для часов, кодов комнат, счётчиков и таблиц.
+```
+
+### `DESIGN.md` — изменён
+
+```diff
+@@ -1,37 +1,45 @@
+ ---
+ name: Chess Application
+-description: Тёплый «клубный стол» — сукно, дерево и латунь для комнат, партий и аутентификации.
++description: Тёмный минимализм (dark-first) с чистой светлой темой; токены едины, акценты — только в точках фокуса.
+ colors:
+-  bg: "#ece5d7"
+-  surface: "#fbf8f0"
+-  surface-alt: "#e3d9c4"
+-  text: "#232920"
+-  muted: "#626954"
+-  border: "#cfc3ab"
+-  primary: "#205b49"
+-  primary-text: "#f8f4e8"
+-  accent: "#a97b3c"
+-  accent-soft: "#f2e5c8"
+-  board-light: "#e9ddc2"
+-  board-dark: "#4c7b60"
+-  wood: "#8a603c"
+-  wood-dark: "#674329"
+-  danger: "#a13a2f"
+-  danger-bg: "#f6e2dd"
+-  success: "#2f6b4f"
+-  success-bg: "#e3efe2"
+-  bg-dark: "#151a17"
+-  surface-dark: "#202720"
+-  surface-alt-dark: "#2a332b"
+-  text-dark: "#ece9da"
+-  muted-dark: "#a9b0a0"
+-  border-dark: "#3d473d"
+-  primary-dark: "#5fa585"
+-  accent-dark: "#d1a45e"
+-  accent-soft-dark: "#3b3223"
+-  board-light-dark: "#cfc2a2"
+-  board-dark-dark: "#35614b"
+-  wood-dark-theme: "#7a5336"
++  dark:
++    bg: "#161512"
++    surface: "#201e1a"
++    surface-alt: "#2a2722"
++    text: "#f0efea"
++    muted: "#9c9a92"
++    border: "rgba(255, 255, 255, 0.09)"
++    primary: "#3fa36c"
++    primary-text: "#0d1611"
++    accent: "#d4a359"
++    accent-soft: "rgba(212, 163, 89, 0.16)"
++    danger: "#e06c5f"
++    danger-bg: "rgba(224, 108, 95, 0.14)"
++    success: "#4fc183"
++    success-bg: "rgba(79, 193, 131, 0.14)"
++    board-light: "#eeeed2"
++    board-dark: "#769656"
++    wood: "#302d27"
++    wood-dark: "#23201b"
++  light:
++    bg: "#f6f6f4"
++    surface: "#ffffff"
++    surface-alt: "#ecece8"
++    text: "#1a1a18"
++    muted: "#666660"
++    border: "#e2e2dc"
++    primary: "#2e8b57"
++    primary-text: "#ffffff"
++    accent: "#b88435"
++    accent-soft: "#f5ebd8"
++    danger: "#c0392b"
++    danger-bg: "#fdecea"
++    success: "#247a4b"
++    success-bg: "#e7f5ed"
++    board-light: "#eeeed2"
++    board-dark: "#769656"
++    wood: "#d6d3cb"
++    wood-dark: "#b8b4aa"
+ typography:
+   body:
+     fontFamily: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+@@ -64,118 +72,126 @@ spacing:
+   xxl: "32px"
+ components:
+   button-primary:
+-    backgroundColor: "{colors.primary}"
+-    textColor: "{colors.primary-text}"
++    backgroundColor: "{colors.dark.primary}"
++    textColor: "{colors.dark.primary-text}"
+     rounded: "{rounded.sm}"
+     padding: "11px 16px"
+   button-ghost:
+     backgroundColor: "transparent"
+-    textColor: "{colors.text}"
++    textColor: "{colors.dark.text}"
+     rounded: "{rounded.sm}"
+     padding: "11px 16px"
+   button-danger:
+-    backgroundColor: "{colors.danger}"
+-    textColor: "{colors.surface}"
++    backgroundColor: "{colors.dark.danger}"
++    textColor: "{colors.dark.surface}"
+     rounded: "{rounded.sm}"
+     padding: "11px 16px"
+   card:
+-    backgroundColor: "{colors.surface}"
++    backgroundColor: "{colors.dark.surface}"
+     rounded: "{rounded.lg}"
+     padding: "{spacing.xl}"
+   board:
+-    backgroundColor: "{colors.board-dark}"
++    backgroundColor: "{colors.dark.board-dark}"
+     rounded: "{rounded.board}"
+   notice-held:
+-    backgroundColor: "{colors.accent-soft}"
+-    textColor: "{colors.text}"
++    backgroundColor: "{colors.dark.accent-soft}"
++    textColor: "{colors.dark.text}"
+     rounded: "{rounded.sm}"
+     padding: "{spacing.md}"
+ ---
+ 
+ ## Overview
+ 
+-**Creative North Star: «Клубный стол»**
++**Creative North Star: тёмный минимализм (dark-first)**
+ 
+-Интерфейс — не витрина и не спортивный терминал, а стол в шахматном клубе: тёплая бумага, зелёное сукно под фигурами, деревянная рамка и латунные метки. Публичные экраны остаются центрированными и спокойными; приватные строятся вокруг карты матча. Комната и живая партия занимают одно и то же место: карточка ожидания разворачивается в доску с панелью хода, без перехода на другой маршрут.
++Интерфейс — тихая рабочая поверхность, на которой доска и главные действия остаются единственными точками интереса. Тёмная тема задана в `:root`; светлая включается через `data-theme="light"` и хранится в `localStorage`. `data-mode` не используется.
+ 
+-Плотность намеренно двухуровневая: доска и часы дышат, список ходов и состояние партии — плотные и табулярные. Латунь — не декор ради декора, а язык состояния: активные часы, выбранная клетка, последний ход, висящее предложение ничьи или отмены. Тёмная тема переопределяется через `:root[data-theme='dark']`; выбор хранится в localStorage и учитывает `prefers-color-scheme`. Интерфейс локализован (RU/EN).
++Плотность двухуровневая: вокруг доски воздух, панель ходов и таблицы плотные. Акценты занимают не более 10% площади — кнопки, бордеры фокуса, бейджи, подсветка состояния. RU/EN — через `shared/i18n`, захардкоженных пользовательских строк нет.
+ 
+ **Key Characteristics:**
+ 
+-- Сукно — только фон доски; интерфейс остаётся бумажным.
+-- Латунь обозначает состояние и активный выбор, а не украшение.
+-- Цифры времени и кода комнаты — табулярные, читаются с первого взгляда.
++- Один фон `var(--bg)` и одна ширина контейнера для всех страниц; «бумажных» и «суконных» режимов больше нет.
++- Латунь (`--accent`) обозначает состояние: последний ход, выбранную клетку, висящее предложение; мигание запрещено.
++- Доска одинакова в обеих темах (`--board-light` / `--board-dark`), рамка тонкая, без тяжёлого дерева.
++- Часы, коды, счётчики и номера ходов — `font-variant-numeric: tabular-nums`.
+ 
+ ## Colors
+ 
+-Основная пара — глубокий клубный зелёный на кремовой бумаге; латунь держит состояния, красный — ошибки и угрозу королю, зелёный — успех.
++Правило **60-30-10**: 60% — фон `--bg` и воздух, 30% — поверхности `--surface` / `--surface-alt` и границы `--border`, 10% — `--primary`, `--accent` и семантика `--danger` / `--success`.
+ 
+ ### Primary
+ 
+-- **Клубный зелёный** (`{colors.primary}`): основные кнопки, бренд, активные ссылки; в тёмной теме светлеет (`{colors.primary-dark}`).
+-- **Латунь** (`{colors.accent}`): код комнаты, активные часы, выбранная клетка, подсвеченное ожидающее действие; фон бланка — `{colors.accent-soft}`.
++- `--primary`: главные CTA, активная ссылка в шапке, `focus-visible` полей. Тёмная тема `#3fa36c`, светлая `#2e8b57`.
++- `--accent`: последний ход, премув, бейджи, подсветка ожидающего действия. Фон подсказок — `--accent-soft`.
+ 
+ ### Neutral
+ 
+-- **Бумага** (`{colors.surface}`), **стянутый фон стола** (`{colors.bg}`), **папка** (`{colors.surface-alt}`): три уровня одной тёплой нейтральной гаммы.
+-- **Чернила** (`{colors.text}`) и **карандаш** (`{colors.muted}`): текст и вторичные подписи; на цветном фоне вторичный текст берётся из того же оттенка, а не серым.
+-- **Сукно** (`{colors.board-dark}`) и **светлая клетка** (`{colors.board-light}`): только доска; **дерево** (`{colors.wood}`) — её рамка.
++- `--bg`, `--surface`, `--surface-alt`: три уровня одной нейтральной гаммы без жёлтого оттенка в светлой теме.
++- `--text` и `--muted`: основной и вторичный текст; на цветном фоне вторичный текст не серый, а из той же палитры.
++- `--board-light` и `--board-dark`: только шахматная доска; `--wood` / `--wood-dark` — её тонкая кромка, не фон интерфейса.
+ 
+-**The Suicide-Free Surface Rule.** Текстура сукна и дерева не выходит за пределы доски: кнопки, поля и панели остаются бумажными.
++**The Board Boundary Rule.** Цвета и текстуры доски не выходят за пределы доски: кнопки, поля и панели остаются нейтральными поверхностями.
+ 
+ ## Typography
+ 
+-**Display / Body Font:** Inter с системным fallback — один шрифт на весь интерфейс. Иерархия строится размером, весом и межстрочным интервалом, а не сменой гарнитуры. Для фигур используется системный набор шахматных глифов; для времени и кода — табулярные цифры.
++Один Inter с системным fallback. Иерархия строится размером, весом и межстрочным интервалом, а не сменой гарнитуры. Для фигур — системные шахматные глифы.
+ 
+ ### Hierarchy
+ 
+-- **Page title** (700, 1.6rem, 1.2): заголовок страницы и хаба комнат.
++- **Page title** (700, 1.6rem, 1.2): заголовок страницы.
+ - **Panel title** (600, 1.15rem): заголовок карточки и панели партии.
+ - **Body** (400, 1rem, 1.5): формы, описания, списки.
+-- **Label** (400, 0.875rem): подписи полей; вторичный текст — `{colors.muted}`.
+-- **Clock** (700, 1.1rem, tabular-nums): таймеры и код комнаты.
++- **Label** (400, 0.875rem): подписи полей; вторичный текст — `--muted`.
++- **Clock** (700, 1.1rem, tabular-nums): таймеры, код комнаты, номера ходов.
+ 
+-**The Tabular Rule.** Всё, что меняется во времени (часы, номера ходов, код), использует табулярные цифры — строки не должны «прыгать».
++**The Tabular Rule.** Всё, что меняется во времени, использует табулярные цифры — строки не «прыгают».
+ 
+ ## Layout
+ 
+-Публичные экраны центрируются в `min-height: 100vh` сеткой `place-items: center`. Приватные имеют шапку и контент `.page` (`max-width: 720px`); игровые страницы используют `.page--wide` (`max-width: 1120px`). Карта матча — сетка `minmax(0, 1fr) + 340px` с зазором 24px; на ширине до 900px она становится одной колонкой, доска идёт первой, панель — под ней. Нижняя граница адаптивности — 360px; на узких экранах уменьшаются отступы и рамка доски.
++Публичные экраны центрируются и используют карточку `max-width: 420px`; `/privacy` — читаемая колонка `max-width: 68ch`. Приватные страницы живут в контейнере `max-width: 1120px`, игровой экран — `1240px`. Карта матча — сетка `minmax(0, 1fr) + 340px` с зазором 24px; до 900px она становится одной колонкой, доска идёт первой. Нижняя граница адаптивности — 360px.
+ 
+ ## Elevation & Depth
+ 
+-Глубина создаётся тонкой границей и мягкой тенью со смещением (`--shadow`): `0 14px 30px rgba(52, 41, 23, 0.16)` в светлой теме и `0 14px 32px rgba(0, 0, 0, 0.4)` в тёмной. Доска отделяется деревом и внутренним тёмным ободом; карточки не вкладываются друг в друга.
++Глубина — тонкая граница `--border` и мягкая тень `--shadow` (только у всплывающих панелей). Карточки не вкладываются друг в друга; градиентный текст, свечение и декоративные тени запрещены.
+ 
+ ## Shapes
+ 
+-Поля, кнопки и уведомления — `{rounded.sm}`; панели — `{rounded.md}`; карточки — `{rounded.lg}`; бейджи — `{rounded.pill}`; доска — `{rounded.board}`. Переключатель темы — окружность. Границы тонкие, скругления единообразны, жёстких офсетных теней нет.
++Поля, кнопки и уведомления — `{rounded.sm}`; панели — `{rounded.md}`; карточки — `{rounded.lg}`; бейджи — `{rounded.pill}`; доска — `{rounded.board}`. Переключатель темы — окружность.
+ 
+ ## Components
+ 
+ ### Buttons
+ 
+-- **Shape:** скругление 10px, padding 11px 16px.
+-- **Primary:** `{colors.primary}` / `{colors.primary-text}`; при наведении слегка светлеет, фокус — латунное кольцо.
+-- **Ghost:** прозрачный фон и граница `{colors.border}`.
+-- **Danger:** `{colors.danger}` для сдачи и ошибок.
+-- **Disabled:** opacity 0.55, курсор по умолчанию.
++- Primary: `--primary` / `--primary-text`, фокус — кольцо `--accent`.
++- Ghost: прозрачный фон и граница `--border`.
++- Danger: `--danger` для сдачи, блокировки и ошибок.
++- Disabled: opacity 0.55, курсор по умолчанию.
+ 
+ ### Inputs
+ 
+-Фон `{colors.surface}`, граница `{colors.border}`, радиус 10px; фокус — латунное кольцо, ошибка — граница `{colors.danger}`. Код комнаты ‒ крупные табулярные символы с трекингом.
++Фон `--surface`, граница `--border`, радиус 10px; фокус — кольцо `--accent`, ошибка — граница `--danger`. Код комнаты — крупные табулярные символы с трекингом.
+ 
+ ### Match card and board
+ 
+-Карта матча — бумажная поверхность с границей и мягкой тенью; внутри — доска на деревянной рамке и панель состояния. Клетки последнего хода получают лёгкий латунный тон, выбранная — латунный обод, шах — красный обод. Переход из ожидания в партию — один короткий переход transform (220ms, ease-out); других анимаций нет.
++Доска и панель состояния лежат в одной карте `--surface` с тонкой границей. Клетки последнего хода получают лёгкий `--accent`, выбранная — акцентный обод, шах — `--danger`. Переход из ожидания в партию — один короткий `transform` (220ms, ease-out); других анимаций нет.
+ 
+ ### Held notice
+ 
+-Уведомление о предложении ничьи или отмене хода имеет фон `{colors.accent-soft}` и латунную границу, остаётся видимым, пока игрок не ответит, — мигание запрещено.
++Висящее предложение ничьи или отмены хода имеет фон `--accent-soft`, остаётся видимым до ответа игрока и появляется только после действия.
++
++### Menus and confirmations
++
++Дропдауны и модалки закрываются по `Escape` и клику вне, имеют `aria-expanded` и возвращают фокус на триггер. Нативные `<details>` для меню не используются. Важные статусы объявляются через `aria-live="polite"` или `role="alert"`.
++
++## Styles in code
++
++Локальные стили слайсов и страниц лежат в `*.module.css` рядом с компонентом. В `index.css` остаются только `:root`-токены, reset и базовые примитивы (`.button`, `.field__input`, `.alert`, `.badge`). Значения токенов не дублируются в компонентах.
+ 
+ ## Do's and Don'ts
+ 
+-- **Do** держать сукно и дерево только на доске; интерфейс — бумажный.
+-- **Do** подсвечивать состояние латунью и сохранять его до ответа игрока.
+-- **Do** показывать часы и код табулярными цифрами, focus — латунным кольцом.
+-- **Don't** использовать градиентный текст, свечение и вложенные карточки.
+-- **Don't** превращать текстуры доски в фон интерфейса или добавлять декоративные анимации.
+-- **Don't** ставить серый текст на цветном фоне и выдумывать брендовые элементы.
++- **Do** держи акценты точечными и сохраняй состояние до ответа игрока.
++- **Do** показывай часы, коды и таблицы табулярными цифрами.
++- **Do** используй общие `:root`-токены и CSS Modules для новых экранов.
++- **Don't** заводи `data-mode`, градиентный текст, свечение и вложенные карточки.
++- **Don't** выноси цвета доски в фон интерфейса или добавляй декоративные анимации.
++- **Don't** хардкодь пользовательские строки и значения токенов.
+```
+
+### `apps/client/.impeccable/surfaces/src-app-router-tsx.md` — изменён
+
+```diff
+@@ -7,18 +7,18 @@ related_targets: []
+ 
+ # Game & room surfaces — apps/client
+ 
+-Scope: web, React 19 + Vite, FSD; режим Operate. Аудитория: зарегистрированный игрок, который хочет быстро сесть за партию; сценарий — комната-хаб как вход в игру, одинаково на desktop и mobile (360–1440px). Job: создать или занять комнату, сесть за доску, сделать ход и получить состояние по `game:state`. Real content: `RoomDto`, `GameStateDto`, `WS_EVENTS`, RU/EN, светлая и тёмная темы. Constraints: `@chess/shared` — единственный источник типов; TanStack Query для `['room', id]` / `['game', id]`, Zustand только для ориентации доски и выбранной клетки; сервер авторитетен. Глобальный охват: новый мир применяется ко всему клиенту, включая auth и home; `DESIGN.md` переписывается по факту сборки. Open: способ ввода и набор фигур; QR комнаты и уведомление о реванше ждут бэкенд.
++Scope: web, React 19 + Vite, FSD; режим Operate. Аудитория: зарегистрированный игрок, который хочет быстро сесть за партию; сценарий — комната-хаб как вход в игру, одинаково на desktop и mobile (360–1440px). Job: создать или занять комнату, сесть за доску, сделать ход и получить состояние по `game:state`. Real content: `RoomDto`, `GameStateDto`, `WS_EVENTS`, RU/EN. Constraints: `@chess/shared` — единственный источник типов; TanStack Query для `['room', id]` / `['game', id]`, Zustand только для ориентации доски и выбранной клетки; сервер авторитетен. Дизайн-система и токены — в `DESIGN.md`: dark-first, `data-theme="light"` для светлой темы, `data-mode` не используется.
+ 
+ ## Direction contract
+ 
+ THESIS: комната не дублирует партию и не уводит с экрана — карта матча на месте разворачивается в доску, когда садится соперник; отказ от привычного «lobby → переход → game».
+ 
+-OWN-WORLD: тёмно-зелёное сукно как фон доски, тёплое дерево как рамка, латунь как обод активных часов, кремовый бланк для списка ходов и комнат; деловой sans и табулярные цифры; низкая плотность вокруг доски, плотная колонка ходов. Сукно и дерево не становятся фоном интерфейса.
++OWN-WORLD: глубокий тёплый графит `--bg`, нейтральные поверхности `--surface`/`--surface-alt`, тонкие границы; доска с зелёными полями `--board-light`/`--board-dark`, акцент `--primary` на главных действиях, латунь `--accent` только на состояниях (последний ход, премув, бейджи). Табулярные цифры, низкая плотность вокруг доски, плотная колонка ходов. Цвета доски не становятся фоном интерфейса.
+ 
+ STORY: игрок видит код комнаты, чип цвета и штамп контроля времени; понимает, кто уже за столом; сел соперник — карта становится партией без навигации; предложение ничьей или takeback остаётся подсвеченным, пока игрок не ответит.
+ 
+ FIRST VIEWPORT: desktop — доска по центру слева, справа карта матча/панель партии с кодом, слотами игроков, часами и действиями; мобильный — доска первая, панель под ней, часы над доской. Первичное действие — «Создать комнату» и поле кода в карте.
+ 
+-FORM: «Клубный стол», позиция 5 в упорядоченном списке; seed:93e606f60b81a08f. Signature move: разворот карты матча в панель партии на том же месте. Raise: изменение держится, пока не замечено (дисциплина gate board).
++FORM: «Тёмный минимализм (dark-first)» по `DESIGN.md`. Signature move: разворот карты матча в панель партии на том же месте. Raise: изменение держится, пока не замечено (дисциплина gate board).
+ 
+ FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance.
+```
+
+## 2026-11-30 — pgAdmin в docker-compose
+
+Добавлен сервис `pgadmin` (порт 5050, логин `admin@chess-app.dev` / `admin`, переменные `PGADMIN_EMAIL`/`PGADMIN_PASSWORD`), том `pgadmin_data` и предзаданное подключение к `postgres:5432/chess_db` через `docker/pgadmin/servers.json`. Runbook дополнен. Проверено: контейнер запущен, `/login` отдаёт 200, подключение «Chess DB» зарегистрировано в БД pgAdmin.
+
+### `docker-compose.yml` — изменён
+
+```diff
+@@ -25,6 +25,22 @@ services:
+       - '1025:1025' # SMTP
+       - '8025:8025' # веб-инбокс
+ 
++  pgadmin:
++    image: dpage/pgadmin4:latest
++    container_name: chess-pgadmin
++    restart: unless-stopped
++    environment:
++      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@chess-app.dev}
++      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
++    ports:
++      - '5050:80'
++    volumes:
++      - ./docker/pgadmin/servers.json:/pgadmin4/servers.json:ro
++      - pgadmin_data:/var/lib/pgadmin
++    depends_on:
++      postgres:
++        condition: service_healthy
++
+   # backend:
+   #   build:
+   #     context: .
+@@ -54,3 +70,4 @@ services:
+ 
+ volumes:
+   postgres_data:
++  pgadmin_data:
+```
+
+### `docker/pgadmin/servers.json` — новый файл
+
+```diff
+@@ -0,0 +1,14 @@
++{
++  "Servers": {
++    "1": {
++      "Name": "Chess DB",
++      "Group": "Servers",
++      "Host": "postgres",
++      "Port": 5432,
++      "MaintenanceDB": "chess_db",
++      "Username": "chess",
++      "Password": "chess_password",
++      "SSLMode": "prefer"
++    }
++  }
++}
+```
+
+### `docs/runbook.md` — изменён
+
+```diff
+@@ -6,7 +6,7 @@
+ 
+ ```bash
+ pnpm install
+-docker compose up -d                 # postgres :5432 + mailpit (SMTP :1025, инбокс :8025)
++docker compose up -d                 # postgres :5432 + mailpit (:1025/:8025) + pgAdmin :5050
+ ```
+ 
+ `apps/server/.env` (или окружение процесса):
+@@ -30,6 +30,13 @@ SMTP_SECURE=false
+ `ConsoleMailer` и письма только печатаются в лог сервера; в обоих случаях копия
+ остаётся в таблице `EmailOutbox`.
+ 
++pgAdmin доступен на http://localhost:5050. Логин/пароль по умолчанию —
++`admin@chess-app.dev` / `admin` (переопределяются переменными `PGADMIN_EMAIL` и
++`PGADMIN_PASSWORD`). Домен должен быть «обычным» — pgAdmin отклоняет `.local` и другие
++зарезервированные зоны при проверке адреса. Подключение к `postgres:5432` / `chess_db` предзадано через
++`docker/pgadmin/servers.json`; пароль БД в нём — значение по умолчанию из compose,
++если меняешь `POSTGRES_PASSWORD`, поправь и этот файл.
++
+ ```bash
+ pnpm prisma:generate                         # сгенерировать Prisma Client
+ pnpm --filter @chess/server prisma:deploy    # prisma migrate deploy
+```
+
 ## 2026-11-30 — Друзья, история, админка и комнаты: оставшиеся экраны
 
 Три агента параллельно переработали друзей, историю и админку; хаб комнат и сессии доведены вручную. Добавлены тесты журнала и единый дизайн-документ.
