@@ -1,5 +1,37 @@
 # Changes
 
+## 2026-12-10 — Уточнение текста подтверждения отмены партии
+
+При ревью шага 4 нашёл расхождение: кнопка отмены доступна до двух полуходов, а текст подтверждения говорил «Ходов ещё не было». Формулировка исправлена в RU/EN.
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -179,7 +179,7 @@ export const en = {
+     resignConfirm: 'Resign? The game will be lost.',
+     drawConfirm: 'Offer a draw to your opponent?',
+     abort: 'Abort game',
+-    abortConfirm: 'Abort the game? No moves have been made yet.',
++    abortConfirm: 'Abort the game? This is possible before two half-moves.',
+     confirm: 'Confirm',
+     cancelAction: 'Cancel',
+     drawOffer: 'Offer draw',
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -177,7 +177,7 @@ export const ru = {
+     resignConfirm: 'Сдаться? Партия закончится поражением.',
+     drawConfirm: 'Предложить сопернику ничью?',
+     abort: 'Отменить партию',
+-    abortConfirm: 'Отменить партию? Ходов ещё не было.',
++    abortConfirm: 'Отменить партию? Это возможно до двух полуходов.',
+     confirm: 'Подтвердить',
+     cancelAction: 'Отмена',
+     drawOffer: 'Предложить ничью',
+```
+
 ## 2026-12-10 — Фаза 4: отмена партии и приёмка
 
 Добавлена кнопка `game:abort` в контролы живой партии (до двух полуходов) с общим подтверждением через `HeldPanel` и ключами `game.abort`/`game.abortConfirm` в RU/EN. Обновлён STATUS.md. Проверено в живом браузере: кнопка → панель подтверждения → success, партия завершена как отменённая.
