@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1796884961.443941,
-    "seen": 1796884965.865282,
-    "ast_hash": "353510f7d23a4915dd5e70565eb11fae",
+    "mtime": 1796885532.2331088,
+    "seen": 1796885536.3353236,
+    "ast_hash": "7e8a81a0fe8f944b2641359edc486f64",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -2400,9 +2400,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/history/ui/HistoryList.tsx": {
-    "mtime": 1796884615.483037,
-    "seen": 1796884965.8644292,
-    "ast_hash": "6f0709523151bf60ae303347e19a1240",
+    "mtime": 1796885335.4056127,
+    "seen": 1796885536.334605,
+    "ast_hash": "5476dc096eac1234452a50d32a108a54",
     "semantic_hash": ""
   },
   "apps/client/src/features/history/ui/HistoryViewer.tsx": {
@@ -3558,9 +3558,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/admin/ui/AdminUsersTab.tsx": {
-    "mtime": 1796813637.0846086,
-    "seen": 1796813781.2016006,
-    "ast_hash": "399255d4bf64cacb251da567e4cf633f",
+    "mtime": 1796885280.6188405,
+    "seen": 1796885536.3345268,
+    "ast_hash": "b5dabf5c9e9bffd99f16c013bdcce781",
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/ui/FriendRequestsList.tsx": {
@@ -3618,9 +3618,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/history/ui/HistoryFilters.tsx": {
-    "mtime": 1796884615.483037,
-    "seen": 1796884965.864422,
-    "ast_hash": "cae1373585d5228764031e11e320ea73",
+    "mtime": 1796885420.5556407,
+    "seen": 1796885536.3346004,
+    "ast_hash": "2db552905e3b9ed9006d3bf7329696b4",
     "semantic_hash": ""
   },
   "apps/client/src/features/history/ui/HistoryGames.tsx": {
@@ -3633,6 +3633,24 @@
     "mtime": 1796884578.593252,
     "seen": 1796884965.8644338,
     "ast_hash": "7ba77e52a94f759796033f270e592300",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/ConfirmBanner.tsx": {
+    "mtime": 1796885254.5624175,
+    "seen": 1796885536.3345318,
+    "ast_hash": "71523eed33e07772b6aa7820d09fafba",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/UsersTable.tsx": {
+    "mtime": 1796885348.7523031,
+    "seen": 1796885536.3345356,
+    "ast_hash": "e1a6064ebb4afb19b42ad8026d27f19f",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/history/ui/AppliedFilters.tsx": {
+    "mtime": 1796885377.5986342,
+    "seen": 1796885536.334597,
+    "ast_hash": "44bf5e783df63046409b5d818fe93442",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

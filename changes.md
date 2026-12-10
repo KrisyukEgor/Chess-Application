@@ -1,5 +1,636 @@
 # Changes
 
+## 2026-12-10 — Исправления по ревью шагов 0–3
+
+Ревью нашло две недоработки: `styles.friendEntryPlain` использовался в друзьях, но не был объявлен в CSS-модуле; `AdminUsersTab.tsx` оставался 278 строк с тремя независимыми зонами. Добавлено объявление модификатора, `ConfirmBanner` и `UsersTable` вынесены в отдельные файлы, `AppliedFilters` вынесен из `HistoryFilters` (107 → 78 строк). Проверено: клиент 23/23, typecheck, lint, сборка, 10 экранов в браузере без ошибок консоли.
+
+### `apps/client/src/features/admin/ui/AdminUsersTab.tsx` — изменён
+
+```diff
+@@ -1,4 +1,3 @@
+-import type { Dispatch, SetStateAction } from 'react';
+ import { useState } from 'react';
+ 
+ import { useAdminActions, useAdminUsers } from '@/features/admin/model/use-admin';
+@@ -6,184 +5,10 @@ import type { AdminPeriodState } from '@/features/admin/model/use-admin-period';
+ import { ru } from '@/shared/i18n';
+ 
+ import styles from './AdminPanel.module.css';
+-import { EmptyJournal, SkeletonRows, ZoneError } from './AdminStates';
++import { ConfirmBanner, type Pending } from './ConfirmBanner';
++import { UsersTable } from './UsersTable';
+ 
+-type PendingAction = 'block' | 'unblock' | 'logout';
+-type Pending = { id: string; username: string; action: PendingAction };
+ type Actions = ReturnType<typeof useAdminActions>;
+-type UsersQuery = ReturnType<typeof useAdminUsers>;
+-
+-const AUDIT_ACTIONS: Record<string, string> = {
+-  block: ru.admin.block,
+-  unblock: ru.admin.unblock,
+-  logout: ru.admin.logout,
+-};
+-
+-function ConfirmBanner({
+-  confirm,
+-  reason,
+-  setReason,
+-  needsReason,
+-  pending,
+-  error,
+-  onRun,
+-  onCancel,
+-}: {
+-  confirm: Pending;
+-  reason: string;
+-  setReason: (value: string) => void;
+-  needsReason: boolean;
+-  pending: boolean;
+-  error: boolean;
+-  onRun: () => void;
+-  onCancel: () => void;
+-}) {
+-  return (
+-    <div className={styles.confirmBanner}>
+-      <span className={styles.confirmLabel}>
+-        {error ? (
+-          <span>
+-            {ru.admin.actionError}{' '}
+-            <button
+-              className="button button--ghost button--small"
+-              type="button"
+-              disabled={pending}
+-              onClick={onRun}
+-            >
+-              {ru.admin.retry}
+-            </button>
+-          </span>
+-        ) : (
+-          `${AUDIT_ACTIONS[confirm.action]}: ${confirm.username}`
+-        )}
+-      </span>
+-      {needsReason && (
+-        <input
+-          className={`field__input ${styles.confirmInput}`}
+-          aria-label={ru.admin.reason}
+-          placeholder={ru.admin.reason}
+-          value={reason}
+-          onChange={(event) => setReason(event.target.value)}
+-          maxLength={500}
+-        />
+-      )}
+-      <button
+-        className="button button--danger button--small"
+-        type="button"
+-        disabled={pending || (needsReason && !reason.trim())}
+-        onClick={onRun}
+-      >
+-        {ru.game.confirm}
+-      </button>
+-      <button
+-        className="button button--ghost button--small"
+-        type="button"
+-        disabled={pending}
+-        onClick={onCancel}
+-      >
+-        {ru.friends.cancel}
+-      </button>
+-    </div>
+-  );
+-}
+-
+-function UsersTable({
+-  users,
+-  page,
+-  setPage,
+-  onConfirm,
+-  onClearConfirm,
+-  periodName,
+-  canExtendPeriod,
+-  onExtendPeriod,
+-}: {
+-  users: UsersQuery;
+-  page: number;
+-  setPage: Dispatch<SetStateAction<number>>;
+-  onConfirm: (pending: Pending) => void;
+-  onClearConfirm: () => void;
+-  periodName: string;
+-  canExtendPeriod: boolean;
+-  onExtendPeriod: () => void;
+-}) {
+-  return (
+-    <div className={styles.table} id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
+-      <div className={styles.headRow}>
+-        <span>{ru.admin.player}</span>
+-        <span>{ru.admin.status}</span>
+-        <span>{ru.admin.actionLabel}</span>
+-      </div>
+-      {users.isLoading && <SkeletonRows />}
+-      {users.error && (
+-        <ZoneError message={ru.admin.usersError} onRetry={() => void users.refetch()} />
+-      )}
+-      {users.data?.items.length === 0 && (
+-        <EmptyJournal
+-          message={ru.admin.emptyFor(periodName)}
+-          canExtendPeriod={canExtendPeriod}
+-          onExtendPeriod={onExtendPeriod}
+-        />
+-      )}
+-      {users.data?.items.map((item) => (
+-        <div className={styles.row} key={item.id}>
+-          <span>{item.username}</span>
+-          <span className={`${styles.status}${item.active ? '' : ` ${styles.statusBlocked}`}`}>
+-            {item.active ? ru.admin.active : ru.admin.blocked}
+-          </span>
+-          <span className={styles.actions}>
+-            <button
+-              className="button button--ghost button--small"
+-              type="button"
+-              onClick={() =>
+-                onConfirm({
+-                  id: item.id,
+-                  username: item.username,
+-                  action: item.active ? 'block' : 'unblock',
+-                })
+-              }
+-            >
+-              {item.active ? ru.admin.block : ru.admin.unblock}
+-            </button>
+-            <button
+-              className="button button--ghost button--small"
+-              type="button"
+-              onClick={() => onConfirm({ id: item.id, username: item.username, action: 'logout' })}
+-            >
+-              {ru.admin.logout}
+-            </button>
+-          </span>
+-        </div>
+-      ))}
+-      <div className={styles.pager}>
+-        <button
+-          className="button button--ghost button--small"
+-          type="button"
+-          disabled={page <= 1}
+-          onClick={() => {
+-            setPage((value) => value - 1);
+-            onClearConfirm();
+-          }}
+-        >
+-          {ru.history.prev}
+-        </button>
+-        <span className="tnum">
+-          {page} / {users.data?.pages ?? page} · {users.data?.total ?? 0}
+-        </span>
+-        <button
+-          className="button button--ghost button--small"
+-          type="button"
+-          disabled={!users.data || page >= users.data.pages}
+-          onClick={() => {
+-            setPage((value) => value + 1);
+-            onClearConfirm();
+-          }}
+-        >
+-          {ru.history.next}
+-        </button>
+-      </div>
+-    </div>
+-  );
+-}
+ 
+ export function AdminUsersTab({
+   active,
+@@ -268,9 +93,7 @@ export function AdminUsersTab({
+           setPage={setPage}
+           onConfirm={setConfirm}
+           onClearConfirm={() => setConfirm(null)}
+-          periodName={period.periodName}
+-          canExtendPeriod={period.period !== '30'}
+-          onExtendPeriod={() => period.setPeriod('30')}
++          period={period}
+         />
+       )}
+     </>
+```
+
+### `apps/client/src/features/admin/ui/ConfirmBanner.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,80 @@
++import { ru } from '@/shared/i18n';
++
++import styles from './AdminPanel.module.css';
++
++export type PendingAction = 'block' | 'unblock' | 'logout';
++export type Pending = { id: string; username: string; action: PendingAction };
++
++const AUDIT_ACTIONS: Record<string, string> = {
++  block: ru.admin.block,
++  unblock: ru.admin.unblock,
++  logout: ru.admin.logout,
++};
++
++export function ConfirmBanner({
++  confirm,
++  reason,
++  setReason,
++  needsReason,
++  pending,
++  error,
++  onRun,
++  onCancel,
++}: {
++  confirm: Pending;
++  reason: string;
++  setReason: (value: string) => void;
++  needsReason: boolean;
++  pending: boolean;
++  error: boolean;
++  onRun: () => void;
++  onCancel: () => void;
++}) {
++  return (
++    <div className={styles.confirmBanner}>
++      <span className={styles.confirmLabel}>
++        {error ? (
++          <span>
++            {ru.admin.actionError}{' '}
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={pending}
++              onClick={onRun}
++            >
++              {ru.admin.retry}
++            </button>
++          </span>
++        ) : (
++          `${AUDIT_ACTIONS[confirm.action]}: ${confirm.username}`
++        )}
++      </span>
++      {needsReason && (
++        <input
++          className={`field__input ${styles.confirmInput}`}
++          aria-label={ru.admin.reason}
++          placeholder={ru.admin.reason}
++          value={reason}
++          onChange={(event) => setReason(event.target.value)}
++          maxLength={500}
++        />
++      )}
++      <button
++        className="button button--danger button--small"
++        type="button"
++        disabled={pending || (needsReason && !reason.trim())}
++        onClick={onRun}
++      >
++        {ru.game.confirm}
++      </button>
++      <button
++        className="button button--ghost button--small"
++        type="button"
++        disabled={pending}
++        onClick={onCancel}
++      >
++        {ru.friends.cancel}
++      </button>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/UsersTable.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,105 @@
++import type { Dispatch, SetStateAction } from 'react';
++
++import { useAdminUsers } from '@/features/admin/model/use-admin';
++import type { AdminPeriodState } from '@/features/admin/model/use-admin-period';
++import { ru } from '@/shared/i18n';
++
++import styles from './AdminPanel.module.css';
++import { EmptyJournal, SkeletonRows, ZoneError } from './AdminStates';
++import type { Pending } from './ConfirmBanner';
++
++type UsersQuery = ReturnType<typeof useAdminUsers>;
++
++export function UsersTable({
++  users,
++  page,
++  setPage,
++  onConfirm,
++  onClearConfirm,
++  period,
++}: {
++  users: UsersQuery;
++  page: number;
++  setPage: Dispatch<SetStateAction<number>>;
++  onConfirm: (pending: Pending) => void;
++  onClearConfirm: () => void;
++  period: AdminPeriodState;
++}) {
++  return (
++    <div className={styles.table} id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
++      <div className={styles.headRow}>
++        <span>{ru.admin.player}</span>
++        <span>{ru.admin.status}</span>
++        <span>{ru.admin.actionLabel}</span>
++      </div>
++      {users.isLoading && <SkeletonRows />}
++      {users.error && (
++        <ZoneError message={ru.admin.usersError} onRetry={() => void users.refetch()} />
++      )}
++      {users.data?.items.length === 0 && (
++        <EmptyJournal
++          message={ru.admin.emptyFor(period.periodName)}
++          canExtendPeriod={period.period !== '30'}
++          onExtendPeriod={() => period.setPeriod('30')}
++        />
++      )}
++      {users.data?.items.map((item) => (
++        <div className={styles.row} key={item.id}>
++          <span>{item.username}</span>
++          <span className={`${styles.status}${item.active ? '' : ` ${styles.statusBlocked}`}`}>
++            {item.active ? ru.admin.active : ru.admin.blocked}
++          </span>
++          <span className={styles.actions}>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              onClick={() =>
++                onConfirm({
++                  id: item.id,
++                  username: item.username,
++                  action: item.active ? 'block' : 'unblock',
++                })
++              }
++            >
++              {item.active ? ru.admin.block : ru.admin.unblock}
++            </button>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              onClick={() => onConfirm({ id: item.id, username: item.username, action: 'logout' })}
++            >
++              {ru.admin.logout}
++            </button>
++          </span>
++        </div>
++      ))}
++      <div className={styles.pager}>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          disabled={page <= 1}
++          onClick={() => {
++            setPage((value) => value - 1);
++            onClearConfirm();
++          }}
++        >
++          {ru.history.prev}
++        </button>
++        <span className="tnum">
++          {page} / {users.data?.pages ?? page} · {users.data?.total ?? 0}
++        </span>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          disabled={!users.data || page >= users.data.pages}
++          onClick={() => {
++            setPage((value) => value + 1);
++            onClearConfirm();
++          }}
++        >
++          {ru.history.next}
++        </button>
++      </div>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/FriendsPanel.module.css` — изменён
+
+```diff
+@@ -160,6 +160,10 @@
+   box-shadow: none;
+ }
+ 
++/* Модификатор без собственных свойств: включает видимость действий в правиле ниже. */
++.friendEntryPlain {
++}
++
+ .friendEntry:first-child {
+   border-top: 1px solid var(--border);
+ }
+```
+
+### `apps/client/src/features/history/ui/AppliedFilters.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,78 @@
++import type { HistoryListParams } from '@/entities/history';
++import { serializeListParams } from '@/features/history/model/journal';
++import { ru } from '@/shared/i18n';
++
++import styles from './HistoryList.module.css';
++
++type FilterKey = Exclude<keyof HistoryListParams, 'page'>;
++
++type AppliedProps = {
++  params: HistoryListParams;
++  onApply: (search: string) => void;
++  onClear: () => void;
++};
++
++function chips(params: HistoryListParams): { key: FilterKey; label: string }[] {
++  const result: { key: FilterKey; label: string }[] = [];
++  if (params.result) result.push({ key: 'result', label: ru.history[params.result] });
++  if (params.category) {
++    result.push({
++      key: 'category',
++      label: `${ru.history.category}: ${ru.profile[params.category]}`,
++    });
++  }
++  if (params.color) {
++    result.push({
++      key: 'color',
++      label: `${ru.history.color}: ${params.color === 'w' ? ru.room.white : ru.room.black}`,
++    });
++  }
++  if (params.opponent) {
++    result.push({ key: 'opponent', label: `${ru.history.opponent}: ${params.opponent}` });
++  }
++  if (params.from) result.push({ key: 'from', label: `${ru.history.from}: ${params.from}` });
++  if (params.to) result.push({ key: 'to', label: `${ru.history.to}: ${params.to}` });
++  return result;
++}
++
++export function countApplied(params: HistoryListParams): number {
++  return chips(params).length;
++}
++
++export function AppliedFilters({ params, onApply, onClear }: AppliedProps) {
++  const applied = chips(params);
++  const removeFilter = (key: FilterKey) => {
++    const next: HistoryListParams = { ...params, page: 1 };
++    delete next[key];
++    onApply(serializeListParams(next));
++  };
++
++  if (applied.length === 0) return null;
++
++  return (
++    <ul className={styles.journalChips} aria-label={ru.history.appliedFilters}>
++      {applied.map((chip) => (
++        <li key={chip.key}>
++          <button
++            className={styles.journalChip}
++            type="button"
++            aria-label={`${ru.history.removeFilter}: ${chip.label}`}
++            onClick={() => removeFilter(chip.key)}
++          >
++            {chip.label}
++            <span aria-hidden="true">×</span>
++          </button>
++        </li>
++      ))}
++      <li>
++        <button
++          className={[styles.journalChip, styles.journalChipReset].filter(Boolean).join(' ')}
++          type="button"
++          onClick={onClear}
++        >
++          {ru.history.resetAll}
++        </button>
++      </li>
++    </ul>
++  );
++}
+```
+
+### `apps/client/src/features/history/ui/HistoryFilters.tsx` — изменён
+
+```diff
+@@ -5,6 +5,7 @@ import type { HistoryListParams } from '@/entities/history';
+ import { serializeListParams } from '@/features/history/model/journal';
+ import { ru } from '@/shared/i18n';
+ 
++import { countApplied } from './AppliedFilters';
+ import styles from './HistoryList.module.css';
+ import { PgnExportButton } from './HistoryPgnActions';
+ 
+@@ -17,8 +18,6 @@ type Filters = {
+   to: string;
+ };
+ 
+-type FilterKey = Exclude<keyof HistoryListParams, 'page'>;
+-
+ type Props = {
+   params: HistoryListParams;
+   onApply: (search: string) => void;
+@@ -40,7 +39,7 @@ function toFilters(params: HistoryListParams): Filters {
+ export function HistoryFilters({ params, onApply, onClear, onExportError }: Props) {
+   const { register, handleSubmit, reset } = useForm<Filters>({ defaultValues: toFilters(params) });
+   const filtersRef = useRef<HTMLDetailsElement>(null);
+-  const applied = chips(params);
++  const applied = countApplied(params);
+ 
+   useEffect(() => reset(toFilters(params)), [params, reset]);
+ 
+@@ -69,7 +68,7 @@ export function HistoryFilters({ params, onApply, onClear, onExportError }: Prop
+     <details className={styles.journalFilter} ref={filtersRef}>
+       <summary className={styles.journalFilterToggle}>
+         {ru.history.filters}
+-        {applied.length > 0 && <span className={styles.journalFilterCount}>{applied.length}</span>}
++        {applied > 0 && <span className={styles.journalFilterCount}>{applied}</span>}
+       </summary>
+       <form className={styles.journalFilterForm} onSubmit={apply}>
+         <label className="field">
+@@ -123,66 +122,3 @@ export function HistoryFilters({ params, onApply, onClear, onExportError }: Prop
+     </details>
+   );
+ }
+-
+-type AppliedProps = {
+-  params: HistoryListParams;
+-  onApply: (search: string) => void;
+-  onClear: () => void;
+-};
+-
+-function chips(params: HistoryListParams): { key: FilterKey; label: string }[] {
+-  const result: { key: FilterKey; label: string }[] = [];
+-  if (params.result) result.push({ key: 'result', label: ru.history[params.result] });
+-  if (params.category) {
+-    result.push({
+-      key: 'category',
+-      label: `${ru.history.category}: ${ru.profile[params.category]}`,
+-    });
+-  }
+-  if (params.color) {
+-    result.push({
+-      key: 'color',
+-      label: `${ru.history.color}: ${params.color === 'w' ? ru.room.white : ru.room.black}`,
+-    });
+-  }
+-  if (params.opponent) {
+-    result.push({ key: 'opponent', label: `${ru.history.opponent}: ${params.opponent}` });
+-  }
+-  if (params.from) result.push({ key: 'from', label: `${ru.history.from}: ${params.from}` });
+-  if (params.to) result.push({ key: 'to', label: `${ru.history.to}: ${params.to}` });
+-  return result;
+-}
+-
+-export function AppliedFilters({ params, onApply, onClear }: AppliedProps) {
+-  const applied = chips(params);
+-  const removeFilter = (key: FilterKey) => {
+-    const next: HistoryListParams = { ...params, page: 1 };
+-    delete next[key];
+-    onApply(serializeListParams(next));
+-  };
+-
+-  if (applied.length === 0) return null;
+-
+-  return (
+-    <ul className={styles.journalChips} aria-label={ru.history.appliedFilters}>
+-      {applied.map((chip) => (
+-        <li key={chip.key}>
+-          <button
+-            className={styles.journalChip}
+-            type="button"
+-            aria-label={`${ru.history.removeFilter}: ${chip.label}`}
+-            onClick={() => removeFilter(chip.key)}
+-          >
+-            {chip.label}
+-            <span aria-hidden="true">×</span>
+-          </button>
+-        </li>
+-      ))}
+-      <li>
+-        <button className={[styles.journalChip, styles.journalChipReset].filter(Boolean).join(" ")} type="button" onClick={onClear}>
+-          {ru.history.resetAll}
+-        </button>
+-      </li>
+-    </ul>
+-  );
+-}
+```
+
+### `apps/client/src/features/history/ui/HistoryList.tsx` — изменён
+
+```diff
+@@ -4,7 +4,8 @@ import { useSearchParams } from 'react-router-dom';
+ import { parseListParams, serializeListParams } from '@/features/history/model/journal';
+ import { useHistoryPages } from '@/features/history/model/use-history';
+ 
+-import { AppliedFilters, HistoryFilters } from './HistoryFilters';
++import { AppliedFilters } from './AppliedFilters';
++import { HistoryFilters } from './HistoryFilters';
+ import { HistoryGames } from './HistoryGames';
+ import styles from './HistoryList.module.css';
+ import { HistoryImport } from './HistoryPgnActions';
+```
+
 ## 2026-12-10 — Фаза 3: стили в CSS Modules
 
 Три агента и основная сессия перенесли slice-специфичные стили в `*.module.css`: game (5 модулей), admin (расширен существующий), friends/history (подключены и дополнены уже существующие модули). Общие примитивы (`.button`, `.field__input`, `.alert`, `.badge`, `.square`, `.clock`, `.moves`) остались глобальными. Из `index.css` удалены мёртвые дубли перенесённых правил (3373 → 2625 строк) и старый `@keyframes deal`.

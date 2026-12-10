@@ -4,7 +4,8 @@ import { useSearchParams } from 'react-router-dom';
 import { parseListParams, serializeListParams } from '@/features/history/model/journal';
 import { useHistoryPages } from '@/features/history/model/use-history';
 
-import { AppliedFilters, HistoryFilters } from './HistoryFilters';
+import { AppliedFilters } from './AppliedFilters';
+import { HistoryFilters } from './HistoryFilters';
 import { HistoryGames } from './HistoryGames';
 import styles from './HistoryList.module.css';
 import { HistoryImport } from './HistoryPgnActions';

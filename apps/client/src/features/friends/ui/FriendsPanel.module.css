@@ -160,6 +160,10 @@
   box-shadow: none;
 }
 
+/* Модификатор без собственных свойств: включает видимость действий в правиле ниже. */
+.friendEntryPlain {
+}
+
 .friendEntry:first-child {
   border-top: 1px solid var(--border);
 }
