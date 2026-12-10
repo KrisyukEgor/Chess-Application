@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { useFriendActions, useInvitationActions } from '@/features/friends/model/use-friends';
 import { ru } from '@/shared/i18n';
 
+import styles from './FriendsPanel.module.css';
+
 export type DoorEntry =
   | { kind: 'request'; due: string; request: FriendRequestDto }
   | { kind: 'invitation'; due: string; invitation: FriendInvitationDto };
@@ -23,21 +25,21 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
   const inviteActions = useInvitationActions();
 
   return (
-    <section className="club-section" id="club-door" aria-label={ru.friends.atDoor}>
+    <section className={styles.clubSection} id="club-door" aria-label={ru.friends.atDoor}>
       <h2 className="panel__title">{ru.friends.atDoor}</h2>
       {entries.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
-      <div className="club-notes">
+      <div className={styles.clubNotes}>
         {entries.map((entry) =>
           entry.kind === 'request' ? (
-            <article className="notice notice--held club-note" key={`request-${entry.request.id}`}>
-              <div className="club-note__head">
-                <span className="club-note__name">
+            <article className={['notice', 'notice--held', styles.clubNote].filter(Boolean).join(" ")} key={`request-${entry.request.id}`}>
+              <div className={styles.clubNoteHead}>
+                <span className={styles.clubNoteName}>
                   {entry.request.requesterName ?? entry.request.requesterId}
                 </span>
-                <span className="club-note__kind">{ru.friends.requestLabel}</span>
-                <span className="club-note__when tnum">{entry.request.createdAt.slice(0, 10)}</span>
+                <span className={styles.clubNoteKind}>{ru.friends.requestLabel}</span>
+                <span className={[styles.clubNoteWhen, 'tnum'].filter(Boolean).join(" ")}>{entry.request.createdAt.slice(0, 10)}</span>
               </div>
-              <div className="club-note__actions">
+              <div className={styles.clubNoteActions}>
                 <button
                   className="button button--small"
                   type="button"
@@ -60,20 +62,20 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
             </article>
           ) : (
             <article
-              className="notice notice--held club-note"
+              className={['notice', 'notice--held', styles.clubNote].filter(Boolean).join(" ")}
               key={`invitation-${entry.invitation.id}`}
             >
-              <div className="club-note__head">
-                <span className="club-note__name">
+              <div className={styles.clubNoteHead}>
+                <span className={styles.clubNoteName}>
                   {entry.invitation.inviterName ?? entry.invitation.inviterId}
                 </span>
-                <span className="club-note__kind">{ru.friends.invitationLabel}</span>
-                <span className="club-note__when tnum">
+                <span className={styles.clubNoteKind}>{ru.friends.invitationLabel}</span>
+                <span className={[styles.clubNoteWhen, 'tnum'].filter(Boolean).join(" ")}>
                   {ru.room.minutes} {entry.invitation.timeControlMinutes ?? '—'} · {ru.room.increment}{' '}
                   {entry.invitation.timeControlIncrementSeconds ?? '—'}
                 </span>
               </div>
-              <div className="club-note__actions">
+              <div className={styles.clubNoteActions}>
                 <button
                   className="button button--small"
                   type="button"
@@ -138,17 +140,17 @@ function OutgoingList({
   ];
 
   return (
-    <section className="club-section" id="club-awaiting" aria-label={ru.friends.awaiting}>
+    <section className={styles.clubSection} id="club-awaiting" aria-label={ru.friends.awaiting}>
       <h2 className="panel__title">{ru.friends.awaiting}</h2>
       {rows.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
-      <div className="club-register">
+      <div className={styles.clubRegister}>
         {rows.map((row) => (
-          <div className="friend-entry friend-entry--plain" key={row.id}>
-            <div className="friend-entry__row">
-              <span className="friend-entry__name-text">{row.name}</span>
-              <span className="friend-entry__kind">{row.kind}</span>
-              <span className="friend-entry__when tnum">{row.when}</span>
-              <div className="friend-entry__actions">
+          <div className={[styles.friendEntry, styles.friendEntryPlain].filter(Boolean).join(" ")} key={row.id}>
+            <div className={styles.friendEntryRow}>
+              <span className={styles.friendEntryNameText}>{row.name}</span>
+              <span className={styles.friendEntryKind}>{row.kind}</span>
+              <span className={[styles.friendEntryWhen, 'tnum'].filter(Boolean).join(" ")}>{row.when}</span>
+              <div className={styles.friendEntryActions}>
                 <button className="button button--ghost button--small" type="button" onClick={row.cancel}>
                   {row.cancelLabel}
                 </button>

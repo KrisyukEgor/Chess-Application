@@ -1,0 +1,42 @@
+.heldSlot {
+  display: flex;
+  align-items: center;
+  min-height: 64px;
+  padding: 10px 12px;
+  font-size: 0.9rem;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.heldSlotBody {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+}
+
+.heldSlotBodyError {
+  color: var(--danger);
+}
+
+.heldSlotTitle {
+  width: 100%;
+  margin: 0;
+  font-weight: 700;
+}
+
+.heldSlotEmpty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.heldSlotActive {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.heldSlotDone {
+  background: var(--surface-alt);
+}

@@ -5,6 +5,7 @@ import type { HistoryListParams } from '@/entities/history';
 import { serializeListParams } from '@/features/history/model/journal';
 import { ru } from '@/shared/i18n';
 
+import styles from './HistoryList.module.css';
 import { PgnExportButton } from './HistoryPgnActions';
 
 type Filters = {
@@ -65,12 +66,12 @@ export function HistoryFilters({ params, onApply, onClear, onExportError }: Prop
   };
 
   return (
-    <details className="journal-filter" ref={filtersRef}>
-      <summary className="journal-filter__toggle">
+    <details className={styles.journalFilter} ref={filtersRef}>
+      <summary className={styles.journalFilterToggle}>
         {ru.history.filters}
-        {applied.length > 0 && <span className="journal-filter__count">{applied.length}</span>}
+        {applied.length > 0 && <span className={styles.journalFilterCount}>{applied.length}</span>}
       </summary>
-      <form className="journal-filter__form" onSubmit={apply}>
+      <form className={styles.journalFilterForm} onSubmit={apply}>
         <label className="field">
           <span className="field__label">{ru.history.result}</span>
           <select className="field__input" {...register('result')}>
@@ -109,7 +110,7 @@ export function HistoryFilters({ params, onApply, onClear, onExportError }: Prop
           <span className="field__label">{ru.history.to}</span>
           <input className="field__input" type="date" {...register('to')} />
         </label>
-        <div className="actions journal-filter__actions">
+        <div className={['actions', styles.journalFilterActions].filter(Boolean).join(" ")}>
           <button className="button button--small" type="submit">
             {ru.history.apply}
           </button>
@@ -163,11 +164,11 @@ export function AppliedFilters({ params, onApply, onClear }: AppliedProps) {
   if (applied.length === 0) return null;
 
   return (
-    <ul className="journal-chips" aria-label={ru.history.appliedFilters}>
+    <ul className={styles.journalChips} aria-label={ru.history.appliedFilters}>
       {applied.map((chip) => (
         <li key={chip.key}>
           <button
-            className="journal-chip"
+            className={styles.journalChip}
             type="button"
             aria-label={`${ru.history.removeFilter}: ${chip.label}`}
             onClick={() => removeFilter(chip.key)}
@@ -178,7 +179,7 @@ export function AppliedFilters({ params, onApply, onClear }: AppliedProps) {
         </li>
       ))}
       <li>
-        <button className="journal-chip journal-chip--reset" type="button" onClick={onClear}>
+        <button className={[styles.journalChip, styles.journalChipReset].filter(Boolean).join(" ")} type="button" onClick={onClear}>
           {ru.history.resetAll}
         </button>
       </li>

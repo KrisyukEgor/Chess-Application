@@ -1,8 +1,10 @@
 import { ru } from '@/shared/i18n';
 
+import styles from './AdminPanel.module.css';
+
 export function ZoneError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div className="admin-ledger-error" role="alert">
+    <div className={styles.error} role="alert">
       <span>{message}</span>
       <button className="button button--ghost button--small" type="button" onClick={onRetry}>
         {ru.admin.retry}
@@ -15,7 +17,7 @@ export function SkeletonRows() {
   return (
     <>
       {[0, 1, 2].map((row) => (
-        <div className="skeleton-row" aria-hidden="true" key={row}>
+        <div className={styles.skeletonRow} aria-hidden="true" key={row}>
           <span />
           <span />
           <span />
@@ -35,7 +37,7 @@ export function EmptyJournal({
   onExtendPeriod: () => void;
 }) {
   return (
-    <div className="admin-ledger-empty">
+    <div className={styles.empty}>
       <p>{message}</p>
       {canExtendPeriod && (
         <button

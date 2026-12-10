@@ -5,7 +5,15 @@ import { type ReactNode } from 'react';
 import type { Premove } from '@/entities/game';
 import { ru } from '@/shared/i18n';
 
+import styles from './HeldPanel.module.css';
+
 type ConfirmAction = 'resign' | 'draw' | null;
+
+const HELD_TONE_CLASS = {
+  active: styles.heldSlotActive,
+  done: styles.heldSlotDone,
+  idle: '',
+} as const;
 
 interface HeldPanelProps {
   state: GameStateDto;
@@ -52,7 +60,7 @@ export function HeldPanel({
   const body = () => {
     if (confirmAction) {
       return (
-        <div className="held-slot__body" role="alertdialog">
+        <div className={styles.heldSlotBody} role="alertdialog">
           <p>{confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}</p>
           <div className="actions">
             <button
@@ -78,7 +86,7 @@ export function HeldPanel({
     }
     if (drawByThem) {
       return (
-        <div className="held-slot__body">
+        <div className={styles.heldSlotBody}>
           <p>{ru.game.drawPendingTheirs}</p>
           <div className="actions">
             <button className="button" type="button" onClick={() => onAct(WS_EVENTS.GAME.DRAW_ACCEPT)}>
@@ -97,7 +105,7 @@ export function HeldPanel({
     }
     if (takebackByThem) {
       return (
-        <div className="held-slot__body">
+        <div className={styles.heldSlotBody}>
           <p>{ru.game.takebackPendingTheirs}</p>
           <div className="actions">
             <button
@@ -118,11 +126,11 @@ export function HeldPanel({
         </div>
       );
     }
-    if (drawByMe) return <p className="held-slot__body">{ru.game.drawPendingMine}</p>;
-    if (takebackByMe) return <p className="held-slot__body">{ru.game.takebackPendingMine}</p>;
+    if (drawByMe) return <p className={styles.heldSlotBody}>{ru.game.drawPendingMine}</p>;
+    if (takebackByMe) return <p className={styles.heldSlotBody}>{ru.game.takebackPendingMine}</p>;
     if (planned) {
       return (
-        <div className="held-slot__body">
+        <div className={styles.heldSlotBody}>
           <span>
             {ru.game.premovePlanned}: {planned.from} → {planned.to}
           </span>
@@ -134,8 +142,8 @@ export function HeldPanel({
     }
     if (state.status === 'finished') {
       return (
-        <div className="held-slot__body">
-          <p className="held-slot__title">{resultText()}</p>
+        <div className={styles.heldSlotBody}>
+          <p className={styles.heldSlotTitle}>{resultText()}</p>
           {state.reason && <p className="room-hint">{ru.game.reason[state.reason]}</p>}
           {heldActions}
         </div>
@@ -143,16 +151,16 @@ export function HeldPanel({
     }
     if (illegal) {
       return (
-        <p className="held-slot__body held-slot__body--error" role="status">
+        <p className={`${styles.heldSlotBody} ${styles.heldSlotBodyError}`} role="status">
           {ru.game.illegalMove}
         </p>
       );
     }
-    return <p className="held-slot__empty">{ru.game.heldEmpty}</p>;
+    return <p className={styles.heldSlotEmpty}>{ru.game.heldEmpty}</p>;
   };
 
   return (
-    <div className={`held-slot held-slot--${heldTone}`} aria-live="polite">
+    <div className={`${styles.heldSlot} ${HELD_TONE_CLASS[heldTone]}`} aria-live="polite">
       {body()}
     </div>
   );

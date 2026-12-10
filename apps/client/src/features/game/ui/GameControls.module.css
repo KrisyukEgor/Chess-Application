@@ -1,0 +1,8 @@
+.actionsGame {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.actionsGame :global(.button--danger) {
+  margin-left: auto;
+}

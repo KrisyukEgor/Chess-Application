@@ -2,6 +2,8 @@ import type { GameStateDto } from '@chess/shared';
 
 import { ru } from '@/shared/i18n';
 
+import styles from './GameControls.module.css';
+
 interface GameControlsProps {
   state: GameStateDto;
   canAct: boolean;
@@ -22,7 +24,7 @@ export function GameControls({
   if (!canAct) return null;
 
   return (
-    <div className="actions actions--game">
+    <div className={`actions ${styles.actionsGame}`}>
       <button
         className="button button--ghost"
         type="button"

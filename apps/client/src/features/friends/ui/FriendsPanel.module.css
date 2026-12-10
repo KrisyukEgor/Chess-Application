@@ -1,0 +1,300 @@
+.clubBook {
+  display: grid;
+  gap: 16px;
+}
+
+.clubToc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.clubTocItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 14px;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.clubTocItem:hover {
+  border-color: var(--border);
+}
+
+.clubTocItem[aria-current='location'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.clubTocCount {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.clubSection {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.clubNotes {
+  display: grid;
+  gap: 8px;
+}
+
+.clubNote {
+  gap: 8px;
+}
+
+.clubNoteHead,
+.clubNoteActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.clubNoteName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.clubNoteKind,
+.clubNoteWhen {
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.clubNoteWhen {
+  margin-left: auto;
+}
+
+.clubNoteActions {
+  align-items: center;
+  gap: 8px;
+}
+
+.clubNoteActions :global(.button) {
+  min-height: 44px;
+}
+
+.clubRegister {
+  display: grid;
+}
+
+.clubEmpty {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 60ch;
+  padding: 16px 0 24px;
+}
+
+.clubEmptyInline {
+  padding: 0 0 12px;
+}
+
+.clubEmptyTitle {
+  font-size: 1.15rem;
+}
+
+.clubEmptyText {
+  color: var(--muted);
+}
+
+.clubSearch,
+.clubInvite {
+  gap: 16px;
+}
+
+.clubSearchHead,
+.clubInviteHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.clubSearch :global(.button),
+.clubInvite :global(.button) {
+  min-height: 44px;
+}
+
+@media (max-width: 640px) {
+  .clubToc {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .clubTocItem {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .clubNoteWhen {
+    margin-left: 0;
+  }
+}
+.inviteForm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.friendEntry {
+  padding: 10px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.friendEntry:first-child {
+  border-top: 1px solid var(--border);
+}
+
+.friendEntryRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  min-height: 44px;
+}
+
+.friendEntryName, .friendEntryNameText {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.friendEntryName {
+  min-height: 44px;
+  padding: 6px 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.friendEntryName:hover {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+.friendEntryNameText {
+  overflow-wrap: anywhere;
+}
+
+.friendEntryPresence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.friendEntryDot {
+  width: 8px;
+  height: 8px;
+  background: var(--muted);
+  border-radius: 50%;
+}
+
+.friendEntryPresenceOn .friendEntryDot {
+  background: var(--success);
+}
+
+.friendEntryPresenceGame {
+  color: var(--text);
+}
+
+.friendEntryPresenceGame .friendEntryDot {
+  background: var(--accent);
+}
+
+.friendEntryKind, .friendEntryWhen {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.friendEntryWhen {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+
+.friendEntryActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
+.friendEntry:hover .friendEntryActions, .friendEntry:focus-within .friendEntryActions, .friendEntryPlain .friendEntryActions {
+  opacity: 1;
+}
+
+.friendEntryActions :global(.button) {
+  min-height: 44px;
+}
+
+.friendEntryDetail {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 10px;
+}
+
+.friendEntryDetailHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.friendEntryDetailLabel {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.friendEntryGame {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 6px 0;
+  font-size: 0.875rem;
+  border-top: 1px solid var(--border);
+}
+
+.friendEntryGameDate, .friendEntryGameMeta {
+  color: var(--muted);
+}
+
+.friendEntryGameMeta {
+  margin-left: auto;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 640px) {
+  .clubNoteWhen,
+  .friendEntryWhen,
+  .friendEntryGameMeta {
+    margin-left: 0;
+  }
+  .friendEntryActions {
+    flex-basis: 100%;
+    margin-left: 0;
+    opacity: 1;
+  }
+}

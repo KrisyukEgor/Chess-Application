@@ -7,6 +7,8 @@ import { groupByMonth, serializeListParams, shortDate } from '@/features/history
 import { useHistoryPages } from '@/features/history/model/use-history';
 import { getLocale, ru } from '@/shared/i18n';
 
+import styles from './HistoryList.module.css';
+
 type Props = {
   list: ReturnType<typeof useHistoryPages>;
   params: HistoryListParams;
@@ -39,9 +41,9 @@ export function HistoryGames({ list, params, onPageChange, importRef }: Props) {
       {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
 
       {data && items.length === 0 && !isLoading && (
-        <section className="journal-blank">
-          <h2 className="journal-blank__title">{ru.history.emptyTitle}</h2>
-          <p className="journal-blank__hint">{ru.history.emptyHint}</p>
+        <section className={styles.journalBlank}>
+          <h2 className={styles.journalBlankTitle}>{ru.history.emptyTitle}</h2>
+          <p className={styles.journalBlankHint}>{ru.history.emptyHint}</p>
           <div className="actions">
             <Link className="button" to="/room">
               {ru.history.playGame}
@@ -60,33 +62,33 @@ export function HistoryGames({ list, params, onPageChange, importRef }: Props) {
       )}
 
       {data && items.length > 0 && (
-        <div className="journal-games">
+        <div className={styles.journalGames}>
           {groups.map((group) => (
-            <section className="journal-month" key={group.key}>
-              <h2 className="journal-month__label">{group.label}</h2>
-              <div className="journal-month__entries">
+            <section className={styles.journalMonth} key={group.key}>
+              <h2 className={styles.journalMonthLabel}>{group.label}</h2>
+              <div className={styles.journalMonthEntries}>
                 {group.items.map((game, index) => (
                   <Link
                     className={`journal-game journal-game--${game.result}${index === 0 ? ' journal-game--lead' : ''}`}
                     key={game.id}
                     to={detailPath(game.id)}
                   >
-                    <time className="journal-game__date" dateTime={game.startedAt}>
+                    <time className={styles.journalGameDate} dateTime={game.startedAt}>
                       {shortDate(game.startedAt)}
                     </time>
-                    <span className="journal-game__body">
-                      <span className="journal-game__top">
-                        <strong className="journal-game__opponent">{opponentName(game)}</strong>
+                    <span className={styles.journalGameBody}>
+                      <span className={styles.journalGameTop}>
+                        <strong className={styles.journalGameOpponent}>{opponentName(game)}</strong>
                         <span className={`journal-game__result journal-game__result--${game.result}`}>
                           {ru.history[game.result]}
                         </span>
                       </span>
-                      <span className="journal-game__meta">
+                      <span className={styles.journalGameMeta}>
                         {game.myColor === 'w' ? ru.room.white : ru.room.black} ·{' '}
                         {game.category ? ru.profile[game.category] : '—'} · {game.plies}{' '}
                         {ru.history.plies}
                         {game.isImported && (
-                          <span className="journal-game__imported"> · {ru.history.importedNote}</span>
+                          <span className={styles.journalGameImported}> · {ru.history.importedNote}</span>
                         )}
                       </span>
                     </span>
@@ -97,7 +99,7 @@ export function HistoryGames({ list, params, onPageChange, importRef }: Props) {
           ))}
           {hasNextPage && (
             <button
-              className="button button--ghost journal-more"
+              className={['button', 'button--ghost', styles.journalMore].filter(Boolean).join(" ")}
               type="button"
               disabled={isFetchingNextPage}
               onClick={() => onPageChange(page + 1)}

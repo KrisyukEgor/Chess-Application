@@ -1,0 +1,418 @@
+.journalGamesPage {
+  display: grid;
+  gap: 20px;
+}
+
+.journalToolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  align-items: start;
+  gap: 12px;
+}
+
+.journalFilterToggle,
+.journalImportToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.journalFilterToggle:hover,
+.journalImportToggle:hover {
+  background: var(--surface-alt);
+}
+
+.journalFilter[open] > .journalFilterToggle,
+.journalImport[open] > .journalImportToggle {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.journalFilterCount {
+  min-width: 20px;
+  padding: 0 6px;
+  font-size: 0.78rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+}
+
+.journalFilterForm,
+.journalImportBody {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.journalFilterForm {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.journalFilterActions {
+  grid-column: 1 / -1;
+}
+
+.journalImportText {
+  min-height: 88px;
+  resize: vertical;
+  font-size: 0.85rem;
+}
+
+.journalFilterToggle::after,
+.journalImportToggle::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-right: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  transform: rotate(45deg) translateY(-2px);
+}
+
+.journalFilter[open] > .journalFilterToggle::after,
+.journalImport[open] > .journalImportToggle::after {
+  transform: rotate(225deg) translateY(-2px);
+}
+
+.journalChips {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+  overflow-x: auto;
+}
+
+.journalChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.journalChip:hover {
+  background: var(--surface-alt);
+}
+
+.journalChipReset {
+  color: var(--muted);
+  background: transparent;
+  border-color: var(--border);
+}
+
+.journalGames {
+  display: grid;
+  gap: 28px;
+}
+
+.journalMonth {
+  display: grid;
+  gap: 6px;
+}
+
+.journalMonthLabel {
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.journalMonthEntries {
+  display: grid;
+}
+
+.journalGame {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 8px;
+  color: var(--text);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.journalGame:hover {
+  text-decoration: none;
+  background: var(--surface-alt);
+}
+
+.journalGameLead {
+  padding-top: 16px;
+  padding-bottom: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.journalGameDate {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.journalGameBody {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.journalGameTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.journalGameOpponent {
+  font-weight: 500;
+}
+
+.journalGameLead .journalGameOpponent {
+  font-weight: 600;
+}
+
+.journalGameResult {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.journalGameResult--win {
+  color: var(--success);
+}
+
+.journalGameResult--loss {
+  color: var(--danger);
+}
+
+.journalGameResult--draw {
+  color: var(--text);
+}
+
+.journalGameMeta {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.journalGameImported {
+  font-style: italic;
+}
+
+.journalMore {
+  justify-self: start;
+}
+
+.journalBlank {
+  display: grid;
+  gap: 12px;
+  padding: 48px 16px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.journalBlankTitle {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.journalBlankHint {
+  color: var(--muted);
+}
+
+.journalBlank :global(.actions) {
+  justify-content: center;
+}
+
+.journalDetailHead {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.journalDetailHeadline {
+  display: grid;
+  gap: 4px;
+}
+
+.journalDetailTitle {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.journalDetailMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.journalDetailDate,
+.journalDetailControl {
+  font-variant-numeric: tabular-nums;
+}
+
+.journalDetailResult {
+  font-weight: 600;
+}
+
+.journalDetailResult--win {
+  color: var(--success);
+}
+
+.journalDetailResult--loss {
+  color: var(--danger);
+}
+
+.journalDetailResult--draw {
+  color: var(--text);
+}
+
+.journalDetailNav {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.journalDetailFinal {
+  display: grid;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.journalDetailFinalLabel {
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.journalDetailFinalClock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+
+.journalDetailFinalClock strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.journalDetailSwatch {
+  width: 10px;
+  height: 10px;
+  background: var(--board-light);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+
+.journalDetailSwatchBlack {
+  background: var(--board-dark);
+}
+
+.journalDetailArrow {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.journalDetailArrowHead {
+  fill: var(--accent);
+}
+
+.journalMoves {
+  display: grid;
+  gap: 2px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.journalMoves button {
+  padding: 4px 8px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.journalMoves button:hover {
+  background: var(--surface-alt);
+}
+
+.journalMoves button.journalMovesActive {
+  font-weight: 700;
+  color: var(--text);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+@media (max-width: 720px) {
+  .journalToolbar,
+  .journalFilterForm {
+    grid-template-columns: 1fr;
+  }
+
+  .journalChips {
+    flex-wrap: nowrap;
+  }
+
+  .journalChip {
+    flex: 0 0 auto;
+  }
+
+  .journalGame {
+    grid-template-columns: 56px minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px 4px;
+  }
+
+  .journalGameTop {
+    flex-wrap: nowrap;
+  }
+
+  .journalGameOpponent {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .journalDetailNav {
+    width: 100%;
+  }
+}

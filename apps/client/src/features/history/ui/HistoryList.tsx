@@ -6,6 +6,7 @@ import { useHistoryPages } from '@/features/history/model/use-history';
 
 import { AppliedFilters, HistoryFilters } from './HistoryFilters';
 import { HistoryGames } from './HistoryGames';
+import styles from './HistoryList.module.css';
 import { HistoryImport } from './HistoryPgnActions';
 
 export function HistoryList() {
@@ -30,8 +31,8 @@ export function HistoryList() {
     setSearchParams(serializeListParams({ ...params, page: next }));
 
   return (
-    <div className="journal-games-page">
-      <div className="journal-toolbar">
+    <div className={styles.journalGamesPage}>
+      <div className={styles.journalToolbar}>
         <HistoryFilters
           params={params}
           onApply={onApply}

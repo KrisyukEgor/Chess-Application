@@ -4,6 +4,8 @@ import { exportAllPgn, type HistoryListParams } from '@/entities/history';
 import { useImportPgn } from '@/features/history/model/use-history';
 import { ru } from '@/shared/i18n';
 
+import styles from './HistoryList.module.css';
+
 function download(text: string, name: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
   const anchor = document.createElement('a');
@@ -43,11 +45,11 @@ export function HistoryImport({ importRef }: ImportProps) {
   const importing = useImportPgn();
 
   return (
-    <details className="journal-import" ref={importRef}>
-      <summary className="journal-import__toggle">{ru.history.importTitle}</summary>
-      <div className="journal-import__body">
+    <details className={styles.journalImport} ref={importRef}>
+      <summary className={styles.journalImportToggle}>{ru.history.importTitle}</summary>
+      <div className={styles.journalImportBody}>
         <textarea
-          className="field__input journal-import__text"
+          className={['field__input', styles.journalImportText].filter(Boolean).join(" ")}
           value={pgn}
           onChange={(event) => setPgn(event.target.value)}
           placeholder={ru.history.importHint}

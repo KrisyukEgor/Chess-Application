@@ -1,5 +1,3454 @@
 # Changes
 
+## 2026-12-10 — Фаза 3: стили в CSS Modules
+
+Три агента и основная сессия перенесли slice-специфичные стили в `*.module.css`: game (5 модулей), admin (расширен существующий), friends/history (подключены и дополнены уже существующие модули). Общие примитивы (`.button`, `.field__input`, `.alert`, `.badge`, `.square`, `.clock`, `.moves`) остались глобальными. Из `index.css` удалены мёртвые дубли перенесённых правил (3373 → 2625 строк) и старый `@keyframes deal`.
+
+Проверки: клиент 23/23, typecheck, сборка (чанк 406 kB), lint. Реальный браузер: 10 экранов, 0 ошибок консоли, 0 горизонтальных переполнений; визуально сверены комната, друзья, история, просмотр партии и админка.
+
+### `apps/client/src/features/admin/ui/AdminAuditTab.tsx` — изменён
+
+```diff
+@@ -42,11 +42,11 @@ export function AdminAuditTab({
+       )}
+       {audit.data?.map((entry) => (
+         <div className={`${styles.row} ${styles.auditRow}`} key={entry.id}>
+-          <time className="admin-ledger-row__date tnum">
++          <time className={`${styles.date} tnum`}>
+             {entry.createdAt.slice(0, 16).replace('T', ' ')}
+           </time>
+           <span>{AUDIT_ACTIONS[entry.action] ?? entry.action}</span>
+-          <span className="admin-ledger-row__details">
++          <span className={styles.details}>
+             {entry.actorId} → {entry.targetId ?? '—'}
+             {entry.reason ? ` · ${ru.admin.reason}: ${entry.reason}` : ''}
+           </span>
+```
+
+### `apps/client/src/features/admin/ui/AdminKpiRow.tsx` — изменён
+
+```diff
+@@ -21,7 +21,7 @@ function KpiCard({
+   incomplete: boolean;
+ }) {
+   let content: ReactNode = value;
+-  if (loading) content = <span className="admin-ledger-skeleton" aria-hidden="true" />;
++  if (loading) content = <span className={styles.skeleton} aria-hidden="true" />;
+   else if (incomplete || value === undefined) content = '—';
+ 
+   const danger = isDanger && (value ?? 0) > 0;
+```
+
+### `apps/client/src/features/admin/ui/AdminPanel.module.css` — изменён
+
+```diff
+@@ -162,6 +162,65 @@
+   padding-top: 8px;
+ }
+ 
++.skeleton {
++  display: inline-block;
++  width: 40px;
++  height: 1em;
++  border-radius: 6px;
++  background: var(--surface-alt);
++}
++
++.skeletonRow {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) 130px minmax(0, auto);
++  align-items: center;
++  gap: 16px;
++  min-height: 48px;
++  padding: 10px 8px;
++  border-bottom: 1px solid var(--border);
++}
++
++.skeletonRow > span {
++  display: block;
++  height: 12px;
++  border-radius: 6px;
++  background: var(--surface-alt);
++}
++
++.skeletonRow > span:nth-child(2) {
++  width: 60%;
++}
++
++.skeletonRow > span:nth-child(3) {
++  width: 80%;
++}
++
++.date,
++.details {
++  color: var(--muted);
++  font-size: 0.875rem;
++}
++
++.details {
++  min-width: 0;
++  overflow-wrap: anywhere;
++}
++
++.empty,
++.error {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 16px 8px;
++  color: var(--muted);
++  border-bottom: 1px solid var(--border);
++}
++
++.error {
++  color: var(--danger);
++}
++
+ @media (max-width: 960px) {
+   .kpiGrid {
+     grid-template-columns: repeat(2, minmax(0, 1fr));
+@@ -189,3 +248,15 @@
+   }
+ }
+ 
++@media (max-width: 560px) {
++  .skeletonRow {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 4px;
++  }
++
++  .empty,
++  .error {
++    flex-wrap: wrap;
++  }
++}
++
+```
+
+### `apps/client/src/features/admin/ui/AdminSettingsCard.tsx` — изменён
+
+```diff
+@@ -32,7 +32,7 @@ export function AdminSettingsCard({
+     <section className={styles.card}>
+       <h2 className="panel__title">{ru.admin.settings}</h2>
+       {settings.isLoading && (
+-        <div className="skeleton-row" aria-hidden="true">
++        <div className={styles.skeletonRow} aria-hidden="true">
+           <span />
+           <span />
+           <span />
+```
+
+### `apps/client/src/features/admin/ui/AdminStates.tsx` — изменён
+
+```diff
+@@ -1,8 +1,10 @@
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './AdminPanel.module.css';
++
+ export function ZoneError({ message, onRetry }: { message: string; onRetry: () => void }) {
+   return (
+-    <div className="admin-ledger-error" role="alert">
++    <div className={styles.error} role="alert">
+       <span>{message}</span>
+       <button className="button button--ghost button--small" type="button" onClick={onRetry}>
+         {ru.admin.retry}
+@@ -15,7 +17,7 @@ export function SkeletonRows() {
+   return (
+     <>
+       {[0, 1, 2].map((row) => (
+-        <div className="skeleton-row" aria-hidden="true" key={row}>
++        <div className={styles.skeletonRow} aria-hidden="true" key={row}>
+           <span />
+           <span />
+           <span />
+@@ -35,7 +37,7 @@ export function EmptyJournal({
+   onExtendPeriod: () => void;
+ }) {
+   return (
+-    <div className="admin-ledger-empty">
++    <div className={styles.empty}>
+       <p>{message}</p>
+       {canExtendPeriod && (
+         <button
+```
+
+### `apps/client/src/features/friends/ui/FriendRequestsList.tsx` — изменён
+
+```diff
+@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
+ import { useFriendActions, useInvitationActions } from '@/features/friends/model/use-friends';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './FriendsPanel.module.css';
++
+ export type DoorEntry =
+   | { kind: 'request'; due: string; request: FriendRequestDto }
+   | { kind: 'invitation'; due: string; invitation: FriendInvitationDto };
+@@ -23,21 +25,21 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
+   const inviteActions = useInvitationActions();
+ 
+   return (
+-    <section className="club-section" id="club-door" aria-label={ru.friends.atDoor}>
++    <section className={styles.clubSection} id="club-door" aria-label={ru.friends.atDoor}>
+       <h2 className="panel__title">{ru.friends.atDoor}</h2>
+       {entries.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
+-      <div className="club-notes">
++      <div className={styles.clubNotes}>
+         {entries.map((entry) =>
+           entry.kind === 'request' ? (
+-            <article className="notice notice--held club-note" key={`request-${entry.request.id}`}>
+-              <div className="club-note__head">
+-                <span className="club-note__name">
++            <article className={['notice', 'notice--held', styles.clubNote].filter(Boolean).join(" ")} key={`request-${entry.request.id}`}>
++              <div className={styles.clubNoteHead}>
++                <span className={styles.clubNoteName}>
+                   {entry.request.requesterName ?? entry.request.requesterId}
+                 </span>
+-                <span className="club-note__kind">{ru.friends.requestLabel}</span>
+-                <span className="club-note__when tnum">{entry.request.createdAt.slice(0, 10)}</span>
++                <span className={styles.clubNoteKind}>{ru.friends.requestLabel}</span>
++                <span className={[styles.clubNoteWhen, 'tnum'].filter(Boolean).join(" ")}>{entry.request.createdAt.slice(0, 10)}</span>
+               </div>
+-              <div className="club-note__actions">
++              <div className={styles.clubNoteActions}>
+                 <button
+                   className="button button--small"
+                   type="button"
+@@ -60,20 +62,20 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
+             </article>
+           ) : (
+             <article
+-              className="notice notice--held club-note"
++              className={['notice', 'notice--held', styles.clubNote].filter(Boolean).join(" ")}
+               key={`invitation-${entry.invitation.id}`}
+             >
+-              <div className="club-note__head">
+-                <span className="club-note__name">
++              <div className={styles.clubNoteHead}>
++                <span className={styles.clubNoteName}>
+                   {entry.invitation.inviterName ?? entry.invitation.inviterId}
+                 </span>
+-                <span className="club-note__kind">{ru.friends.invitationLabel}</span>
+-                <span className="club-note__when tnum">
++                <span className={styles.clubNoteKind}>{ru.friends.invitationLabel}</span>
++                <span className={[styles.clubNoteWhen, 'tnum'].filter(Boolean).join(" ")}>
+                   {ru.room.minutes} {entry.invitation.timeControlMinutes ?? '—'} · {ru.room.increment}{' '}
+                   {entry.invitation.timeControlIncrementSeconds ?? '—'}
+                 </span>
+               </div>
+-              <div className="club-note__actions">
++              <div className={styles.clubNoteActions}>
+                 <button
+                   className="button button--small"
+                   type="button"
+@@ -138,17 +140,17 @@ function OutgoingList({
+   ];
+ 
+   return (
+-    <section className="club-section" id="club-awaiting" aria-label={ru.friends.awaiting}>
++    <section className={styles.clubSection} id="club-awaiting" aria-label={ru.friends.awaiting}>
+       <h2 className="panel__title">{ru.friends.awaiting}</h2>
+       {rows.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
+-      <div className="club-register">
++      <div className={styles.clubRegister}>
+         {rows.map((row) => (
+-          <div className="friend-entry friend-entry--plain" key={row.id}>
+-            <div className="friend-entry__row">
+-              <span className="friend-entry__name-text">{row.name}</span>
+-              <span className="friend-entry__kind">{row.kind}</span>
+-              <span className="friend-entry__when tnum">{row.when}</span>
+-              <div className="friend-entry__actions">
++          <div className={[styles.friendEntry, styles.friendEntryPlain].filter(Boolean).join(" ")} key={row.id}>
++            <div className={styles.friendEntryRow}>
++              <span className={styles.friendEntryNameText}>{row.name}</span>
++              <span className={styles.friendEntryKind}>{row.kind}</span>
++              <span className={[styles.friendEntryWhen, 'tnum'].filter(Boolean).join(" ")}>{row.when}</span>
++              <div className={styles.friendEntryActions}>
+                 <button className="button button--ghost button--small" type="button" onClick={row.cancel}>
+                   {row.cancelLabel}
+                 </button>
+```
+
+### `apps/client/src/features/friends/ui/FriendSearch.tsx` — изменён
+
+```diff
+@@ -4,6 +4,8 @@ import { useSession } from '@/entities/user';
+ import { useFriendActions, useFriendSearch } from '@/features/friends/model/use-friends';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './FriendsPanel.module.css';
++
+ type Props = {
+   onClose: () => void;
+   onInvite: (target: { id: string; username: string }) => void;
+@@ -17,8 +19,8 @@ export function FriendSearch({ onClose, onInvite }: Props) {
+   const started = query.length >= 2;
+ 
+   return (
+-    <section className="panel club-search" aria-label={ru.friends.search}>
+-      <div className="club-search__head">
++    <section className={['panel', styles.clubSearch].filter(Boolean).join(" ")} aria-label={ru.friends.search}>
++      <div className={styles.clubSearchHead}>
+         <h2 className="panel__title">{ru.friends.findPlayer}</h2>
+         <button className="button button--ghost button--small" type="button" onClick={onClose}>
+           {ru.common.dismiss}
+@@ -41,16 +43,16 @@ export function FriendSearch({ onClose, onInvite }: Props) {
+         </p>
+       )}
+       {started && search.data?.items.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
+-      <div className="club-register">
++      <div className={styles.clubRegister}>
+         {search.data?.items.map((item) => (
+-          <div className="friend-entry friend-entry--plain" key={item.id}>
+-            <div className="friend-entry__row">
+-              <span className="friend-entry__name-text">{item.username}</span>
+-              <span className="friend-entry__presence">
+-                <span className="friend-entry__dot" aria-hidden="true" />
++          <div className={[styles.friendEntry, styles.friendEntryPlain].filter(Boolean).join(" ")} key={item.id}>
++            <div className={styles.friendEntryRow}>
++              <span className={styles.friendEntryNameText}>{item.username}</span>
++              <span className={styles.friendEntryPresence}>
++                <span className={styles.friendEntryDot} aria-hidden="true" />
+                 {item.online ? ru.friends.online : ru.friends.offline}
+               </span>
+-              <div className="friend-entry__actions">
++              <div className={styles.friendEntryActions}>
+                 <button
+                   className="button button--small"
+                   type="button"
+```
+
+### `apps/client/src/features/friends/ui/FriendsList.tsx` — изменён
+
+```diff
+@@ -4,29 +4,37 @@ import { useState } from 'react';
+ import { useFriendActions, useFriendGames } from '@/features/friends/model/use-friends';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './FriendsPanel.module.css';
++
+ type Props = {
+   friends: FriendSummaryDto[];
+   onInvite: (target: { id: string; username: string }) => void;
+   onFind: () => void;
+ };
+ 
++const presenceClass: Record<'on' | 'game' | 'off', string> = {
++  on: styles.friendEntryPresenceOn,
++  game: styles.friendEntryPresenceGame,
++  off: '',
++};
++
+ export function FriendsList({ friends, onInvite, onFind }: Props) {
+   const [expanded, setExpanded] = useState<string | null>(null);
+   const games = useFriendGames(expanded);
+   const actions = useFriendActions();
+ 
+   return (
+-    <section className="club-section" id="club-club" aria-label={ru.friends.clubList}>
++    <section className={styles.clubSection} id="club-club" aria-label={ru.friends.clubList}>
+       <h2 className="panel__title">{ru.friends.clubList}</h2>
+       {friends.length === 0 && (
+-        <div className="club-empty club-empty--inline">
+-          <p className="club-empty__text">{ru.friends.emptyHint}</p>
++        <div className={[styles.clubEmpty, styles.clubEmptyInline].filter(Boolean).join(" ")}>
++          <p className={styles.clubEmptyText}>{ru.friends.emptyHint}</p>
+           <button className="button button--ghost button--small" type="button" onClick={onFind}>
+             {ru.friends.findPlayer}
+           </button>
+         </div>
+       )}
+-      <div className="club-register">
++      <div className={styles.clubRegister}>
+         {friends.map((friend) => {
+           const presence = friend.inGame ? 'game' : friend.online ? 'on' : 'off';
+           const presenceLabel = friend.inGame
+@@ -37,10 +45,10 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
+           const isOpen = expanded === friend.id;
+ 
+           return (
+-            <div className="friend-entry" key={friend.id}>
+-              <div className="friend-entry__row">
++            <div className={styles.friendEntry} key={friend.id}>
++              <div className={styles.friendEntryRow}>
+                 <button
+-                  className="friend-entry__name"
++                  className={styles.friendEntryName}
+                   type="button"
+                   aria-expanded={isOpen}
+                   aria-controls={`games-${friend.id}`}
+@@ -48,11 +56,11 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
+                 >
+                   {friend.username}
+                 </button>
+-                <span className={`friend-entry__presence friend-entry__presence--${presence}`}>
+-                  <span className="friend-entry__dot" aria-hidden="true" />
++                <span className={`${styles.friendEntryPresence} ${presenceClass[presence] ?? ''}`}>
++                  <span className={styles.friendEntryDot} aria-hidden="true" />
+                   {presenceLabel}
+                 </span>
+-                <div className="friend-entry__actions">
++                <div className={styles.friendEntryActions}>
+                   <button
+                     className="button button--ghost button--small"
+                     type="button"
+@@ -70,8 +78,8 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
+                 </div>
+               </div>
+               {isOpen && (
+-                <div className="friend-entry__detail" id={`games-${friend.id}`}>
+-                  <div className="friend-entry__detail-head">
++                <div className={styles.friendEntryDetail} id={`games-${friend.id}`}>
++                  <div className={styles.friendEntryDetailHead}>
+                     <button
+                       className="button button--small"
+                       type="button"
+@@ -79,7 +87,7 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
+                     >
+                       {ru.friends.invite}
+                     </button>
+-                    <span className="friend-entry__detail-label">{ru.friends.friendGames}</span>
++                    <span className={styles.friendEntryDetailLabel}>{ru.friends.friendGames}</span>
+                   </div>
+                   {games.isLoading && <p className="page-loader">{ru.common.loading}</p>}
+                   {games.error && (
+@@ -89,12 +97,12 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
+                   )}
+                   {games.data?.length === 0 && <p className="room-hint">{ru.friends.noGames}</p>}
+                   {games.data?.map((game) => (
+-                    <div className="friend-entry-game" key={game.id}>
+-                      <span className="friend-entry-game__date tnum">
++                    <div className={styles.friendEntryGame} key={game.id}>
++                      <span className={[styles.friendEntryGameDate, 'tnum'].filter(Boolean).join(" ")}>
+                         {game.startedAt?.slice(0, 10)}
+                       </span>
+                       <span>{ru.history[game.result]}</span>
+-                      <span className="friend-entry-game__meta">{game.category ?? '—'}</span>
++                      <span className={styles.friendEntryGameMeta}>{game.category ?? '—'}</span>
+                     </div>
+                   ))}
+                 </div>
+```
+
+### `apps/client/src/features/friends/ui/FriendsPanel.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,300 @@
++.clubBook {
++  display: grid;
++  gap: 16px;
++}
++
++.clubToc {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++  padding-bottom: 10px;
++  border-bottom: 1px solid var(--border);
++}
++
++.clubTocItem {
++  display: inline-flex;
++  align-items: center;
++  gap: 10px;
++  min-height: 44px;
++  padding: 8px 14px;
++  font: inherit;
++  color: var(--text);
++  background: transparent;
++  border: 1px solid transparent;
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.clubTocItem:hover {
++  border-color: var(--border);
++}
++
++.clubTocItem[aria-current='location'] {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.clubTocCount {
++  font-weight: 700;
++  color: var(--text);
++}
++
++.clubSection {
++  display: grid;
++  gap: 12px;
++  align-content: start;
++}
++
++.clubNotes {
++  display: grid;
++  gap: 8px;
++}
++
++.clubNote {
++  gap: 8px;
++}
++
++.clubNoteHead,
++.clubNoteActions {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  gap: 4px 12px;
++}
++
++.clubNoteName {
++  font-weight: 600;
++  overflow-wrap: anywhere;
++}
++
++.clubNoteKind,
++.clubNoteWhen {
++  font-size: 0.85rem;
++  color: var(--text);
++}
++
++.clubNoteWhen {
++  margin-left: auto;
++}
++
++.clubNoteActions {
++  align-items: center;
++  gap: 8px;
++}
++
++.clubNoteActions :global(.button) {
++  min-height: 44px;
++}
++
++.clubRegister {
++  display: grid;
++}
++
++.clubEmpty {
++  display: grid;
++  justify-items: start;
++  gap: 12px;
++  max-width: 60ch;
++  padding: 16px 0 24px;
++}
++
++.clubEmptyInline {
++  padding: 0 0 12px;
++}
++
++.clubEmptyTitle {
++  font-size: 1.15rem;
++}
++
++.clubEmptyText {
++  color: var(--muted);
++}
++
++.clubSearch,
++.clubInvite {
++  gap: 16px;
++}
++
++.clubSearchHead,
++.clubInviteHead {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 8px 16px;
++}
++
++.clubSearch :global(.button),
++.clubInvite :global(.button) {
++  min-height: 44px;
++}
++
++@media (max-width: 640px) {
++  .clubToc {
++    flex-wrap: nowrap;
++    overflow-x: auto;
++  }
++
++  .clubTocItem {
++    flex: 0 0 auto;
++    white-space: nowrap;
++  }
++
++  .clubNoteWhen {
++    margin-left: 0;
++  }
++}
++.inviteForm {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
++  gap: 12px;
++  align-items: end;
++}
++
++.friendEntry {
++  padding: 10px 0;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-bottom: 1px solid var(--border);
++  border-radius: 12px;
++  box-shadow: none;
++}
++
++.friendEntry:first-child {
++  border-top: 1px solid var(--border);
++}
++
++.friendEntryRow {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 6px 16px;
++  min-height: 44px;
++}
++
++.friendEntryName, .friendEntryNameText {
++  font: inherit;
++  font-weight: 600;
++  color: var(--text);
++}
++
++.friendEntryName {
++  min-height: 44px;
++  padding: 6px 0;
++  text-align: left;
++  background: transparent;
++  border: 0;
++  cursor: pointer;
++}
++
++.friendEntryName:hover {
++  color: var(--primary);
++  text-decoration: underline;
++}
++
++.friendEntryNameText {
++  overflow-wrap: anywhere;
++}
++
++.friendEntryPresence {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friendEntryDot {
++  width: 8px;
++  height: 8px;
++  background: var(--muted);
++  border-radius: 50%;
++}
++
++.friendEntryPresenceOn .friendEntryDot {
++  background: var(--success);
++}
++
++.friendEntryPresenceGame {
++  color: var(--text);
++}
++
++.friendEntryPresenceGame .friendEntryDot {
++  background: var(--accent);
++}
++
++.friendEntryKind, .friendEntryWhen {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friendEntryWhen {
++  margin-left: auto;
++  overflow-wrap: anywhere;
++}
++
++.friendEntryActions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++  margin-left: auto;
++  opacity: 0;
++  transition: opacity 150ms ease-out;
++}
++
++.friendEntry:hover .friendEntryActions, .friendEntry:focus-within .friendEntryActions, .friendEntryPlain .friendEntryActions {
++  opacity: 1;
++}
++
++.friendEntryActions :global(.button) {
++  min-height: 44px;
++}
++
++.friendEntryDetail {
++  display: grid;
++  gap: 8px;
++  padding: 4px 0 10px;
++}
++
++.friendEntryDetailHead {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 8px 12px;
++}
++
++.friendEntryDetailLabel {
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.friendEntryGame {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px 16px;
++  padding: 6px 0;
++  font-size: 0.875rem;
++  border-top: 1px solid var(--border);
++}
++
++.friendEntryGameDate, .friendEntryGameMeta {
++  color: var(--muted);
++}
++
++.friendEntryGameMeta {
++  margin-left: auto;
++  font-size: 0.85rem;
++}
++
++@media (max-width: 640px) {
++  .clubNoteWhen,
++  .friendEntryWhen,
++  .friendEntryGameMeta {
++    margin-left: 0;
++  }
++  .friendEntryActions {
++    flex-basis: 100%;
++    margin-left: 0;
++    opacity: 1;
++  }
++}
+```
+
+### `apps/client/src/features/friends/ui/FriendsPanel.tsx` — изменён
+
+```diff
+@@ -10,6 +10,7 @@ import { ru } from '@/shared/i18n';
+ import { type DoorEntry, FriendRequestsList } from './FriendRequestsList';
+ import { FriendSearch } from './FriendSearch';
+ import { FriendsList } from './FriendsList';
++import styles from './FriendsPanel.module.css';
+ import { InviteForm } from './InviteForm';
+ 
+ type Section = 'door' | 'club' | 'awaiting' | 'closed';
+@@ -64,20 +65,20 @@ export function FriendsPanel() {
+   ];
+ 
+   return (
+-    <div className="friends club-book">
++    <div className={`friends ${styles.clubBook}`}>
+       {!isEmpty && (
+-        <nav className="club-toc" aria-label={ru.friends.bookTitle}>
++        <nav className={styles.clubToc} aria-label={ru.friends.bookTitle}>
+           {sections.map((item) => (
+             <button
+               key={item.key}
+-              className="club-toc__item"
++              className={styles.clubTocItem}
+               type="button"
+               aria-current={section === item.key ? 'location' : undefined}
+               aria-controls={`club-${item.key}`}
+               onClick={() => setSection(item.key)}
+             >
+               <span>{item.label}</span>
+-              <span className="club-toc__count tnum">{item.count ?? '—'}</span>
++              <span className={`${styles.clubTocCount} tnum`}>{item.count ?? '—'}</span>
+             </button>
+           ))}
+         </nav>
+@@ -91,9 +92,9 @@ export function FriendsPanel() {
+       )}
+ 
+       {isEmpty ? (
+-        <div className="club-empty">
+-          <h2 className="club-empty__title">{ru.friends.emptyBookTitle}</h2>
+-          <p className="club-empty__text">{ru.friends.emptyBookHint}</p>
++        <div className={styles.clubEmpty}>
++          <h2 className={styles.clubEmptyTitle}>{ru.friends.emptyBookTitle}</h2>
++          <p className={styles.clubEmptyText}>{ru.friends.emptyBookHint}</p>
+           <button className="button" type="button" onClick={() => setSearchOpen(true)}>
+             {ru.friends.findPlayer}
+           </button>
+@@ -116,7 +117,7 @@ export function FriendsPanel() {
+             />
+           )}
+           {section === 'closed' && (
+-            <section className="club-section" id="club-closed" aria-label={ru.friends.closedList}>
++            <section className={styles.clubSection} id="club-closed" aria-label={ru.friends.closedList}>
+               <h2 className="panel__title">{ru.friends.closedList}</h2>
+               <p className="room-hint">{ru.friends.closedHint}</p>
+             </section>
+```
+
+### `apps/client/src/features/friends/ui/InviteForm.tsx` — изменён
+
+```diff
+@@ -4,6 +4,8 @@ import { useState } from 'react';
+ import { useInvitationActions } from '@/features/friends/model/use-friends';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './FriendsPanel.module.css';
++
+ type Props = {
+   target: { id: string; username: string };
+   friends: FriendSummaryDto[];
+@@ -18,15 +20,15 @@ export function InviteForm({ target, friends, onClose }: Props) {
+   const send = useInvitationActions().send;
+ 
+   return (
+-    <section className="panel club-invite" aria-label={ru.friends.inviteTitle}>
+-      <div className="club-invite__head">
++    <section className={['panel', styles.clubInvite].filter(Boolean).join(" ")} aria-label={ru.friends.inviteTitle}>
++      <div className={styles.clubInviteHead}>
+         <h2 className="panel__title">{ru.friends.inviteTitle}</h2>
+         <button className="button button--ghost button--small" type="button" onClick={onClose}>
+           {ru.common.dismiss}
+         </button>
+       </div>
+       <form
+-        className="invite-form"
++        className={styles.inviteForm}
+         onSubmit={(event) => {
+           event.preventDefault();
+           if (!invitee) return;
+```
+
+### `apps/client/src/features/game/ui/GameBoardArea.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,103 @@
++.boardStage {
++  position: relative;
++  width: 100%;
++}
++
++.boardClock,
++.boardTools {
++  width: 100%;
++}
++
++.boardTools {
++  display: flex;
++  justify-content: flex-end;
++}
++
++.promotionOverlay {
++  position: absolute;
++  left: 50%;
++  bottom: 4%;
++  z-index: 2;
++  width: min(92%, 340px);
++  transform: translateX(-50%);
++  padding: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  box-shadow: var(--shadow);
++}
++
++.gameStatus {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  margin: 0;
++  padding: 7px 12px;
++  font-size: 0.875rem;
++  font-weight: 600;
++  color: var(--text);
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 999px;
++  width: fit-content;
++  max-width: 100%;
++}
++
++.gameStatusDot {
++  width: 8px;
++  height: 8px;
++  flex: none;
++  border-radius: 50%;
++  background: var(--muted);
++}
++
++.gameStatusActive {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.gameStatusActive .gameStatusDot {
++  background: var(--accent);
++}
++
++.gameStatusDone .gameStatusDot {
++  background: var(--primary);
++}
++
++.gameStatusCheck {
++  color: var(--danger);
++  font-variant-numeric: tabular-nums;
++}
++
++.promotion {
++  display: grid;
++  gap: 8px;
++}
++
++.promotionChoices {
++  display: grid;
++  grid-template-columns: repeat(4, 1fr);
++  gap: 8px;
++}
++
++.promotionPiece {
++  display: grid;
++  gap: 4px;
++  place-items: center;
++  padding: 8px;
++  color: var(--text);
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.promotionPiece :global(.piece) {
++  width: 34px;
++  height: 34px;
++}
++
++.promotionName {
++  font-size: 0.72rem;
++  color: var(--muted);
++}
+```
+
+### `apps/client/src/features/game/ui/GameBoardArea.tsx` — изменён
+
+```diff
+@@ -7,8 +7,14 @@ import { Piece } from '@/shared/ui';
+ 
+ import { Board } from './Board';
+ import { Clock } from './Clock';
++import styles from './GameBoardArea.module.css';
+ 
+ const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
++const STATUS_TONE_CLASS = {
++  active: styles.gameStatusActive,
++  done: styles.gameStatusDone,
++  idle: '',
++} as const;
+ 
+ interface GameBoardAreaProps {
+   state: GameStateDto;
+@@ -68,15 +74,15 @@ export function GameBoardArea({
+ 
+   return (
+     <div className="match-board-column">
+-      <p className={`game-status game-status--${effectiveStatusTone}`} role="status">
+-        <span className="game-status__dot" aria-hidden="true" />
++      <p className={`${styles.gameStatus} ${STATUS_TONE_CLASS[effectiveStatusTone]}`} role="status">
++        <span className={styles.gameStatusDot} aria-hidden="true" />
+         {statusText()}
+         {state.isCheck && state.status === 'in_progress' && (
+-          <span className="game-status__check">{ru.game.check}</span>
++          <span className={styles.gameStatusCheck}>{ru.game.check}</span>
+         )}
+       </p>
+ 
+-      <div className="board-clock board-clock--top">
++      <div className={`${styles.boardClock} board-clock--top`}>
+         <Clock
+           state={state}
+           color={topColor}
+@@ -87,7 +93,7 @@ export function GameBoardArea({
+         />
+       </div>
+ 
+-      <div className="board-stage">
++      <div className={styles.boardStage}>
+         <Board
+           fen={state.fen}
+           myColor={myColor}
+@@ -104,18 +110,22 @@ export function GameBoardArea({
+           onDrop={onDrop}
+         />
+         {promotion && (
+-          <div className="promotion promotion--overlay" role="group" aria-label={ru.game.promotion}>
++          <div
++            className={`${styles.promotion} ${styles.promotionOverlay}`}
++            role="group"
++            aria-label={ru.game.promotion}
++          >
+             <p className="field__label">{ru.game.promotion}</p>
+-            <div className="promotion__choices">
++            <div className={styles.promotionChoices}>
+               {PROMOTIONS.map((piece) => (
+                 <button
+                   key={piece}
+-                  className="promotion__piece"
++                  className={styles.promotionPiece}
+                   type="button"
+                   onClick={() => onPromotion(promotion, piece)}
+                 >
+                   <Piece type={piece} color={myColor ?? 'w'} />
+-                  <span className="promotion__name">{ru.game.pieces[piece]}</span>
++                  <span className={styles.promotionName}>{ru.game.pieces[piece]}</span>
+                 </button>
+               ))}
+             </div>
+@@ -123,7 +133,7 @@ export function GameBoardArea({
+         )}
+       </div>
+ 
+-      <div className="board-clock board-clock--bottom">
++      <div className={`${styles.boardClock} board-clock--bottom`}>
+         <Clock
+           state={state}
+           color={bottomColor}
+@@ -134,7 +144,7 @@ export function GameBoardArea({
+         />
+       </div>
+ 
+-      <div className="board-tools">
++      <div className={styles.boardTools}>
+         <button
+           className="button button--ghost button--small"
+           type="button"
+```
+
+### `apps/client/src/features/game/ui/GameControls.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,8 @@
++.actionsGame {
++  padding-top: 12px;
++  border-top: 1px solid var(--border);
++}
++
++.actionsGame :global(.button--danger) {
++  margin-left: auto;
++}
+```
+
+### `apps/client/src/features/game/ui/GameControls.tsx` — изменён
+
+```diff
+@@ -2,6 +2,8 @@ import type { GameStateDto } from '@chess/shared';
+ 
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './GameControls.module.css';
++
+ interface GameControlsProps {
+   state: GameStateDto;
+   canAct: boolean;
+@@ -22,7 +24,7 @@ export function GameControls({
+   if (!canAct) return null;
+ 
+   return (
+-    <div className="actions actions--game">
++    <div className={`actions ${styles.actionsGame}`}>
+       <button
+         className="button button--ghost"
+         type="button"
+```
+
+### `apps/client/src/features/game/ui/GameView.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,14 @@
++.matchCardLive {
++  animation: deal 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
++}
++
++@keyframes deal {
++  from {
++    transform: translateY(6px);
++    opacity: 0.94;
++  }
++  to {
++    transform: none;
++    opacity: 1;
++  }
++}
+```
+
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -9,6 +9,7 @@ import { getLocale, ru } from '@/shared/i18n';
+ 
+ import { GameBoardArea } from './GameBoardArea';
+ import { GameControls } from './GameControls';
++import styles from './GameView.module.css';
+ import { HeldPanel } from './HeldPanel';
+ import { MoveList } from './MoveList';
+ 
+@@ -76,7 +77,7 @@ export function GameView({
+           </button>
+         </p>
+       )}
+-      <div className="match-card match-card--live">
++      <div className={`match-card ${styles.matchCardLive}`}>
+         <GameBoardArea
+           state={state}
+           myColor={myColor}
+```
+
+### `apps/client/src/features/game/ui/HeldPanel.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,42 @@
++.heldSlot {
++  display: flex;
++  align-items: center;
++  min-height: 64px;
++  padding: 10px 12px;
++  font-size: 0.9rem;
++  border-top: 1px solid var(--border);
++  border-bottom: 1px solid var(--border);
++}
++
++.heldSlotBody {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 10px;
++  width: 100%;
++  margin: 0;
++}
++
++.heldSlotBodyError {
++  color: var(--danger);
++}
++
++.heldSlotTitle {
++  width: 100%;
++  margin: 0;
++  font-weight: 700;
++}
++
++.heldSlotEmpty {
++  margin: 0;
++  color: var(--muted);
++}
++
++.heldSlotActive {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.heldSlotDone {
++  background: var(--surface-alt);
++}
+```
+
+### `apps/client/src/features/game/ui/HeldPanel.tsx` — изменён
+
+```diff
+@@ -5,8 +5,16 @@ import { type ReactNode } from 'react';
+ import type { Premove } from '@/entities/game';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './HeldPanel.module.css';
++
+ type ConfirmAction = 'resign' | 'draw' | null;
+ 
++const HELD_TONE_CLASS = {
++  active: styles.heldSlotActive,
++  done: styles.heldSlotDone,
++  idle: '',
++} as const;
++
+ interface HeldPanelProps {
+   state: GameStateDto;
+   drawByMe: boolean;
+@@ -52,7 +60,7 @@ export function HeldPanel({
+   const body = () => {
+     if (confirmAction) {
+       return (
+-        <div className="held-slot__body" role="alertdialog">
++        <div className={styles.heldSlotBody} role="alertdialog">
+           <p>{confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}</p>
+           <div className="actions">
+             <button
+@@ -78,7 +86,7 @@ export function HeldPanel({
+     }
+     if (drawByThem) {
+       return (
+-        <div className="held-slot__body">
++        <div className={styles.heldSlotBody}>
+           <p>{ru.game.drawPendingTheirs}</p>
+           <div className="actions">
+             <button className="button" type="button" onClick={() => onAct(WS_EVENTS.GAME.DRAW_ACCEPT)}>
+@@ -97,7 +105,7 @@ export function HeldPanel({
+     }
+     if (takebackByThem) {
+       return (
+-        <div className="held-slot__body">
++        <div className={styles.heldSlotBody}>
+           <p>{ru.game.takebackPendingTheirs}</p>
+           <div className="actions">
+             <button
+@@ -118,11 +126,11 @@ export function HeldPanel({
+         </div>
+       );
+     }
+-    if (drawByMe) return <p className="held-slot__body">{ru.game.drawPendingMine}</p>;
+-    if (takebackByMe) return <p className="held-slot__body">{ru.game.takebackPendingMine}</p>;
++    if (drawByMe) return <p className={styles.heldSlotBody}>{ru.game.drawPendingMine}</p>;
++    if (takebackByMe) return <p className={styles.heldSlotBody}>{ru.game.takebackPendingMine}</p>;
+     if (planned) {
+       return (
+-        <div className="held-slot__body">
++        <div className={styles.heldSlotBody}>
+           <span>
+             {ru.game.premovePlanned}: {planned.from} → {planned.to}
+           </span>
+@@ -134,8 +142,8 @@ export function HeldPanel({
+     }
+     if (state.status === 'finished') {
+       return (
+-        <div className="held-slot__body">
+-          <p className="held-slot__title">{resultText()}</p>
++        <div className={styles.heldSlotBody}>
++          <p className={styles.heldSlotTitle}>{resultText()}</p>
+           {state.reason && <p className="room-hint">{ru.game.reason[state.reason]}</p>}
+           {heldActions}
+         </div>
+@@ -143,16 +151,16 @@ export function HeldPanel({
+     }
+     if (illegal) {
+       return (
+-        <p className="held-slot__body held-slot__body--error" role="status">
++        <p className={`${styles.heldSlotBody} ${styles.heldSlotBodyError}`} role="status">
+           {ru.game.illegalMove}
+         </p>
+       );
+     }
+-    return <p className="held-slot__empty">{ru.game.heldEmpty}</p>;
++    return <p className={styles.heldSlotEmpty}>{ru.game.heldEmpty}</p>;
+   };
+ 
+   return (
+-    <div className={`held-slot held-slot--${heldTone}`} aria-live="polite">
++    <div className={`${styles.heldSlot} ${HELD_TONE_CLASS[heldTone]}`} aria-live="polite">
+       {body()}
+     </div>
+   );
+```
+
+### `apps/client/src/features/game/ui/MoveList.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,53 @@
++.movesBlock {
++  display: grid;
++  gap: 8px;
++}
++
++.moves {
++  max-height: 180px;
++  overflow: auto;
++  margin: 0;
++  padding: 12px;
++  list-style: none;
++  font-size: 0.9rem;
++  font-variant-numeric: tabular-nums;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.movesNum {
++  margin-right: 6px;
++  color: var(--muted);
++}
++
++.moves li {
++  padding: 2px 0;
++}
++
++.moves li:last-child {
++  color: var(--text);
++  font-weight: 600;
++}
++
++.moves button {
++  padding: 2px 6px;
++  font: inherit;
++  color: inherit;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.moves button:hover,
++.moves :global(button.moves__active) {
++  color: var(--primary-text);
++  background: var(--primary);
++}
++
++.moves {
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 8px;
++}
+```
+
+### `apps/client/src/features/game/ui/MoveList.tsx` — изменён
+
+```diff
+@@ -3,6 +3,8 @@ import type { GameStateDto } from '@chess/shared';
+ import { formatMove, type Notation } from '@/entities/game';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './MoveList.module.css';
++
+ interface MoveListProps {
+   moves: GameStateDto['moves'];
+   notation: Notation;
+@@ -12,7 +14,7 @@ interface MoveListProps {
+ 
+ export function MoveList({ moves, notation, onNotationChange, russian }: MoveListProps) {
+   return (
+-    <div className="moves-block">
++    <div className={styles.movesBlock}>
+       <div className="moves-head">
+         <h3 className="field__label">{ru.game.moves}</h3>
+         <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
+@@ -35,10 +37,10 @@ export function MoveList({ moves, notation, onNotationChange, russian }: MoveLis
+       {moves.length === 0 ? (
+         <p className="room-hint">{ru.game.noMoves}</p>
+       ) : (
+-        <ol className="moves">
++        <ol className={styles.moves}>
+           {Array.from({ length: Math.ceil(moves.length / 2) }, (_, index) => (
+             <li key={index}>
+-              <span className="moves__num">{index + 1}.</span>{' '}
++              <span className={styles.movesNum}>{index + 1}.</span>{' '}
+               {moves[index * 2] ? formatMove(moves[index * 2], notation, russian) : ''}{' '}
+               {moves[index * 2 + 1] ? formatMove(moves[index * 2 + 1], notation, russian) : ''}
+             </li>
+```
+
+### `apps/client/src/features/history/ui/HistoryFilters.tsx` — изменён
+
+```diff
+@@ -5,6 +5,7 @@ import type { HistoryListParams } from '@/entities/history';
+ import { serializeListParams } from '@/features/history/model/journal';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './HistoryList.module.css';
+ import { PgnExportButton } from './HistoryPgnActions';
+ 
+ type Filters = {
+@@ -65,12 +66,12 @@ export function HistoryFilters({ params, onApply, onClear, onExportError }: Prop
+   };
+ 
+   return (
+-    <details className="journal-filter" ref={filtersRef}>
+-      <summary className="journal-filter__toggle">
++    <details className={styles.journalFilter} ref={filtersRef}>
++      <summary className={styles.journalFilterToggle}>
+         {ru.history.filters}
+-        {applied.length > 0 && <span className="journal-filter__count">{applied.length}</span>}
++        {applied.length > 0 && <span className={styles.journalFilterCount}>{applied.length}</span>}
+       </summary>
+-      <form className="journal-filter__form" onSubmit={apply}>
++      <form className={styles.journalFilterForm} onSubmit={apply}>
+         <label className="field">
+           <span className="field__label">{ru.history.result}</span>
+           <select className="field__input" {...register('result')}>
+@@ -109,7 +110,7 @@ export function HistoryFilters({ params, onApply, onClear, onExportError }: Prop
+           <span className="field__label">{ru.history.to}</span>
+           <input className="field__input" type="date" {...register('to')} />
+         </label>
+-        <div className="actions journal-filter__actions">
++        <div className={['actions', styles.journalFilterActions].filter(Boolean).join(" ")}>
+           <button className="button button--small" type="submit">
+             {ru.history.apply}
+           </button>
+@@ -163,11 +164,11 @@ export function AppliedFilters({ params, onApply, onClear }: AppliedProps) {
+   if (applied.length === 0) return null;
+ 
+   return (
+-    <ul className="journal-chips" aria-label={ru.history.appliedFilters}>
++    <ul className={styles.journalChips} aria-label={ru.history.appliedFilters}>
+       {applied.map((chip) => (
+         <li key={chip.key}>
+           <button
+-            className="journal-chip"
++            className={styles.journalChip}
+             type="button"
+             aria-label={`${ru.history.removeFilter}: ${chip.label}`}
+             onClick={() => removeFilter(chip.key)}
+@@ -178,7 +179,7 @@ export function AppliedFilters({ params, onApply, onClear }: AppliedProps) {
+         </li>
+       ))}
+       <li>
+-        <button className="journal-chip journal-chip--reset" type="button" onClick={onClear}>
++        <button className={[styles.journalChip, styles.journalChipReset].filter(Boolean).join(" ")} type="button" onClick={onClear}>
+           {ru.history.resetAll}
+         </button>
+       </li>
+```
+
+### `apps/client/src/features/history/ui/HistoryGames.tsx` — изменён
+
+```diff
+@@ -7,6 +7,8 @@ import { groupByMonth, serializeListParams, shortDate } from '@/features/history
+ import { useHistoryPages } from '@/features/history/model/use-history';
+ import { getLocale, ru } from '@/shared/i18n';
+ 
++import styles from './HistoryList.module.css';
++
+ type Props = {
+   list: ReturnType<typeof useHistoryPages>;
+   params: HistoryListParams;
+@@ -39,9 +41,9 @@ export function HistoryGames({ list, params, onPageChange, importRef }: Props) {
+       {error && <p className="alert alert--error" role="alert">{ru.common.unknownError}</p>}
+ 
+       {data && items.length === 0 && !isLoading && (
+-        <section className="journal-blank">
+-          <h2 className="journal-blank__title">{ru.history.emptyTitle}</h2>
+-          <p className="journal-blank__hint">{ru.history.emptyHint}</p>
++        <section className={styles.journalBlank}>
++          <h2 className={styles.journalBlankTitle}>{ru.history.emptyTitle}</h2>
++          <p className={styles.journalBlankHint}>{ru.history.emptyHint}</p>
+           <div className="actions">
+             <Link className="button" to="/room">
+               {ru.history.playGame}
+@@ -60,33 +62,33 @@ export function HistoryGames({ list, params, onPageChange, importRef }: Props) {
+       )}
+ 
+       {data && items.length > 0 && (
+-        <div className="journal-games">
++        <div className={styles.journalGames}>
+           {groups.map((group) => (
+-            <section className="journal-month" key={group.key}>
+-              <h2 className="journal-month__label">{group.label}</h2>
+-              <div className="journal-month__entries">
++            <section className={styles.journalMonth} key={group.key}>
++              <h2 className={styles.journalMonthLabel}>{group.label}</h2>
++              <div className={styles.journalMonthEntries}>
+                 {group.items.map((game, index) => (
+                   <Link
+                     className={`journal-game journal-game--${game.result}${index === 0 ? ' journal-game--lead' : ''}`}
+                     key={game.id}
+                     to={detailPath(game.id)}
+                   >
+-                    <time className="journal-game__date" dateTime={game.startedAt}>
++                    <time className={styles.journalGameDate} dateTime={game.startedAt}>
+                       {shortDate(game.startedAt)}
+                     </time>
+-                    <span className="journal-game__body">
+-                      <span className="journal-game__top">
+-                        <strong className="journal-game__opponent">{opponentName(game)}</strong>
++                    <span className={styles.journalGameBody}>
++                      <span className={styles.journalGameTop}>
++                        <strong className={styles.journalGameOpponent}>{opponentName(game)}</strong>
+                         <span className={`journal-game__result journal-game__result--${game.result}`}>
+                           {ru.history[game.result]}
+                         </span>
+                       </span>
+-                      <span className="journal-game__meta">
++                      <span className={styles.journalGameMeta}>
+                         {game.myColor === 'w' ? ru.room.white : ru.room.black} ·{' '}
+                         {game.category ? ru.profile[game.category] : '—'} · {game.plies}{' '}
+                         {ru.history.plies}
+                         {game.isImported && (
+-                          <span className="journal-game__imported"> · {ru.history.importedNote}</span>
++                          <span className={styles.journalGameImported}> · {ru.history.importedNote}</span>
+                         )}
+                       </span>
+                     </span>
+@@ -97,7 +99,7 @@ export function HistoryGames({ list, params, onPageChange, importRef }: Props) {
+           ))}
+           {hasNextPage && (
+             <button
+-              className="button button--ghost journal-more"
++              className={['button', 'button--ghost', styles.journalMore].filter(Boolean).join(" ")}
+               type="button"
+               disabled={isFetchingNextPage}
+               onClick={() => onPageChange(page + 1)}
+@@ -109,4 +111,4 @@ export function HistoryGames({ list, params, onPageChange, importRef }: Props) {
+       )}
+     </>
+   );
+-}
++}
+\ No newline at end of file
+```
+
+### `apps/client/src/features/history/ui/HistoryList.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,418 @@
++.journalGamesPage {
++  display: grid;
++  gap: 20px;
++}
++
++.journalToolbar {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
++  align-items: start;
++  gap: 12px;
++}
++
++.journalFilterToggle,
++.journalImportToggle {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  padding: 10px 14px;
++  font-weight: 600;
++  color: var(--text);
++  cursor: pointer;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.journalFilterToggle:hover,
++.journalImportToggle:hover {
++  background: var(--surface-alt);
++}
++
++.journalFilter[open] > .journalFilterToggle,
++.journalImport[open] > .journalImportToggle {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.journalFilterCount {
++  min-width: 20px;
++  padding: 0 6px;
++  font-size: 0.78rem;
++  text-align: center;
++  font-variant-numeric: tabular-nums;
++  color: var(--text);
++  background: var(--surface);
++  border: 1px solid var(--accent);
++  border-radius: 999px;
++}
++
++.journalFilterForm,
++.journalImportBody {
++  display: grid;
++  gap: 12px;
++  margin-top: 8px;
++  padding: 16px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++.journalFilterForm {
++  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
++}
++
++.journalFilterActions {
++  grid-column: 1 / -1;
++}
++
++.journalImportText {
++  min-height: 88px;
++  resize: vertical;
++  font-size: 0.85rem;
++}
++
++.journalFilterToggle::after,
++.journalImportToggle::after {
++  content: '';
++  width: 6px;
++  height: 6px;
++  margin-left: auto;
++  border-right: 2px solid var(--accent);
++  border-bottom: 2px solid var(--accent);
++  transform: rotate(45deg) translateY(-2px);
++}
++
++.journalFilter[open] > .journalFilterToggle::after,
++.journalImport[open] > .journalImportToggle::after {
++  transform: rotate(225deg) translateY(-2px);
++}
++
++.journalChips {
++  display: flex;
++  gap: 8px;
++  margin: 0;
++  padding: 2px 0;
++  list-style: none;
++  overflow-x: auto;
++}
++
++.journalChip {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  padding: 5px 10px;
++  font-size: 0.85rem;
++  white-space: nowrap;
++  color: var(--text);
++  background: var(--accent-soft);
++  border: 1px solid var(--accent);
++  border-radius: 999px;
++  cursor: pointer;
++}
++
++.journalChip:hover {
++  background: var(--surface-alt);
++}
++
++.journalChipReset {
++  color: var(--muted);
++  background: transparent;
++  border-color: var(--border);
++}
++
++.journalGames {
++  display: grid;
++  gap: 28px;
++}
++
++.journalMonth {
++  display: grid;
++  gap: 6px;
++}
++
++.journalMonthLabel {
++  font-size: 1.15rem;
++  font-weight: 600;
++  letter-spacing: -0.01em;
++}
++
++.journalMonthEntries {
++  display: grid;
++}
++
++.journalGame {
++  display: grid;
++  grid-template-columns: 88px minmax(0, 1fr);
++  gap: 16px;
++  padding: 12px 8px;
++  color: var(--text);
++  text-decoration: none;
++  border-bottom: 1px solid var(--border);
++}
++
++.journalGame:hover {
++  text-decoration: none;
++  background: var(--surface-alt);
++}
++
++.journalGameLead {
++  padding-top: 16px;
++  padding-bottom: 14px;
++  border-top: 1px solid var(--border);
++}
++
++.journalGameDate {
++  font-size: 0.9rem;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.journalGameBody {
++  display: grid;
++  gap: 2px;
++  min-width: 0;
++}
++
++.journalGameTop {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 4px 16px;
++}
++
++.journalGameOpponent {
++  font-weight: 500;
++}
++
++.journalGameLead .journalGameOpponent {
++  font-weight: 600;
++}
++
++.journalGameResult {
++  font-size: 0.9rem;
++  font-weight: 600;
++}
++
++.journalGameResult--win {
++  color: var(--success);
++}
++
++.journalGameResult--loss {
++  color: var(--danger);
++}
++
++.journalGameResult--draw {
++  color: var(--text);
++}
++
++.journalGameMeta {
++  font-size: 0.85rem;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.journalGameImported {
++  font-style: italic;
++}
++
++.journalMore {
++  justify-self: start;
++}
++
++.journalBlank {
++  display: grid;
++  gap: 12px;
++  padding: 48px 16px;
++  text-align: center;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++}
++
++.journalBlankTitle {
++  font-size: 1.15rem;
++  font-weight: 600;
++}
++
++.journalBlankHint {
++  color: var(--muted);
++}
++
++.journalBlank :global(.actions) {
++  justify-content: center;
++}
++
++.journalDetailHead {
++  grid-column: 1 / -1;
++  display: flex;
++  flex-wrap: wrap;
++  align-items: start;
++  justify-content: space-between;
++  gap: 12px 24px;
++  padding-bottom: 14px;
++  border-bottom: 1px solid var(--border);
++}
++
++.journalDetailHeadline {
++  display: grid;
++  gap: 4px;
++}
++
++.journalDetailTitle {
++  font-size: 1.15rem;
++  font-weight: 600;
++}
++
++.journalDetailMeta {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 4px 16px;
++  font-size: 0.875rem;
++  color: var(--muted);
++}
++
++.journalDetailDate,
++.journalDetailControl {
++  font-variant-numeric: tabular-nums;
++}
++
++.journalDetailResult {
++  font-weight: 600;
++}
++
++.journalDetailResult--win {
++  color: var(--success);
++}
++
++.journalDetailResult--loss {
++  color: var(--danger);
++}
++
++.journalDetailResult--draw {
++  color: var(--text);
++}
++
++.journalDetailNav {
++  display: flex;
++  gap: 8px;
++  align-items: center;
++}
++
++.journalDetailFinal {
++  display: grid;
++  gap: 4px;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.journalDetailFinalLabel {
++  font-size: 0.75rem;
++  letter-spacing: 0.06em;
++  text-transform: uppercase;
++}
++
++.journalDetailFinalClock {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  color: var(--text);
++}
++
++.journalDetailFinalClock strong {
++  margin-left: auto;
++  font-variant-numeric: tabular-nums;
++}
++
++.journalDetailSwatch {
++  width: 10px;
++  height: 10px;
++  background: var(--board-light);
++  border: 1px solid var(--border);
++  border-radius: 50%;
++}
++
++.journalDetailSwatchBlack {
++  background: var(--board-dark);
++}
++
++.journalDetailArrow {
++  stroke: var(--accent);
++  stroke-width: 2.5;
++  stroke-linecap: round;
++}
++
++.journalDetailArrowHead {
++  fill: var(--accent);
++}
++
++.journalMoves {
++  display: grid;
++  gap: 2px;
++  max-height: 320px;
++  overflow: auto;
++  padding: 8px;
++  font-size: 0.9rem;
++  font-variant-numeric: tabular-nums;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.journalMoves button {
++  padding: 4px 8px;
++  font: inherit;
++  color: inherit;
++  text-align: left;
++  background: transparent;
++  border: 0;
++  border-radius: 6px;
++  cursor: pointer;
++}
++
++.journalMoves button:hover {
++  background: var(--surface-alt);
++}
++
++.journalMoves button.journalMovesActive {
++  font-weight: 700;
++  color: var(--text);
++  background: var(--accent-soft);
++  box-shadow: inset 0 0 0 1px var(--accent);
++}
++
++@media (max-width: 720px) {
++  .journalToolbar,
++  .journalFilterForm {
++    grid-template-columns: 1fr;
++  }
++
++  .journalChips {
++    flex-wrap: nowrap;
++  }
++
++  .journalChip {
++    flex: 0 0 auto;
++  }
++
++  .journalGame {
++    grid-template-columns: 56px minmax(0, 1fr);
++    gap: 12px;
++    padding: 10px 4px;
++  }
++
++  .journalGameTop {
++    flex-wrap: nowrap;
++  }
++
++  .journalGameOpponent {
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++  }
++
++  .journalDetailNav {
++    width: 100%;
++  }
++}
+```
+
+### `apps/client/src/features/history/ui/HistoryList.tsx` — изменён
+
+```diff
+@@ -6,6 +6,7 @@ import { useHistoryPages } from '@/features/history/model/use-history';
+ 
+ import { AppliedFilters, HistoryFilters } from './HistoryFilters';
+ import { HistoryGames } from './HistoryGames';
++import styles from './HistoryList.module.css';
+ import { HistoryImport } from './HistoryPgnActions';
+ 
+ export function HistoryList() {
+@@ -30,8 +31,8 @@ export function HistoryList() {
+     setSearchParams(serializeListParams({ ...params, page: next }));
+ 
+   return (
+-    <div className="journal-games-page">
+-      <div className="journal-toolbar">
++    <div className={styles.journalGamesPage}>
++      <div className={styles.journalToolbar}>
+         <HistoryFilters
+           params={params}
+           onApply={onApply}
+@@ -47,4 +48,4 @@ export function HistoryList() {
+       <HistoryGames list={list} params={params} onPageChange={onPageChange} importRef={importRef} />
+     </div>
+   );
+-}
++}
+\ No newline at end of file
+```
+
+### `apps/client/src/features/history/ui/HistoryPgnActions.tsx` — изменён
+
+```diff
+@@ -4,6 +4,8 @@ import { exportAllPgn, type HistoryListParams } from '@/entities/history';
+ import { useImportPgn } from '@/features/history/model/use-history';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './HistoryList.module.css';
++
+ function download(text: string, name: string): void {
+   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+   const anchor = document.createElement('a');
+@@ -43,11 +45,11 @@ export function HistoryImport({ importRef }: ImportProps) {
+   const importing = useImportPgn();
+ 
+   return (
+-    <details className="journal-import" ref={importRef}>
+-      <summary className="journal-import__toggle">{ru.history.importTitle}</summary>
+-      <div className="journal-import__body">
++    <details className={styles.journalImport} ref={importRef}>
++      <summary className={styles.journalImportToggle}>{ru.history.importTitle}</summary>
++      <div className={styles.journalImportBody}>
+         <textarea
+-          className="field__input journal-import__text"
++          className={['field__input', styles.journalImportText].filter(Boolean).join(" ")}
+           value={pgn}
+           onChange={(event) => setPgn(event.target.value)}
+           placeholder={ru.history.importHint}
+```
+
+### `apps/client/src/features/history/ui/HistoryViewer.tsx` — изменён
+
+```diff
+@@ -15,6 +15,8 @@ import { useHistory } from '@/features/history/model/use-history';
+ import { getLocale, ru } from '@/shared/i18n';
+ import { Piece } from '@/shared/ui';
+ 
++import styles from './HistoryList.module.css';
++
+ const STANDARD_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ const SPEEDS = [
+   { label: '0.5×', ms: 2000 },
+@@ -162,18 +164,18 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
+   };
+ 
+   return (
+-    <div className="journal-detail match-card">
+-      <div className="journal-detail__head">
+-        <div className="journal-detail__headline">
+-          <h2 className="journal-detail__title">{ru.history.record}</h2>
+-          <p className="journal-detail__meta">
+-            <time className="journal-detail__date" dateTime={detail.startedAt}>
++    <div className="match-card">
++      <div className={styles.journalDetailHead}>
++        <div className={styles.journalDetailHeadline}>
++          <h2 className={styles.journalDetailTitle}>{ru.history.record}</h2>
++          <p className={styles.journalDetailMeta}>
++            <time className={styles.journalDetailDate} dateTime={detail.startedAt}>
+               {detail.startedAt?.slice(0, 10) ?? ru.history.undated}
+             </time>
+-            <span className={`journal-detail__result journal-detail__result--${detail.result}`}>
++            <span className={`${styles.journalDetailResult} ${styles[`journalDetailResult--${detail.result}`] ?? ''}`}>
+               {ru.history[detail.result]}
+             </span>
+-            <span className="journal-detail__control">
++            <span className={styles.journalDetailControl}>
+               {ru.history.timeControl}:{' '}
+               {detail.timeControl
+                 ? `${detail.timeControl.minutes}+${detail.timeControl.incrementSeconds}`
+@@ -181,7 +183,7 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
+             </span>
+           </p>
+         </div>
+-        <div className="journal-detail__nav" role="group" aria-label={ru.history.recordNav}>
++        <div className={styles.journalDetailNav} role="group" aria-label={ru.history.recordNav}>
+           <button
+             className="button button--ghost button--small"
+             type="button"
+@@ -251,11 +253,11 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
+                     markerHeight="5"
+                     orient="auto"
+                   >
+-                    <path className="journal-detail__arrow-head" d="M 0 0 L 10 5 L 0 10 z" />
++                    <path className={styles.journalDetailArrowHead} d="M 0 0 L 10 5 L 0 10 z" />
+                   </marker>
+                 </defs>
+                 <line
+-                  className="journal-detail__arrow"
++                  className={styles.journalDetailArrow}
+                   x1={start.x}
+                   y1={start.y}
+                   x2={end.x}
+@@ -266,15 +268,15 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
+             )}
+           </svg>
+         </div>
+-        <p className="journal-detail__final">
+-          <span className="journal-detail__final-label">{ru.history.finalTime}</span>
+-          <span className="journal-detail__final-clock">
+-            <span className="journal-detail__swatch" />
++        <p className={styles.journalDetailFinal}>
++          <span className={styles.journalDetailFinalLabel}>{ru.history.finalTime}</span>
++          <span className={styles.journalDetailFinalClock}>
++            <span className={styles.journalDetailSwatch} />
+             {detail.whiteName ?? detail.whitePlayerId}
+             <strong>{formatClock(clockFor('w'))}</strong>
+           </span>
+-          <span className="journal-detail__final-clock">
+-            <span className="journal-detail__swatch journal-detail__swatch--black" />
++          <span className={styles.journalDetailFinalClock}>
++            <span className={[styles.journalDetailSwatch, styles.journalDetailSwatchBlack].filter(Boolean).join(" ")} />
+             {detail.blackName ?? detail.blackPlayerId}
+             <strong>{formatClock(clockFor('b'))}</strong>
+           </span>
+@@ -365,7 +367,7 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
+             </button>
+           </div>
+         </div>
+-        <ol className="journal-moves">
++        <ol className={styles.journalMoves}>
+           {moves.map((move, index) => (
+             <li key={move.halfmove}>
+               <button
+@@ -398,4 +400,4 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
+       </div>
+     </div>
+   );
+-}
++}
+\ No newline at end of file
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -297,18 +297,19 @@ select {
+ }
+ 
+ @media (max-width: 760px) {
+-  .auth-card--invitation {
++
++.auth-card--invitation {
+     grid-template-columns: 1fr;
+   }
+ 
+-  .auth-card__note {
++.auth-card__note {
+     gap: 16px;
+     padding: 24px;
+     border-right: 0;
+     border-bottom: 1px solid var(--border);
+   }
+ 
+-  .auth-card__sheet {
++.auth-card__sheet {
+     padding: 24px;
+   }
+ }
+@@ -778,21 +779,22 @@ select {
+ }
+ 
+ @media (max-width: 900px) {
+-  .header__crumb {
++
++.header__crumb {
+     display: none;
+   }
+ 
+   .home-canvas,
+   .home-routes__group--table,
+-  .home-routes__group--desk {
++.home-routes__group--desk {
+     grid-template-columns: 1fr;
+   }
+ 
+-  .home-route--wide {
++.home-route--wide {
+     grid-column: auto;
+   }
+ 
+-  .home-hero {
++.home-hero {
+     padding: 16px 0;
+   }
+ }
+@@ -969,12 +971,13 @@ select {
+ }
+ 
+ @media (max-width: 900px) {
+-  .profile-stats {
++
++.profile-stats {
+     grid-template-columns: repeat(2, minmax(0, 1fr));
+   }
+ 
+   .profile-colors,
+-  .sheet-fields {
++.sheet-fields {
+     grid-template-columns: 1fr;
+   }
+ }
+@@ -1044,20 +1047,7 @@ select {
+   grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+ }
+ 
+-.match-card--live {
+-  animation: deal 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
+-}
+ 
+-@keyframes deal {
+-  from {
+-    transform: translateY(6px);
+-    opacity: 0.94;
+-  }
+-  to {
+-    transform: none;
+-    opacity: 1;
+-  }
+-}
+ 
+ .room-hub {
+   grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+@@ -1091,11 +1081,12 @@ select {
+ }
+ 
+ @media (max-width: 900px) {
+-  .room-hub {
++
++.room-hub {
+     grid-template-columns: 1fr;
+   }
+ 
+-  .room-hub__join {
++.room-hub__join {
+     padding: 16px 0 0;
+     border-top: 1px solid var(--border);
+     border-left: 0;
+@@ -1109,34 +1100,10 @@ select {
+   min-width: 0;
+ }
+ 
+-.board-stage {
+-  position: relative;
+-  width: 100%;
+-}
+ 
+ .board-clock,
+-.board-tools {
+-  width: 100%;
+-}
+ 
+-.board-tools {
+-  display: flex;
+-  justify-content: flex-end;
+-}
+ 
+-.promotion--overlay {
+-  position: absolute;
+-  left: 50%;
+-  bottom: 4%;
+-  z-index: 2;
+-  width: min(92%, 340px);
+-  transform: translateX(-50%);
+-  padding: 10px;
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 10px;
+-  box-shadow: var(--shadow);
+-}
+ 
+ .match-board .square:disabled {
+   cursor: default;
+@@ -1317,47 +1284,11 @@ select {
+   --piece-stroke: #e8dfc6;
+ }
+ 
+-.game-status {
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-  margin: 0;
+-  padding: 7px 12px;
+-  font-size: 0.875rem;
+-  font-weight: 600;
+-  color: var(--text);
+-  background: var(--surface-alt);
+-  border: 1px solid var(--border);
+-  border-radius: 999px;
+-  width: fit-content;
+-  max-width: 100%;
+-}
+ 
+-.game-status__dot {
+-  width: 8px;
+-  height: 8px;
+-  flex: none;
+-  border-radius: 50%;
+-  background: var(--muted);
+-}
+ 
+-.game-status--active {
+-  background: var(--accent-soft);
+-  border-color: var(--accent);
+-}
+ 
+-.game-status--active .game-status__dot {
+-  background: var(--accent);
+-}
+ 
+-.game-status--done .game-status__dot {
+-  background: var(--primary);
+-}
+ 
+-.game-status__check {
+-  color: var(--danger);
+-  font-variant-numeric: tabular-nums;
+-}
+ 
+ .clocks {
+   display: grid;
+@@ -1443,48 +1374,12 @@ select {
+   background: var(--surface-alt);
+ }
+ 
+-.held-slot {
+-  display: flex;
+-  align-items: center;
+-  min-height: 64px;
+-  padding: 10px 12px;
+-  font-size: 0.9rem;
+-  border-top: 1px solid var(--border);
+-  border-bottom: 1px solid var(--border);
+-}
+ 
+-.held-slot__body {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  gap: 10px;
+-  width: 100%;
+-  margin: 0;
+-}
+ 
+-.held-slot__body--error {
+-  color: var(--danger);
+-}
+ 
+-.held-slot__title {
+-  width: 100%;
+-  margin: 0;
+-  font-weight: 700;
+-}
+ 
+-.held-slot__empty {
+-  margin: 0;
+-  color: var(--muted);
+-}
+ 
+-.held-slot--active {
+-  background: var(--accent-soft);
+-  border-color: var(--accent);
+-}
+ 
+-.held-slot--done {
+-  background: var(--surface-alt);
+-}
+ 
+ .seat-column {
+   display: grid;
+@@ -1537,10 +1432,6 @@ select {
+   font-variant-numeric: tabular-nums;
+ }
+ 
+-.moves-block {
+-  display: grid;
+-  gap: 8px;
+-}
+ 
+ .moves {
+   max-height: 180px;
+@@ -1555,10 +1446,6 @@ select {
+   border-radius: 10px;
+ }
+ 
+-.moves__num {
+-  margin-right: 6px;
+-  color: var(--muted);
+-}
+ 
+ .moves li {
+   padding: 2px 0;
+@@ -1569,12 +1456,8 @@ select {
+   font-weight: 600;
+ }
+ 
+-.actions--game {
+-  padding-top: 12px;
+-  border-top: 1px solid var(--border);
+-}
+ 
+-.actions--game .button--danger {
++.button--danger {
+   margin-left: auto;
+ }
+ 
+@@ -1610,38 +1493,14 @@ select {
+   background: var(--accent-soft);
+ }
+ 
+-.promotion {
+-  display: grid;
+-  gap: 8px;
+-}
+ 
+-.promotion__choices {
+-  display: grid;
+-  grid-template-columns: repeat(4, 1fr);
+-  gap: 8px;
+-}
+ 
+-.promotion__piece {
+-  display: grid;
+-  gap: 4px;
+-  place-items: center;
+-  padding: 8px;
+-  color: var(--text);
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 10px;
+-  cursor: pointer;
+-}
+ 
+-.promotion__piece .piece {
++.piece {
+   width: 34px;
+   height: 34px;
+ }
+ 
+-.promotion__name {
+-  font-size: 0.72rem;
+-  color: var(--muted);
+-}
+ 
+ .room-actions {
+   display: grid;
+@@ -1649,8 +1508,9 @@ select {
+ }
+ 
+ @media (max-width: 900px) {
++
+   .match-card,
+-  .match-card--setup {
++.match-card--setup {
+     grid-template-columns: 1fr;
+   }
+ }
+@@ -1666,12 +1526,6 @@ select {
+   flex-direction: row;
+ }
+ 
+-.invite-form {
+-  display: grid;
+-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+-  gap: 12px;
+-  align-items: end;
+-}
+ 
+ .speed-select {
+   display: inline-flex;
+@@ -1737,423 +1591,86 @@ select {
+ }
+ 
+ /* Game journal: paper ledger, brass only for active state. */
+-.journal-games-page {
+-  display: grid;
+-  gap: 20px;
+-}
+ 
+-.journal-toolbar {
+-  display: grid;
+-  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+-  align-items: start;
+-  gap: 12px;
+-}
+ 
+ .journal-filter__toggle,
+-.journal-import__toggle {
+-  display: inline-flex;
+-  align-items: center;
+-  gap: 8px;
+-  padding: 10px 14px;
+-  font-weight: 600;
+-  color: var(--text);
+-  cursor: pointer;
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 10px;
+-}
+ 
+ .journal-filter__toggle:hover,
+-.journal-import__toggle:hover {
+-  background: var(--surface-alt);
+-}
+ 
+ .journal-filter[open] > .journal-filter__toggle,
+-.journal-import[open] > .journal-import__toggle {
+-  background: var(--accent-soft);
+-  border-color: var(--accent);
+-}
+ 
+-.journal-filter__count {
+-  min-width: 20px;
+-  padding: 0 6px;
+-  font-size: 0.78rem;
+-  text-align: center;
+-  font-variant-numeric: tabular-nums;
+-  color: var(--text);
+-  background: var(--surface);
+-  border: 1px solid var(--accent);
+-  border-radius: 999px;
+-}
+ 
+ .journal-filter__form,
+-.journal-import__body {
+-  display: grid;
+-  gap: 12px;
+-  margin-top: 8px;
+-  padding: 16px;
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 12px;
+-}
+ 
+-.journal-filter__form {
+-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+-}
+ 
+-.journal-filter__actions {
+-  grid-column: 1 / -1;
+-}
+ 
+-.journal-import__text {
+-  min-height: 88px;
+-  resize: vertical;
+-  font-size: 0.85rem;
+-}
+ 
+ .journal-filter__toggle::after,
+-.journal-import__toggle::after {
+-  content: '';
+-  width: 6px;
+-  height: 6px;
+-  margin-left: auto;
+-  border-right: 2px solid var(--accent);
+-  border-bottom: 2px solid var(--accent);
+-  transform: rotate(45deg) translateY(-2px);
+-}
+ 
+ .journal-filter[open] > .journal-filter__toggle::after,
+-.journal-import[open] > .journal-import__toggle::after {
+-  transform: rotate(225deg) translateY(-2px);
+-}
+ 
+-.journal-chips {
+-  display: flex;
+-  gap: 8px;
+-  margin: 0;
+-  padding: 2px 0;
+-  list-style: none;
+-  overflow-x: auto;
+-}
+ 
+-.journal-chip {
+-  display: inline-flex;
+-  align-items: center;
+-  gap: 8px;
+-  padding: 5px 10px;
+-  font-size: 0.85rem;
+-  white-space: nowrap;
+-  color: var(--text);
+-  background: var(--accent-soft);
+-  border: 1px solid var(--accent);
+-  border-radius: 999px;
+-  cursor: pointer;
+-}
+ 
+-.journal-chip:hover {
+-  background: var(--surface-alt);
+-}
+ 
+-.journal-chip--reset {
+-  color: var(--muted);
+-  background: transparent;
+-  border-color: var(--border);
+-}
+ 
+-.journal-games {
+-  display: grid;
+-  gap: 28px;
+-}
+ 
+-.journal-month {
+-  display: grid;
+-  gap: 6px;
+-}
+ 
+-.journal-month__label {
+-  font-size: 1.15rem;
+-  font-weight: 600;
+-  letter-spacing: -0.01em;
+-}
+ 
+-.journal-month__entries {
+-  display: grid;
+-}
+ 
+-.journal-game {
+-  display: grid;
+-  grid-template-columns: 88px minmax(0, 1fr);
+-  gap: 16px;
+-  padding: 12px 8px;
+-  color: var(--text);
+-  text-decoration: none;
+-  border-bottom: 1px solid var(--border);
+-}
+ 
+-.journal-game:hover {
+-  text-decoration: none;
+-  background: var(--surface-alt);
+-}
+ 
+-.journal-game--lead {
+-  padding-top: 16px;
+-  padding-bottom: 14px;
+-  border-top: 1px solid var(--border);
+-}
+ 
+-.journal-game__date {
+-  font-size: 0.9rem;
+-  font-variant-numeric: tabular-nums;
+-  color: var(--muted);
+-}
+ 
+-.journal-game__body {
+-  display: grid;
+-  gap: 2px;
+-  min-width: 0;
+-}
+ 
+-.journal-game__top {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: baseline;
+-  justify-content: space-between;
+-  gap: 4px 16px;
+-}
+ 
+-.journal-game__opponent {
+-  font-weight: 500;
+-}
+ 
+-.journal-game--lead .journal-game__opponent {
+-  font-weight: 600;
+-}
+ 
+-.journal-game__result {
+-  font-size: 0.9rem;
+-  font-weight: 600;
+-}
+ 
+-.journal-game__result--win {
+-  color: var(--success);
+-}
+ 
+-.journal-game__result--loss {
+-  color: var(--danger);
+-}
+ 
+-.journal-game__result--draw {
+-  color: var(--text);
+-}
+ 
+-.journal-game__meta {
+-  font-size: 0.85rem;
+-  font-variant-numeric: tabular-nums;
+-  color: var(--muted);
+-}
+ 
+-.journal-game__imported {
+-  font-style: italic;
+-}
+ 
+-.journal-more {
+-  justify-self: start;
++
++
++
++
++.actions {
++  justify-content: center;
+ }
+ 
+-.journal-blank {
+-  display: grid;
+-  gap: 12px;
+-  padding: 48px 16px;
+-  text-align: center;
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 16px;
+-}
+-
+-.journal-blank__title {
+-  font-size: 1.15rem;
+-  font-weight: 600;
+-}
+-
+-.journal-blank__hint {
+-  color: var(--muted);
+-}
+-
+-.journal-blank .actions {
+-  justify-content: center;
+-}
+-
+-.journal-detail__head {
+-  grid-column: 1 / -1;
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: start;
+-  justify-content: space-between;
+-  gap: 12px 24px;
+-  padding-bottom: 14px;
+-  border-bottom: 1px solid var(--border);
+-}
+ 
+-.journal-detail__headline {
+-  display: grid;
+-  gap: 4px;
+-}
+ 
+-.journal-detail__title {
+-  font-size: 1.15rem;
+-  font-weight: 600;
+-}
+ 
+-.journal-detail__meta {
+-  display: flex;
+-  flex-wrap: wrap;
+-  gap: 4px 16px;
+-  font-size: 0.875rem;
+-  color: var(--muted);
+-}
+ 
+ .journal-detail__date,
+-.journal-detail__control {
+-  font-variant-numeric: tabular-nums;
+-}
+ 
+-.journal-detail__result {
+-  font-weight: 600;
+-}
+ 
+-.journal-detail__result--win {
+-  color: var(--success);
+-}
+ 
+-.journal-detail__result--loss {
+-  color: var(--danger);
+-}
+ 
+-.journal-detail__result--draw {
+-  color: var(--text);
+-}
+ 
+-.journal-detail__nav {
+-  display: flex;
+-  gap: 8px;
+-  align-items: center;
+-}
+ 
+-.journal-detail__final {
+-  display: grid;
+-  gap: 4px;
+-  font-size: 0.85rem;
+-  color: var(--muted);
+-}
+ 
+-.journal-detail__final-label {
+-  font-size: 0.75rem;
+-  letter-spacing: 0.06em;
+-  text-transform: uppercase;
+-}
+ 
+-.journal-detail__final-clock {
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-  color: var(--text);
+-}
+ 
+-.journal-detail__final-clock strong {
+-  margin-left: auto;
+-  font-variant-numeric: tabular-nums;
+-}
+ 
+-.journal-detail__swatch {
+-  width: 10px;
+-  height: 10px;
+-  background: var(--board-light);
+-  border: 1px solid var(--border);
+-  border-radius: 50%;
+-}
+ 
+-.journal-detail__swatch--black {
+-  background: var(--board-dark);
+-}
+ 
+-.journal-detail__arrow {
+-  stroke: var(--accent);
+-  stroke-width: 2.5;
+-  stroke-linecap: round;
+-}
+ 
+-.journal-detail__arrow-head {
+-  fill: var(--accent);
+-}
+ 
+-.journal-moves {
+-  display: grid;
+-  gap: 2px;
+-  max-height: 320px;
+-  overflow: auto;
+-  padding: 8px;
+-  font-size: 0.9rem;
+-  font-variant-numeric: tabular-nums;
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 10px;
+-}
+ 
+-.journal-moves button {
+-  padding: 4px 8px;
+-  font: inherit;
+-  color: inherit;
+-  text-align: left;
+-  background: transparent;
+-  border: 0;
+-  border-radius: 6px;
+-  cursor: pointer;
+-}
+ 
+-.journal-moves button:hover {
+-  background: var(--surface-alt);
+-}
+ 
+-.journal-moves button.journal-moves__active {
+-  font-weight: 700;
+-  color: var(--text);
+-  background: var(--accent-soft);
+-  box-shadow: inset 0 0 0 1px var(--accent);
+-}
+ 
+ @media (max-width: 720px) {
++
+   .journal-toolbar,
+-  .journal-filter__form {
+-    grid-template-columns: 1fr;
+-  }
+ 
+-  .journal-chips {
+-    flex-wrap: nowrap;
+-  }
+ 
+-  .journal-chip {
+-    flex: 0 0 auto;
+-  }
+ 
+-  .journal-game {
+-    grid-template-columns: 56px minmax(0, 1fr);
+-    gap: 12px;
+-    padding: 10px 4px;
+-  }
+ 
+-  .journal-game__top {
+-    flex-wrap: nowrap;
+-  }
+ 
+-  .journal-game__opponent {
+-    overflow: hidden;
+-    text-overflow: ellipsis;
+-    white-space: nowrap;
+-  }
+ 
+-  .journal-detail__nav {
+-    width: 100%;
+-  }
+ }
+ 
+ .friend-row__name {
+@@ -2285,13 +1802,6 @@ select {
+   padding: 6px 8px;
+ }
+ 
+-.admin-ledger-skeleton {
+-  display: inline-block;
+-  width: 40px;
+-  height: 1em;
+-  border-radius: 6px;
+-  background: var(--surface-alt);
+-}
+ 
+ .admin-ledger-canvas {
+   display: grid;
+@@ -2371,15 +1881,6 @@ select {
+ 
+ .admin-ledger-head,
+ .admin-ledger-row,
+-.skeleton-row {
+-  display: grid;
+-  grid-template-columns: minmax(0, 1fr) 130px minmax(0, auto);
+-  align-items: center;
+-  gap: 16px;
+-  min-height: 48px;
+-  padding: 10px 8px;
+-  border-bottom: 1px solid var(--border);
+-}
+ 
+ .admin-ledger-head {
+   min-height: 32px;
+@@ -2399,10 +1900,6 @@ select {
+ 
+ .admin-ledger-row__status,
+ .admin-ledger-row__date,
+-.admin-ledger-row__details {
+-  color: var(--muted);
+-  font-size: 0.875rem;
+-}
+ 
+ .admin-ledger-row__status--blocked {
+   color: var(--danger);
+@@ -2414,40 +1911,12 @@ select {
+   gap: 8px;
+ }
+ 
+-.admin-ledger-row__details {
+-  min-width: 0;
+-  overflow-wrap: anywhere;
+-}
+ 
+-.skeleton-row > span {
+-  display: block;
+-  height: 12px;
+-  border-radius: 6px;
+-  background: var(--surface-alt);
+-}
+ 
+-.skeleton-row > span:nth-child(2) {
+-  width: 60%;
+-}
+ 
+-.skeleton-row > span:nth-child(3) {
+-  width: 80%;
+-}
+ 
+ .admin-ledger-empty,
+-.admin-ledger-error {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  gap: 12px;
+-  padding: 16px 8px;
+-  color: var(--muted);
+-  border-bottom: 1px solid var(--border);
+-}
+ 
+-.admin-ledger-error {
+-  color: var(--danger);
+-}
+ 
+ .admin-ledger-pager {
+   display: flex;
+@@ -2458,15 +1927,16 @@ select {
+ }
+ 
+ @media (max-width: 900px) {
+-  .admin-ledger-canvas {
++
++.admin-ledger-canvas {
+     grid-template-columns: 1fr;
+   }
+ 
+-  .admin-ledger-summary {
++.admin-ledger-summary {
+     grid-template-columns: 1fr 1fr;
+   }
+ 
+-  .admin-ledger-summary__cell--period {
++.admin-ledger-summary__cell--period {
+     grid-column: 1 / -1;
+     border-right: 0;
+     border-bottom: 1px solid var(--border);
+@@ -2474,52 +1944,46 @@ select {
+ }
+ 
+ @media (max-width: 560px) {
+-  .admin-ledger-summary {
++
++.admin-ledger-summary {
+     grid-template-columns: 1fr;
+   }
+ 
+-  .admin-ledger-summary__cell {
++.admin-ledger-summary__cell {
+     border-right: 0;
+     border-bottom: 1px solid var(--border);
+   }
+ 
+-  .admin-ledger-summary__cell:last-child {
++.admin-ledger-summary__cell:last-child {
+     border-bottom: 0;
+   }
+ 
+-  .confirm-bar {
++.confirm-bar {
+     height: 112px;
+     grid-template-columns: 1fr 1fr;
+     align-content: center;
+     padding: 10px 12px;
+   }
+ 
+-  .confirm-bar__label {
++.confirm-bar__label {
+     grid-column: 1 / -1;
+     white-space: normal;
+   }
+ 
+-  .confirm-bar__reason {
++.confirm-bar__reason {
+     grid-column: 1 / -1;
+   }
+ 
+-  .admin-ledger-head {
++.admin-ledger-head {
+     display: none;
+   }
+ 
+   .admin-ledger-row,
+   .admin-ledger-row--audit,
+-  .skeleton-row {
+-    grid-template-columns: minmax(0, 1fr);
+-    gap: 4px;
+-  }
+ 
+   .admin-ledger-empty,
+-  .admin-ledger-error {
+-    flex-wrap: wrap;
+-  }
+ 
+-  .admin-ledger-sheet {
++.admin-ledger-sheet {
+     padding: 20px 16px;
+   }
+ }
+@@ -2617,21 +2081,22 @@ select {
+ }
+ 
+ @media (max-width: 900px) {
+-  .journal-row {
++
++.journal-row {
+     grid-template-columns: auto minmax(0, 1fr);
+     gap: 4px 12px;
+   }
+ 
+   .journal-row__time,
+-  .journal-row__actions {
++.journal-row__actions {
+     grid-column: 2;
+   }
+ 
+-  .journal-row__actions {
++.journal-row__actions {
+     flex-wrap: wrap;
+   }
+ 
+-  .settings-grid {
++.settings-grid {
+     grid-template-columns: 1fr;
+   }
+ }
+@@ -2646,55 +2111,57 @@ select {
+ }
+ 
+ @media (max-width: 900px) {
+-  .profile-layout {
++
++.profile-layout {
+     grid-template-columns: 1fr;
+   }
+ 
+-  .header__nav {
++.header__nav {
+     display: none;
+   }
+ }
+ 
+ @media (max-width: 520px) {
+-  .header {
++
++.header {
+     gap: 8px;
+     padding: 12px 16px;
+   }
+ 
+-  .brand {
++.brand {
+     white-space: nowrap;
+   }
+ 
+-  .header__side {
++.header__side {
+     gap: 8px;
+   }
+ 
+-  .header__user {
++.header__user {
+     display: none;
+   }
+ 
+-  .notification-bell {
++.notification-bell {
+     gap: 4px;
+     font-size: 0.8rem;
+   }
+ 
+-  .auth-card {
++.auth-card {
+     padding: 24px 20px;
+   }
+ 
+   .panel,
+-  .match-card {
++.match-card {
+     padding: 20px 16px;
+   }
+ 
+   .match-board,
+   .board-preview,
+-  .clocks {
++.clocks {
+     width: 100%;
+   }
+ 
+   .match-board,
+-  .board-preview {
++.board-preview {
+     border-width: 6px;
+   }
+ }
+@@ -2704,295 +2171,78 @@ select {
+   font-variant-numeric: tabular-nums;
+ }
+ 
+-.club-book {
+-  display: grid;
+-  gap: 16px;
+-}
+ 
+-.club-toc {
+-  display: flex;
+-  flex-wrap: wrap;
+-  gap: 8px;
+-  padding-bottom: 10px;
+-  border-bottom: 1px solid var(--border);
+-}
+ 
+-.club-toc__item {
+-  display: inline-flex;
+-  align-items: center;
+-  gap: 10px;
+-  min-height: 44px;
+-  padding: 8px 14px;
+-  font: inherit;
+-  color: var(--text);
+-  background: transparent;
+-  border: 1px solid transparent;
+-  border-radius: 10px;
+-  cursor: pointer;
+-}
+ 
+-.club-toc__item:hover {
+-  border-color: var(--border);
+-}
+ 
+-.club-toc__item[aria-current='location'] {
+-  background: var(--accent-soft);
+-  border-color: var(--accent);
+-}
+ 
+-.club-toc__count {
+-  font-weight: 700;
+-  color: var(--text);
+-}
+ 
+-.club-section {
+-  display: grid;
+-  gap: 12px;
+-  align-content: start;
+-}
+ 
+-.club-notes {
+-  display: grid;
+-  gap: 8px;
+-}
+ 
+-.club-note {
+-  gap: 8px;
+-}
+ 
+ .club-note__head,
+-.club-note__actions {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: baseline;
+-  gap: 4px 12px;
+-}
+ 
+-.club-note__name {
+-  font-weight: 600;
+-  overflow-wrap: anywhere;
+-}
+ 
+ .club-note__kind,
+-.club-note__when {
+-  font-size: 0.85rem;
+-  color: var(--text);
+-}
+ 
+-.club-note__when {
+-  margin-left: auto;
+-}
+ 
+-.club-note__actions {
+-  align-items: center;
+-  gap: 8px;
+-}
+ 
+-.club-note__actions .button {
++.button {
+   min-height: 44px;
+ }
+ 
+-.club-register {
+-  display: grid;
+-}
+ 
+-.friend-entry {
+-  padding: 10px 0;
+-  border-bottom: 1px solid var(--border);
+-}
+ 
+-.friend-entry:first-child {
+-  border-top: 1px solid var(--border);
+-}
+ 
+-.friend-entry__row {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  gap: 6px 16px;
+-  min-height: 44px;
+-}
+ 
+ .friend-entry__name,
+-.friend-entry__name-text {
+-  font: inherit;
+-  font-weight: 600;
+-  color: var(--text);
+-}
+ 
+-.friend-entry__name {
+-  min-height: 44px;
+-  padding: 6px 0;
+-  text-align: left;
+-  background: transparent;
+-  border: 0;
+-  cursor: pointer;
+-}
+ 
+-.friend-entry__name:hover {
+-  color: var(--primary);
+-  text-decoration: underline;
+-}
+ 
+-.friend-entry__name-text {
+-  overflow-wrap: anywhere;
+-}
+ 
+-.friend-entry__presence {
+-  display: inline-flex;
+-  align-items: center;
+-  gap: 6px;
+-  font-size: 0.85rem;
+-  color: var(--muted);
+-}
+ 
+-.friend-entry__dot {
+-  width: 8px;
+-  height: 8px;
+-  background: var(--muted);
+-  border-radius: 50%;
+-}
+ 
+-.friend-entry__presence--on .friend-entry__dot {
+-  background: var(--success);
+-}
+ 
+-.friend-entry__presence--game {
+-  color: var(--text);
+-}
+ 
+-.friend-entry__presence--game .friend-entry__dot {
+-  background: var(--accent);
+-}
+ 
+ .friend-entry__kind,
+-.friend-entry__when {
+-  font-size: 0.85rem;
+-  color: var(--muted);
+-}
+ 
+-.friend-entry__when {
+-  margin-left: auto;
+-  overflow-wrap: anywhere;
+-}
+ 
+-.friend-entry__actions {
+-  display: flex;
+-  flex-wrap: wrap;
+-  gap: 8px;
+-  margin-left: auto;
+-  opacity: 0;
+-  transition: opacity 150ms ease-out;
+-}
+ 
+ .friend-entry:hover .friend-entry__actions,
+ .friend-entry:focus-within .friend-entry__actions,
+-.friend-entry--plain .friend-entry__actions {
+-  opacity: 1;
+-}
+ 
+-.friend-entry__actions .button {
++.button {
+   min-height: 44px;
+ }
+ 
+-.friend-entry__detail {
+-  display: grid;
+-  gap: 8px;
+-  padding: 4px 0 10px;
+-}
+ 
+-.friend-entry__detail-head {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  gap: 8px 12px;
+-}
+ 
+-.friend-entry__detail-label {
+-  font-size: 0.85rem;
+-  color: var(--muted);
+-}
+ 
+-.friend-entry-game {
+-  display: flex;
+-  flex-wrap: wrap;
+-  gap: 8px 16px;
+-  padding: 6px 0;
+-  font-size: 0.875rem;
+-  border-top: 1px solid var(--border);
+-}
+ 
+ .friend-entry-game__date,
+-.friend-entry-game__meta {
+-  color: var(--muted);
+-}
+ 
+-.friend-entry-game__meta {
+-  margin-left: auto;
+-  font-size: 0.85rem;
+-}
+ 
+-.club-empty {
+-  display: grid;
+-  justify-items: start;
+-  gap: 12px;
+-  max-width: 60ch;
+-  padding: 16px 0 24px;
+-}
+ 
+-.club-empty--inline {
+-  padding: 0 0 12px;
+-}
+ 
+-.club-empty__title {
+-  font-size: 1.15rem;
+-}
+ 
+-.club-empty__text {
+-  color: var(--muted);
+-}
+ 
+ .club-search,
+-.club-invite {
+-  gap: 16px;
+-}
+ 
+ .club-search__head,
+-.club-invite__head {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: baseline;
+-  justify-content: space-between;
+-  gap: 8px 16px;
+-}
+ 
+ .club-search .button,
+-.club-invite .button {
++.button {
+   min-height: 44px;
+ }
+ 
+ @media (max-width: 640px) {
+-  .club-toc {
+-    flex-wrap: nowrap;
+-    overflow-x: auto;
+-  }
+ 
+-  .club-toc__item {
+-    flex: 0 0 auto;
+-    white-space: nowrap;
+-  }
++
+ 
+   .club-note__when,
+   .friend-entry__when,
+-  .friend-entry-game__meta {
+-    margin-left: 0;
+-  }
+ 
+-  .friend-entry__actions {
+-    flex-basis: 100%;
+-    margin-left: 0;
+-    opacity: 1;
+-  }
+ }
+ 
+ 
+@@ -3114,16 +2364,17 @@ select {
+ }
+ 
+ @media (max-width: 760px) {
+-  .landing__header {
++
++.landing__header {
+     padding-right: 0;
+     flex-wrap: wrap;
+   }
+ 
+-  .landing__hero {
++.landing__hero {
+     grid-template-columns: 1fr;
+   }
+ 
+-  .landing__visual {
++.landing__visual {
+     display: none;
+   }
+ }
+@@ -3328,7 +2579,8 @@ select {
+ }
+ 
+ @media (max-width: 920px) {
+-  .game-layout {
++
++.game-layout {
+     grid-template-columns: 1fr;
+   }
+ }
+```
+
 ## 2026-12-09 — Фаза 2: декомпозиция крупных компонентов
 
 Три агента в непересекающихся зонах разбили `GameView` (501 → 133), `AdminPanel` (450 → 62), `FriendsPanel` (290 → 140) и `HistoryList` → 50 строки. Логика вынесена в `model/use-*`, повторяющиеся статусы и таблицы — в соседние `ui/`-файлы. Поведение сохранено: сверка i18n-ключей, ARIA, `role`, `WS_EVENTS` и CSS-классов до/после — 0 расхождений во всех четырёх слайсах.

@@ -7,8 +7,14 @@ import { Piece } from '@/shared/ui';
 
 import { Board } from './Board';
 import { Clock } from './Clock';
+import styles from './GameBoardArea.module.css';
 
 const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
+const STATUS_TONE_CLASS = {
+  active: styles.gameStatusActive,
+  done: styles.gameStatusDone,
+  idle: '',
+} as const;
 
 interface GameBoardAreaProps {
   state: GameStateDto;
@@ -68,15 +74,15 @@ export function GameBoardArea({
 
   return (
     <div className="match-board-column">
-      <p className={`game-status game-status--${effectiveStatusTone}`} role="status">
-        <span className="game-status__dot" aria-hidden="true" />
+      <p className={`${styles.gameStatus} ${STATUS_TONE_CLASS[effectiveStatusTone]}`} role="status">
+        <span className={styles.gameStatusDot} aria-hidden="true" />
         {statusText()}
         {state.isCheck && state.status === 'in_progress' && (
-          <span className="game-status__check">{ru.game.check}</span>
+          <span className={styles.gameStatusCheck}>{ru.game.check}</span>
         )}
       </p>
 
-      <div className="board-clock board-clock--top">
+      <div className={`${styles.boardClock} board-clock--top`}>
         <Clock
           state={state}
           color={topColor}
@@ -87,7 +93,7 @@ export function GameBoardArea({
         />
       </div>
 
-      <div className="board-stage">
+      <div className={styles.boardStage}>
         <Board
           fen={state.fen}
           myColor={myColor}
@@ -104,18 +110,22 @@ export function GameBoardArea({
           onDrop={onDrop}
         />
         {promotion && (
-          <div className="promotion promotion--overlay" role="group" aria-label={ru.game.promotion}>
+          <div
+            className={`${styles.promotion} ${styles.promotionOverlay}`}
+            role="group"
+            aria-label={ru.game.promotion}
+          >
             <p className="field__label">{ru.game.promotion}</p>
-            <div className="promotion__choices">
+            <div className={styles.promotionChoices}>
               {PROMOTIONS.map((piece) => (
                 <button
                   key={piece}
-                  className="promotion__piece"
+                  className={styles.promotionPiece}
                   type="button"
                   onClick={() => onPromotion(promotion, piece)}
                 >
                   <Piece type={piece} color={myColor ?? 'w'} />
-                  <span className="promotion__name">{ru.game.pieces[piece]}</span>
+                  <span className={styles.promotionName}>{ru.game.pieces[piece]}</span>
                 </button>
               ))}
             </div>
@@ -123,7 +133,7 @@ export function GameBoardArea({
         )}
       </div>
 
-      <div className="board-clock board-clock--bottom">
+      <div className={`${styles.boardClock} board-clock--bottom`}>
         <Clock
           state={state}
           color={bottomColor}
@@ -134,7 +144,7 @@ export function GameBoardArea({
         />
       </div>
 
-      <div className="board-tools">
+      <div className={styles.boardTools}>
         <button
           className="button button--ghost button--small"
           type="button"

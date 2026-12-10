@@ -10,6 +10,7 @@ import { ru } from '@/shared/i18n';
 import { type DoorEntry, FriendRequestsList } from './FriendRequestsList';
 import { FriendSearch } from './FriendSearch';
 import { FriendsList } from './FriendsList';
+import styles from './FriendsPanel.module.css';
 import { InviteForm } from './InviteForm';
 
 type Section = 'door' | 'club' | 'awaiting' | 'closed';
@@ -64,20 +65,20 @@ export function FriendsPanel() {
   ];
 
   return (
-    <div className="friends club-book">
+    <div className={`friends ${styles.clubBook}`}>
       {!isEmpty && (
-        <nav className="club-toc" aria-label={ru.friends.bookTitle}>
+        <nav className={styles.clubToc} aria-label={ru.friends.bookTitle}>
           {sections.map((item) => (
             <button
               key={item.key}
-              className="club-toc__item"
+              className={styles.clubTocItem}
               type="button"
               aria-current={section === item.key ? 'location' : undefined}
               aria-controls={`club-${item.key}`}
               onClick={() => setSection(item.key)}
             >
               <span>{item.label}</span>
-              <span className="club-toc__count tnum">{item.count ?? '—'}</span>
+              <span className={`${styles.clubTocCount} tnum`}>{item.count ?? '—'}</span>
             </button>
           ))}
         </nav>
@@ -91,9 +92,9 @@ export function FriendsPanel() {
       )}
 
       {isEmpty ? (
-        <div className="club-empty">
-          <h2 className="club-empty__title">{ru.friends.emptyBookTitle}</h2>
-          <p className="club-empty__text">{ru.friends.emptyBookHint}</p>
+        <div className={styles.clubEmpty}>
+          <h2 className={styles.clubEmptyTitle}>{ru.friends.emptyBookTitle}</h2>
+          <p className={styles.clubEmptyText}>{ru.friends.emptyBookHint}</p>
           <button className="button" type="button" onClick={() => setSearchOpen(true)}>
             {ru.friends.findPlayer}
           </button>
@@ -116,7 +117,7 @@ export function FriendsPanel() {
             />
           )}
           {section === 'closed' && (
-            <section className="club-section" id="club-closed" aria-label={ru.friends.closedList}>
+            <section className={styles.clubSection} id="club-closed" aria-label={ru.friends.closedList}>
               <h2 className="panel__title">{ru.friends.closedList}</h2>
               <p className="room-hint">{ru.friends.closedHint}</p>
             </section>

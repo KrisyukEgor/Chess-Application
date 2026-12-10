@@ -4,6 +4,8 @@ import { useSession } from '@/entities/user';
 import { useFriendActions, useFriendSearch } from '@/features/friends/model/use-friends';
 import { ru } from '@/shared/i18n';
 
+import styles from './FriendsPanel.module.css';
+
 type Props = {
   onClose: () => void;
   onInvite: (target: { id: string; username: string }) => void;
@@ -17,8 +19,8 @@ export function FriendSearch({ onClose, onInvite }: Props) {
   const started = query.length >= 2;
 
   return (
-    <section className="panel club-search" aria-label={ru.friends.search}>
-      <div className="club-search__head">
+    <section className={['panel', styles.clubSearch].filter(Boolean).join(" ")} aria-label={ru.friends.search}>
+      <div className={styles.clubSearchHead}>
         <h2 className="panel__title">{ru.friends.findPlayer}</h2>
         <button className="button button--ghost button--small" type="button" onClick={onClose}>
           {ru.common.dismiss}
@@ -41,16 +43,16 @@ export function FriendSearch({ onClose, onInvite }: Props) {
         </p>
       )}
       {started && search.data?.items.length === 0 && <p className="room-hint">{ru.friends.empty}</p>}
-      <div className="club-register">
+      <div className={styles.clubRegister}>
         {search.data?.items.map((item) => (
-          <div className="friend-entry friend-entry--plain" key={item.id}>
-            <div className="friend-entry__row">
-              <span className="friend-entry__name-text">{item.username}</span>
-              <span className="friend-entry__presence">
-                <span className="friend-entry__dot" aria-hidden="true" />
+          <div className={[styles.friendEntry, styles.friendEntryPlain].filter(Boolean).join(" ")} key={item.id}>
+            <div className={styles.friendEntryRow}>
+              <span className={styles.friendEntryNameText}>{item.username}</span>
+              <span className={styles.friendEntryPresence}>
+                <span className={styles.friendEntryDot} aria-hidden="true" />
                 {item.online ? ru.friends.online : ru.friends.offline}
               </span>
-              <div className="friend-entry__actions">
+              <div className={styles.friendEntryActions}>
                 <button
                   className="button button--small"
                   type="button"

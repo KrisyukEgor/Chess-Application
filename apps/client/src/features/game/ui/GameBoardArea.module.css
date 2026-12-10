@@ -1,0 +1,103 @@
+.boardStage {
+  position: relative;
+  width: 100%;
+}
+
+.boardClock,
+.boardTools {
+  width: 100%;
+}
+
+.boardTools {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.promotionOverlay {
+  position: absolute;
+  left: 50%;
+  bottom: 4%;
+  z-index: 2;
+  width: min(92%, 340px);
+  transform: translateX(-50%);
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.gameStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 12px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.gameStatusDot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.gameStatusActive {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.gameStatusActive .gameStatusDot {
+  background: var(--accent);
+}
+
+.gameStatusDone .gameStatusDot {
+  background: var(--primary);
+}
+
+.gameStatusCheck {
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+}
+
+.promotion {
+  display: grid;
+  gap: 8px;
+}
+
+.promotionChoices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.promotionPiece {
+  display: grid;
+  gap: 4px;
+  place-items: center;
+  padding: 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.promotionPiece :global(.piece) {
+  width: 34px;
+  height: 34px;
+}
+
+.promotionName {
+  font-size: 0.72rem;
+  color: var(--muted);
+}

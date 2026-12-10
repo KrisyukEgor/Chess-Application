@@ -32,7 +32,7 @@ export function AdminSettingsCard({
     <section className={styles.card}>
       <h2 className="panel__title">{ru.admin.settings}</h2>
       {settings.isLoading && (
-        <div className="skeleton-row" aria-hidden="true">
+        <div className={styles.skeletonRow} aria-hidden="true">
           <span />
           <span />
           <span />

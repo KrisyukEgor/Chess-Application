@@ -1,0 +1,53 @@
+.movesBlock {
+  display: grid;
+  gap: 8px;
+}
+
+.moves {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  list-style: none;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.movesNum {
+  margin-right: 6px;
+  color: var(--muted);
+}
+
+.moves li {
+  padding: 2px 0;
+}
+
+.moves li:last-child {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.moves button {
+  padding: 2px 6px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.moves button:hover,
+.moves :global(button.moves__active) {
+  color: var(--primary-text);
+  background: var(--primary);
+}
+
+.moves {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}

@@ -15,6 +15,8 @@ import { useHistory } from '@/features/history/model/use-history';
 import { getLocale, ru } from '@/shared/i18n';
 import { Piece } from '@/shared/ui';
 
+import styles from './HistoryList.module.css';
+
 const STANDARD_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const SPEEDS = [
   { label: '0.5×', ms: 2000 },
@@ -162,18 +164,18 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
   };
 
   return (
-    <div className="journal-detail match-card">
-      <div className="journal-detail__head">
-        <div className="journal-detail__headline">
-          <h2 className="journal-detail__title">{ru.history.record}</h2>
-          <p className="journal-detail__meta">
-            <time className="journal-detail__date" dateTime={detail.startedAt}>
+    <div className="match-card">
+      <div className={styles.journalDetailHead}>
+        <div className={styles.journalDetailHeadline}>
+          <h2 className={styles.journalDetailTitle}>{ru.history.record}</h2>
+          <p className={styles.journalDetailMeta}>
+            <time className={styles.journalDetailDate} dateTime={detail.startedAt}>
               {detail.startedAt?.slice(0, 10) ?? ru.history.undated}
             </time>
-            <span className={`journal-detail__result journal-detail__result--${detail.result}`}>
+            <span className={`${styles.journalDetailResult} ${styles[`journalDetailResult--${detail.result}`] ?? ''}`}>
               {ru.history[detail.result]}
             </span>
-            <span className="journal-detail__control">
+            <span className={styles.journalDetailControl}>
               {ru.history.timeControl}:{' '}
               {detail.timeControl
                 ? `${detail.timeControl.minutes}+${detail.timeControl.incrementSeconds}`
@@ -181,7 +183,7 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
             </span>
           </p>
         </div>
-        <div className="journal-detail__nav" role="group" aria-label={ru.history.recordNav}>
+        <div className={styles.journalDetailNav} role="group" aria-label={ru.history.recordNav}>
           <button
             className="button button--ghost button--small"
             type="button"
@@ -251,11 +253,11 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
                     markerHeight="5"
                     orient="auto"
                   >
-                    <path className="journal-detail__arrow-head" d="M 0 0 L 10 5 L 0 10 z" />
+                    <path className={styles.journalDetailArrowHead} d="M 0 0 L 10 5 L 0 10 z" />
                   </marker>
                 </defs>
                 <line
-                  className="journal-detail__arrow"
+                  className={styles.journalDetailArrow}
                   x1={start.x}
                   y1={start.y}
                   x2={end.x}
@@ -266,15 +268,15 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
             )}
           </svg>
         </div>
-        <p className="journal-detail__final">
-          <span className="journal-detail__final-label">{ru.history.finalTime}</span>
-          <span className="journal-detail__final-clock">
-            <span className="journal-detail__swatch" />
+        <p className={styles.journalDetailFinal}>
+          <span className={styles.journalDetailFinalLabel}>{ru.history.finalTime}</span>
+          <span className={styles.journalDetailFinalClock}>
+            <span className={styles.journalDetailSwatch} />
             {detail.whiteName ?? detail.whitePlayerId}
             <strong>{formatClock(clockFor('w'))}</strong>
           </span>
-          <span className="journal-detail__final-clock">
-            <span className="journal-detail__swatch journal-detail__swatch--black" />
+          <span className={styles.journalDetailFinalClock}>
+            <span className={[styles.journalDetailSwatch, styles.journalDetailSwatchBlack].filter(Boolean).join(" ")} />
             {detail.blackName ?? detail.blackPlayerId}
             <strong>{formatClock(clockFor('b'))}</strong>
           </span>
@@ -365,7 +367,7 @@ export function HistoryViewer({ detail, back }: HistoryViewerProps) {
             </button>
           </div>
         </div>
-        <ol className="journal-moves">
+        <ol className={styles.journalMoves}>
           {moves.map((move, index) => (
             <li key={move.halfmove}>
               <button

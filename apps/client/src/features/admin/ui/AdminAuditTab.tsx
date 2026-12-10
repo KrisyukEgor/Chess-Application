@@ -42,11 +42,11 @@ export function AdminAuditTab({
       )}
       {audit.data?.map((entry) => (
         <div className={`${styles.row} ${styles.auditRow}`} key={entry.id}>
-          <time className="admin-ledger-row__date tnum">
+          <time className={`${styles.date} tnum`}>
             {entry.createdAt.slice(0, 16).replace('T', ' ')}
           </time>
           <span>{AUDIT_ACTIONS[entry.action] ?? entry.action}</span>
-          <span className="admin-ledger-row__details">
+          <span className={styles.details}>
             {entry.actorId} → {entry.targetId ?? '—'}
             {entry.reason ? ` · ${ru.admin.reason}: ${entry.reason}` : ''}
           </span>

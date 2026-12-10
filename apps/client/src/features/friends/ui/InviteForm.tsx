@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { useInvitationActions } from '@/features/friends/model/use-friends';
 import { ru } from '@/shared/i18n';
 
+import styles from './FriendsPanel.module.css';
+
 type Props = {
   target: { id: string; username: string };
   friends: FriendSummaryDto[];
@@ -18,15 +20,15 @@ export function InviteForm({ target, friends, onClose }: Props) {
   const send = useInvitationActions().send;
 
   return (
-    <section className="panel club-invite" aria-label={ru.friends.inviteTitle}>
-      <div className="club-invite__head">
+    <section className={['panel', styles.clubInvite].filter(Boolean).join(" ")} aria-label={ru.friends.inviteTitle}>
+      <div className={styles.clubInviteHead}>
         <h2 className="panel__title">{ru.friends.inviteTitle}</h2>
         <button className="button button--ghost button--small" type="button" onClick={onClose}>
           {ru.common.dismiss}
         </button>
       </div>
       <form
-        className="invite-form"
+        className={styles.inviteForm}
         onSubmit={(event) => {
           event.preventDefault();
           if (!invitee) return;

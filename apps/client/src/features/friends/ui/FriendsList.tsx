@@ -4,10 +4,18 @@ import { useState } from 'react';
 import { useFriendActions, useFriendGames } from '@/features/friends/model/use-friends';
 import { ru } from '@/shared/i18n';
 
+import styles from './FriendsPanel.module.css';
+
 type Props = {
   friends: FriendSummaryDto[];
   onInvite: (target: { id: string; username: string }) => void;
   onFind: () => void;
+};
+
+const presenceClass: Record<'on' | 'game' | 'off', string> = {
+  on: styles.friendEntryPresenceOn,
+  game: styles.friendEntryPresenceGame,
+  off: '',
 };
 
 export function FriendsList({ friends, onInvite, onFind }: Props) {
@@ -16,17 +24,17 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
   const actions = useFriendActions();
 
   return (
-    <section className="club-section" id="club-club" aria-label={ru.friends.clubList}>
+    <section className={styles.clubSection} id="club-club" aria-label={ru.friends.clubList}>
       <h2 className="panel__title">{ru.friends.clubList}</h2>
       {friends.length === 0 && (
-        <div className="club-empty club-empty--inline">
-          <p className="club-empty__text">{ru.friends.emptyHint}</p>
+        <div className={[styles.clubEmpty, styles.clubEmptyInline].filter(Boolean).join(" ")}>
+          <p className={styles.clubEmptyText}>{ru.friends.emptyHint}</p>
           <button className="button button--ghost button--small" type="button" onClick={onFind}>
             {ru.friends.findPlayer}
           </button>
         </div>
       )}
-      <div className="club-register">
+      <div className={styles.clubRegister}>
         {friends.map((friend) => {
           const presence = friend.inGame ? 'game' : friend.online ? 'on' : 'off';
           const presenceLabel = friend.inGame
@@ -37,10 +45,10 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
           const isOpen = expanded === friend.id;
 
           return (
-            <div className="friend-entry" key={friend.id}>
-              <div className="friend-entry__row">
+            <div className={styles.friendEntry} key={friend.id}>
+              <div className={styles.friendEntryRow}>
                 <button
-                  className="friend-entry__name"
+                  className={styles.friendEntryName}
                   type="button"
                   aria-expanded={isOpen}
                   aria-controls={`games-${friend.id}`}
@@ -48,11 +56,11 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
                 >
                   {friend.username}
                 </button>
-                <span className={`friend-entry__presence friend-entry__presence--${presence}`}>
-                  <span className="friend-entry__dot" aria-hidden="true" />
+                <span className={`${styles.friendEntryPresence} ${presenceClass[presence] ?? ''}`}>
+                  <span className={styles.friendEntryDot} aria-hidden="true" />
                   {presenceLabel}
                 </span>
-                <div className="friend-entry__actions">
+                <div className={styles.friendEntryActions}>
                   <button
                     className="button button--ghost button--small"
                     type="button"
@@ -70,8 +78,8 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
                 </div>
               </div>
               {isOpen && (
-                <div className="friend-entry__detail" id={`games-${friend.id}`}>
-                  <div className="friend-entry__detail-head">
+                <div className={styles.friendEntryDetail} id={`games-${friend.id}`}>
+                  <div className={styles.friendEntryDetailHead}>
                     <button
                       className="button button--small"
                       type="button"
@@ -79,7 +87,7 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
                     >
                       {ru.friends.invite}
                     </button>
-                    <span className="friend-entry__detail-label">{ru.friends.friendGames}</span>
+                    <span className={styles.friendEntryDetailLabel}>{ru.friends.friendGames}</span>
                   </div>
                   {games.isLoading && <p className="page-loader">{ru.common.loading}</p>}
                   {games.error && (
@@ -89,12 +97,12 @@ export function FriendsList({ friends, onInvite, onFind }: Props) {
                   )}
                   {games.data?.length === 0 && <p className="room-hint">{ru.friends.noGames}</p>}
                   {games.data?.map((game) => (
-                    <div className="friend-entry-game" key={game.id}>
-                      <span className="friend-entry-game__date tnum">
+                    <div className={styles.friendEntryGame} key={game.id}>
+                      <span className={[styles.friendEntryGameDate, 'tnum'].filter(Boolean).join(" ")}>
                         {game.startedAt?.slice(0, 10)}
                       </span>
                       <span>{ru.history[game.result]}</span>
-                      <span className="friend-entry-game__meta">{game.category ?? '—'}</span>
+                      <span className={styles.friendEntryGameMeta}>{game.category ?? '—'}</span>
                     </div>
                   ))}
                 </div>

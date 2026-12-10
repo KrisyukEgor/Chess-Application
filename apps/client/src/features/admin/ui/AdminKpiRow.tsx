@@ -21,7 +21,7 @@ function KpiCard({
   incomplete: boolean;
 }) {
   let content: ReactNode = value;
-  if (loading) content = <span className="admin-ledger-skeleton" aria-hidden="true" />;
+  if (loading) content = <span className={styles.skeleton} aria-hidden="true" />;
   else if (incomplete || value === undefined) content = '—';
 
   const danger = isDanger && (value ?? 0) > 0;

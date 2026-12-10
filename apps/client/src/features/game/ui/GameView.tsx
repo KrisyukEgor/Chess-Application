@@ -9,6 +9,7 @@ import { getLocale, ru } from '@/shared/i18n';
 
 import { GameBoardArea } from './GameBoardArea';
 import { GameControls } from './GameControls';
+import styles from './GameView.module.css';
 import { HeldPanel } from './HeldPanel';
 import { MoveList } from './MoveList';
 
@@ -76,7 +77,7 @@ export function GameView({
           </button>
         </p>
       )}
-      <div className="match-card match-card--live">
+      <div className={`match-card ${styles.matchCardLive}`}>
         <GameBoardArea
           state={state}
           myColor={myColor}
