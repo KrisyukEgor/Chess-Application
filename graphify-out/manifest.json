@@ -1344,9 +1344,9 @@
     "semantic_hash": ""
   },
   ".opencode/skills/frontend-fsd/SKILL.md": {
-    "mtime": 1796655652.6567953,
-    "seen": 1796655802.3823447,
-    "ast_hash": "259c1a6ca87fea831b4ccbadb0ee81b9",
+    "mtime": 1796886800.916088,
+    "seen": 1796887027.854847,
+    "ast_hash": "5f56714d02f849c8bea3430ac4bfc4e9",
     "semantic_hash": ""
   },
   ".opencode/skills/impeccable/SKILL.md": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1796886200.2643437,
-    "seen": 1796886215.8755333,
-    "ast_hash": "ef9ccfcfcde394ebf9ea07956bc586ce",
+    "mtime": 1796886964.8205068,
+    "seen": 1796887027.854986,
+    "ast_hash": "22bb5a9c6cbcc8efeecb8a0057db7e4c",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -3450,21 +3450,21 @@
     "semantic_hash": ""
   },
   ".opencode/skills/frontend-perf-guard/SKILL.md": {
-    "mtime": 1796655662.3505874,
-    "seen": 1796655802.382347,
-    "ast_hash": "09c330b9a3d956746c952e9a49b5accd",
+    "mtime": 1796886936.3270674,
+    "seen": 1796887027.8548522,
+    "ast_hash": "fcf54479103a261b3dd993c9f1c61b87",
     "semantic_hash": ""
   },
   ".opencode/skills/react-component-craft/SKILL.md": {
-    "mtime": 1796655662.3505874,
-    "seen": 1796655802.382498,
-    "ast_hash": "7e3f5d541f07511811227239fa8ee548",
+    "mtime": 1796886909.236538,
+    "seen": 1796887027.8549507,
+    "ast_hash": "6e305e063ef6125a836e31d5bbd764f0",
     "semantic_hash": ""
   },
   ".opencode/skills/ui-system-and-a11y/SKILL.md": {
-    "mtime": 1796655662.3505874,
-    "seen": 1796655802.3825111,
-    "ast_hash": "0caa7b29d3c34b7da2f3bd4c7303e2eb",
+    "mtime": 1796886924.1114743,
+    "seen": 1796887027.8549602,
+    "ast_hash": "0824489a222865d11b4860c7d63106bc",
     "semantic_hash": ""
   },
   "REFACTORING_PLAN.md": {
