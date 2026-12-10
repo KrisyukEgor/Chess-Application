@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1796655060.88043,
-    "seen": 1796655802.3813202,
-    "ast_hash": "e0651f66275595daf29bee4537141d5a",
+    "mtime": 1796885626.2013128,
+    "seen": 1796885893.2937448,
+    "ast_hash": "e15ec04d56df3cbd82560c2c3eecc5ab",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1796655060.8807058,
-    "seen": 1796655802.381323,
-    "ast_hash": "e5d1f5e90a2ae2c30a278d508ce1e394",
+    "mtime": 1796885626.2013128,
+    "seen": 1796885893.2937472,
+    "ast_hash": "ef8556c474fde06588c985437b6de3aa",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1796885532.2331088,
-    "seen": 1796885536.3353236,
-    "ast_hash": "7e8a81a0fe8f944b2641359edc486f64",
+    "mtime": 1796885889.2572026,
+    "seen": 1796885893.2943466,
+    "ast_hash": "013bf3d166d8f575242f1c763ed48cd6",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -1884,9 +1884,9 @@
     "semantic_hash": ""
   },
   "STATUS.md": {
-    "mtime": 1796655060.8614051,
-    "seen": 1796655802.382553,
-    "ast_hash": "1a05a008efc23236a55113f1c13d5cfb",
+    "mtime": 1796885877.3274658,
+    "seen": 1796885893.2943408,
+    "ast_hash": "1c2f488550860439594ca406f330914b",
     "semantic_hash": ""
   },
   "apps/server/src/game/application/perft.spec.ts": {
@@ -1962,9 +1962,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameView.tsx": {
-    "mtime": 1796813994.5588741,
-    "seen": 1796884965.8644016,
-    "ast_hash": "22df98e1efc65ebb7ce45b2b321d61b8",
+    "mtime": 1796885706.343247,
+    "seen": 1796885893.2936072,
+    "ast_hash": "fc43a2040c802798bc74a5e2012030cd",
     "semantic_hash": ""
   },
   "apps/client/src/features/join-room/index.ts": {
@@ -3600,15 +3600,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameControls.tsx": {
-    "mtime": 1796814025.0942154,
-    "seen": 1796884965.8643978,
-    "ast_hash": "3ad2e715ccb533e72d013593891076cf",
+    "mtime": 1796885681.1298065,
+    "seen": 1796885893.2936027,
+    "ast_hash": "0c2b21d4d634e557a9a0f049c8bc7bab",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/HeldPanel.tsx": {
-    "mtime": 1796814049.498689,
-    "seen": 1796884965.8644054,
-    "ast_hash": "984831f135f443eae78afd26989479bc",
+    "mtime": 1796885649.6185062,
+    "seen": 1796885893.2936106,
+    "ast_hash": "101b25e549e4fa64f953591b19eb203b",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/MoveList.tsx": {

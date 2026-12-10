@@ -7,7 +7,13 @@ import { ru } from '@/shared/i18n';
 
 import styles from './HeldPanel.module.css';
 
-type ConfirmAction = 'resign' | 'draw' | null;
+type ConfirmAction = 'resign' | 'draw' | 'abort' | null;
+
+const CONFIRM = {
+  resign: { text: ru.game.resignConfirm, event: WS_EVENTS.GAME.RESIGN, danger: true },
+  draw: { text: ru.game.drawConfirm, event: WS_EVENTS.GAME.DRAW_OFFER, danger: false },
+  abort: { text: ru.game.abortConfirm, event: WS_EVENTS.GAME.ABORT, danger: false },
+} as const;
 
 const HELD_TONE_CLASS = {
   active: styles.heldSlotActive,
@@ -59,19 +65,16 @@ export function HeldPanel({
 
   const body = () => {
     if (confirmAction) {
+      const confirm = CONFIRM[confirmAction];
       return (
         <div className={styles.heldSlotBody} role="alertdialog">
-          <p>{confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}</p>
+          <p>{confirm.text}</p>
           <div className="actions">
             <button
-              className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
+              className={confirm.danger ? 'button button--danger' : 'button'}
               type="button"
               onClick={() => {
-                onAct(
-                  confirmAction === 'resign'
-                    ? WS_EVENTS.GAME.RESIGN
-                    : WS_EVENTS.GAME.DRAW_OFFER,
-                );
+                onAct(confirm.event);
                 onCancelConfirm();
               }}
             >

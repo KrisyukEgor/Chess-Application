@@ -11,6 +11,7 @@ interface GameControlsProps {
   onDraw: () => void;
   onTakeback: () => void;
   onResign: () => void;
+  onAbort: () => void;
 }
 
 export function GameControls({
@@ -20,11 +21,22 @@ export function GameControls({
   onDraw,
   onTakeback,
   onResign,
+  onAbort,
 }: GameControlsProps) {
   if (!canAct) return null;
 
   return (
     <div className={`actions ${styles.actionsGame}`}>
+      {state.moves.length < 2 && (
+        <button
+          className="button button--ghost"
+          type="button"
+          disabled={confirming}
+          onClick={onAbort}
+        >
+          {ru.game.abort}
+        </button>
+      )}
       <button
         className="button button--ghost"
         type="button"

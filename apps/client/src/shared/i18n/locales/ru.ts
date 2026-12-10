@@ -176,6 +176,8 @@ export const ru = {
     resign: 'Сдаться',
     resignConfirm: 'Сдаться? Партия закончится поражением.',
     drawConfirm: 'Предложить сопернику ничью?',
+    abort: 'Отменить партию',
+    abortConfirm: 'Отменить партию? Ходов ещё не было.',
     confirm: 'Подтвердить',
     cancelAction: 'Отмена',
     drawOffer: 'Предложить ничью',

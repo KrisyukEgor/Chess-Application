@@ -40,7 +40,7 @@ export function GameView({
     userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
   const [flipped, setFlipped] = useState(myColor === 'b');
   const [notation, setNotation] = useState<Notation>('san');
-  const [confirmAction, setConfirmAction] = useState<'resign' | 'draw' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'resign' | 'draw' | 'abort' | null>(null);
   const russian = getLocale() === 'ru';
 
   useGameSounds({ state, myColor });
@@ -126,6 +126,7 @@ export function GameView({
             onDraw={() => setConfirmAction('draw')}
             onTakeback={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
             onResign={() => setConfirmAction('resign')}
+            onAbort={() => setConfirmAction('abort')}
           />
         </div>
       </div>

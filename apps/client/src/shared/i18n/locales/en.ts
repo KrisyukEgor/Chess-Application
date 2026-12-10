@@ -178,6 +178,8 @@ export const en = {
     resign: 'Resign',
     resignConfirm: 'Resign? The game will be lost.',
     drawConfirm: 'Offer a draw to your opponent?',
+    abort: 'Abort game',
+    abortConfirm: 'Abort the game? No moves have been made yet.',
     confirm: 'Confirm',
     cancelAction: 'Cancel',
     drawOffer: 'Offer draw',

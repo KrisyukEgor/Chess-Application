@@ -1,5 +1,155 @@
 # Changes
 
+## 2026-12-10 — Фаза 4: отмена партии и приёмка
+
+Добавлена кнопка `game:abort` в контролы живой партии (до двух полуходов) с общим подтверждением через `HeldPanel` и ключами `game.abort`/`game.abortConfirm` в RU/EN. Обновлён STATUS.md. Проверено в живом браузере: кнопка → панель подтверждения → success, партия завершена как отменённая.
+
+Проверки: клиент 23/23, typecheck, lint, сборка (чанк 407 kB), 10 экранов без ошибок консоли и переполнений.
+
+### `apps/client/src/features/game/ui/GameControls.tsx` — изменён
+
+```diff
+@@ -11,6 +11,7 @@ interface GameControlsProps {
+   onDraw: () => void;
+   onTakeback: () => void;
+   onResign: () => void;
++  onAbort: () => void;
+ }
+ 
+ export function GameControls({
+@@ -20,11 +21,22 @@ export function GameControls({
+   onDraw,
+   onTakeback,
+   onResign,
++  onAbort,
+ }: GameControlsProps) {
+   if (!canAct) return null;
+ 
+   return (
+     <div className={`actions ${styles.actionsGame}`}>
++      {state.moves.length < 2 && (
++        <button
++          className="button button--ghost"
++          type="button"
++          disabled={confirming}
++          onClick={onAbort}
++        >
++          {ru.game.abort}
++        </button>
++      )}
+       <button
+         className="button button--ghost"
+         type="button"
+```
+
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -40,7 +40,7 @@ export function GameView({
+     userId === room.whitePlayerId ? 'w' : userId === room.blackPlayerId ? 'b' : null;
+   const [flipped, setFlipped] = useState(myColor === 'b');
+   const [notation, setNotation] = useState<Notation>('san');
+-  const [confirmAction, setConfirmAction] = useState<'resign' | 'draw' | null>(null);
++  const [confirmAction, setConfirmAction] = useState<'resign' | 'draw' | 'abort' | null>(null);
+   const russian = getLocale() === 'ru';
+ 
+   useGameSounds({ state, myColor });
+@@ -126,6 +126,7 @@ export function GameView({
+             onDraw={() => setConfirmAction('draw')}
+             onTakeback={() => act(WS_EVENTS.GAME.TAKEBACK_REQUEST)}
+             onResign={() => setConfirmAction('resign')}
++            onAbort={() => setConfirmAction('abort')}
+           />
+         </div>
+       </div>
+```
+
+### `apps/client/src/features/game/ui/HeldPanel.tsx` — изменён
+
+```diff
+@@ -7,7 +7,13 @@ import { ru } from '@/shared/i18n';
+ 
+ import styles from './HeldPanel.module.css';
+ 
+-type ConfirmAction = 'resign' | 'draw' | null;
++type ConfirmAction = 'resign' | 'draw' | 'abort' | null;
++
++const CONFIRM = {
++  resign: { text: ru.game.resignConfirm, event: WS_EVENTS.GAME.RESIGN, danger: true },
++  draw: { text: ru.game.drawConfirm, event: WS_EVENTS.GAME.DRAW_OFFER, danger: false },
++  abort: { text: ru.game.abortConfirm, event: WS_EVENTS.GAME.ABORT, danger: false },
++} as const;
+ 
+ const HELD_TONE_CLASS = {
+   active: styles.heldSlotActive,
+@@ -59,19 +65,16 @@ export function HeldPanel({
+ 
+   const body = () => {
+     if (confirmAction) {
++      const confirm = CONFIRM[confirmAction];
+       return (
+         <div className={styles.heldSlotBody} role="alertdialog">
+-          <p>{confirmAction === 'resign' ? ru.game.resignConfirm : ru.game.drawConfirm}</p>
++          <p>{confirm.text}</p>
+           <div className="actions">
+             <button
+-              className={confirmAction === 'resign' ? 'button button--danger' : 'button'}
++              className={confirm.danger ? 'button button--danger' : 'button'}
+               type="button"
+               onClick={() => {
+-                onAct(
+-                  confirmAction === 'resign'
+-                    ? WS_EVENTS.GAME.RESIGN
+-                    : WS_EVENTS.GAME.DRAW_OFFER,
+-                );
++                onAct(confirm.event);
+                 onCancelConfirm();
+               }}
+             >
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -178,6 +178,8 @@ export const en = {
+     resign: 'Resign',
+     resignConfirm: 'Resign? The game will be lost.',
+     drawConfirm: 'Offer a draw to your opponent?',
++    abort: 'Abort game',
++    abortConfirm: 'Abort the game? No moves have been made yet.',
+     confirm: 'Confirm',
+     cancelAction: 'Cancel',
+     drawOffer: 'Offer draw',
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -176,6 +176,8 @@ export const ru = {
+     resign: 'Сдаться',
+     resignConfirm: 'Сдаться? Партия закончится поражением.',
+     drawConfirm: 'Предложить сопернику ничью?',
++    abort: 'Отменить партию',
++    abortConfirm: 'Отменить партию? Ходов ещё не было.',
+     confirm: 'Подтвердить',
+     cancelAction: 'Отмена',
+     drawOffer: 'Предложить ничью',
+```
+
+### `STATUS.md` — изменён
+
+```diff
+@@ -59,7 +59,7 @@
+ - Обрыв и переподключение 1–10 секунд, полное состояние за 2 секунды, heartbeat 25 секунд, вторая вкладка и перезагрузка.
+ - Снимок активной партии в Redis и горизонтальное масштабирование рассылки сокетов (Postgres остаётся источником истины).
+ - Удаление учётки по паролю: активная партия — сдача, пустые комнаты удаляются, соперник видит «Удалённый игрок».
+-- **Клиент партии:** доска с перетаскиванием и кликом, подсветка легальных ходов/последнего хода/шаха, превращение, переворот, часы, список ходов, один premove, звук, подтверждения сдачи и ничьей, запись `game:state` в кэш React Query.
++- **Клиент партии:** доска с перетаскиванием и кликом, подсветка легальных ходов/последнего хода/шаха, превращение, переворот, часы, список ходов, один premove, звук, подтверждения сдачи, ничьи и отмены партии до двух полуходов, запись `game:state` в кэш React Query; стили слайса — в CSS Modules.
+ - Критерий готовности этапа: два браузера доигрывают партию после перезагрузки, повтор того же id хода не двигает фигуру дважды.
+ 
+ ### Этап 3 — история
+```
+
 ## 2026-12-10 — Исправления по ревью шагов 0–3
 
 Ревью нашло две недоработки: `styles.friendEntryPlain` использовался в друзьях, но не был объявлен в CSS-модуле; `AdminUsersTab.tsx` оставался 278 строк с тремя независимыми зонами. Добавлено объявление модификатора, `ConfirmBanner` и `UsersTable` вынесены в отдельные файлы, `AppliedFilters` вынесен из `HistoryFilters` (107 → 78 строк). Проверено: клиент 23/23, typecheck, lint, сборка, 10 экранов в браузере без ошибок консоли.
