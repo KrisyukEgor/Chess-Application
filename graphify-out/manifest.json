@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1796885626.2013128,
-    "seen": 1796885893.2937448,
-    "ast_hash": "e15ec04d56df3cbd82560c2c3eecc5ab",
+    "mtime": 1796886188.6284444,
+    "seen": 1796886215.8746595,
+    "ast_hash": "3aaf9e00ef94431628cc47aa9d4e88a6",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1796885626.2013128,
-    "seen": 1796885893.2937472,
-    "ast_hash": "ef8556c474fde06588c985437b6de3aa",
+    "mtime": 1796886188.6284444,
+    "seen": 1796886215.8746638,
+    "ast_hash": "92cc189f53a9cb80d8a6d8572fe57156",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1796885889.2572026,
-    "seen": 1796885893.2943466,
-    "ast_hash": "013bf3d166d8f575242f1c763ed48cd6",
+    "mtime": 1796886200.2643437,
+    "seen": 1796886215.8755333,
+    "ast_hash": "ef9ccfcfcde394ebf9ea07956bc586ce",
     "semantic_hash": ""
   },
   "functionality.md": {
