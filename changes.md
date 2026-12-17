@@ -1,5 +1,36 @@
 # Changes
 
+## 2026-12-17 — Правила использования graphify
+
+В `AGENTS.md` добавлены разделы «Когда использовать graphify» и «Когда не использовать», плюс исключение: если файл уже локализован, читать напрямую. Цель — не гонять query по известным файлам и не ждать от графа ответов про поведение/рантайм.
+
+### `AGENTS.md` — изменён
+
+```diff
+@@ -68,3 +68,21 @@ Rules:
+ - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+ - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+ - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
++
++### Когда использовать graphify
++
++- Первый заход в незнакомую часть кода: вопрос «где живёт символ/фича/модуль?».
++- Нужны связи между файлами или объяснение концепции: `graphify path`, `graphify explain`.
++- Нужна секция документа без открытия файла: `graphify section "<heading>"`.
++- Перед широким grep, если поиск по всему дереву даст много шума.
++- После изменения кода — `graphify update .` (AST-only, без API-затрат).
++
++### Когда не использовать
++
++- Файл и нужные строки уже известны — сразу `read`/`grep`, без query.
++- Вопрос о поведении, баге, UI, тестах или рантайме — граф не понимает исполнение.
++- Запрос вернул больше ~50 узлов или обрезался по budget — сузь запрос конкретным символом или переходи к grep.
++- Граф мог устареть до `graphify update` — не считай его источником истины.
++- Одна функция, класс, константа или строка в известном файле — grep/read быстрее.
++
++Исключение из правила «сначала graphify query»: если файл уже локализован предыдущим чтением или графом, читай его напрямую.
+```
+
 ## 2026-12-10 — Дедупликация скиллов фронтенда
 
 Правила декомпозиции, переиспользования, i18n и состояний остались только в активном `frontend-fsd`. `react-component-craft` сведён к ссылке, `ui-system-and-a11y` оставил только уникальные a11y-паттерны, `frontend-perf-guard` — только перформанс. Палитра/CSS Modules/`tabular-nums` — в `DESIGN.md` и `frontend-fsd`.
