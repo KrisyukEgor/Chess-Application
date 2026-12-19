@@ -1337,16 +1337,10 @@
     "ast_hash": "b93053749a2d9b6647c1471b8330778b",
     "semantic_hash": ""
   },
-  ".opencode/skills/finance-tracker-architecture/SKILL.md": {
-    "mtime": 1796655060.8344057,
-    "seen": 1796655802.382342,
-    "ast_hash": "287cfcb158a90c0caccfd55da44a3093",
-    "semantic_hash": ""
-  },
   ".opencode/skills/frontend-fsd/SKILL.md": {
-    "mtime": 1796886800.916088,
-    "seen": 1796887027.854847,
-    "ast_hash": "5f56714d02f849c8bea3430ac4bfc4e9",
+    "mtime": 1797715999.69376,
+    "seen": 1797716024.429985,
+    "ast_hash": "fde53d91572d113e4a7e5737bf1c755e",
     "semantic_hash": ""
   },
   ".opencode/skills/impeccable/SKILL.md": {
@@ -1365,18 +1359,6 @@
     "mtime": 1796655060.858405,
     "seen": 1796655802.3824852,
     "ast_hash": "f5ddc8835fd59d3df8eedef0e1228348",
-    "semantic_hash": ""
-  },
-  ".opencode/skills/ponytail-gain/SKILL.md": {
-    "mtime": 1796655060.858405,
-    "seen": 1796655802.3824878,
-    "ast_hash": "9f71b76a7b488bc15d89f76afc54e2ac",
-    "semantic_hash": ""
-  },
-  ".opencode/skills/ponytail-help/SKILL.md": {
-    "mtime": 1796655060.858405,
-    "seen": 1796655802.3824906,
-    "ast_hash": "d3d4e52b80e65a6972d1c20378356d63",
     "semantic_hash": ""
   },
   ".opencode/skills/ponytail-review/SKILL.md": {
@@ -1452,9 +1434,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1797715237.1706839,
-    "seen": 1797715247.1970685,
-    "ast_hash": "f6774075d8fdbb24a6da4ba704a4ad9b",
+    "mtime": 1797716015.6226242,
+    "seen": 1797716024.4301133,
+    "ast_hash": "5a2e9f25612e2511b0aa7db24d34df91",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -3453,12 +3435,6 @@
     "mtime": 1796886936.3270674,
     "seen": 1796887027.8548522,
     "ast_hash": "fcf54479103a261b3dd993c9f1c61b87",
-    "semantic_hash": ""
-  },
-  ".opencode/skills/react-component-craft/SKILL.md": {
-    "mtime": 1796886909.236538,
-    "seen": 1796887027.8549507,
-    "ast_hash": "6e305e063ef6125a836e31d5bbd764f0",
     "semantic_hash": ""
   },
   ".opencode/skills/ui-system-and-a11y/SKILL.md": {
