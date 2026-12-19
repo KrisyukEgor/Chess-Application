@@ -10,6 +10,16 @@ info:
     участникам комнаты. Регистрация/логин/комнаты/история — REST API,
     описанное в Swagger (`/api/docs`); рематч — только HTTP (см. `x-http-rematch`).
     Источник имён событий: `packages/shared/src/events.ts`.
+
+    Сервер одноэкземплярный: партия хранится в PostgreSQL, подписки на комнаты —
+    в памяти процесса. Redis, presence и `abandonment` не используются; после
+    переподключения клиент снова шлёт `game:join` с последним известным `lastPly`,
+    в ответ всегда приходит полное `game:state`. Heartbeat: клиент раз в 5 секунд
+    шлёт `game:ping` с меткой времени, сервер отвечает `game:pong`; измеренный RTT
+    клиент передаёт в `game:move.rttMs` для компенсации часов. Отмена доступна,
+    пока сыграно меньше двух полуходов; при 60 секундах без хода партия
+    автоотменяется лениво при следующем обращении. Ошибки валидации DTO
+    (`ValidationPipe`) приходят событием socket.io `exception`.
 servers:
   default:
     url: localhost:3000
@@ -20,6 +30,7 @@ channels:
     description: |
       Socket.io namespace `/game`. Payload-объекты валидируются class-validator
       (`whitelist: true`), поля синхронизации часов в `game:move` необязательны.
+      После ошибки команды инициатору повторно отправляется актуальное `game:state`.
     publish:
       operationId: sendGameCommand
       summary: Команды клиента — серверу
@@ -49,7 +60,7 @@ components:
     gameJoin:
       name: game:join
       title: Подписка на партию
-      summary: Клиент запрашивает состояние и вступление в комнату `game:<gameId>`; `lastPly` — последний известный клиенту полуход для догонки.
+      summary: Клиент запрашивает состояние и вступление в комнату `game:<gameId>`; `lastPly` — последний известный клиенту полуход для догонки. Повторяется после переподключения; в ответ всегда приходит полное `game:state`.
       payload:
         $ref: '#/components/schemas/GameId'
       examples:
@@ -60,6 +71,7 @@ components:
     gamePing:
       name: game:ping
       title: Проверка соединения
+      summary: Клиент отправляет раз в 5 секунд; сервер отвечает `game:pong` с той же меткой.
       payload:
         $ref: '#/components/schemas/Ping'
       examples:
@@ -69,7 +81,7 @@ components:
     gameMove:
       name: game:move
       title: Ход
-      summary: '`messageId` защищает от повторной отправки, `halfmove`/`fenBefore`/`rttMs` — для синхронизации часов.'
+      summary: '`messageId` защищает от повторной отправки, `halfmove`/`fenBefore`/`rttMs` — для синхронизации часов и проверки рассинхрона.'
       payload:
         $ref: '#/components/schemas/MakeMove'
       examples:
@@ -90,6 +102,7 @@ components:
     gameAbort:
       name: game:abort
       title: Отменить партию
+      summary: Разрешена только пока сыграно меньше двух полуходов.
       payload:
         $ref: '#/components/schemas/GameId'
     gameDrawOffer:
@@ -125,7 +138,7 @@ components:
     gameState:
       name: game:state
       title: Полное состояние партии
-      summary: Отправляется подключившемуся клиенту в ответ на `game:join` и всем в комнате после действия.
+      summary: Отправляется подключившемуся клиенту в ответ на `game:join`, всем в комнате после действия, после завершения партии (включая таймаут и автоотмену) и инициатору при ошибке команды.
       payload:
         $ref: '#/components/schemas/GameState'
       examples:
@@ -147,6 +160,7 @@ components:
     gamePong:
       name: game:pong
       title: Ответ на ping
+      summary: Клиент вычисляет RTT и передаёт его в `game:move.rttMs`.
       payload:
         $ref: '#/components/schemas/Pong'
       examples:
@@ -211,7 +225,7 @@ components:
         lastPly:
           type: integer
           minimum: 0
-          description: Последний известный клиенту полуход; при расхождении сервер шлёт полное состояние.
+          description: Последний известный клиенту полуход; используется только в `game:join`.
     Ping:
       type: object
       required: [at]
@@ -277,7 +291,9 @@ components:
         to:
           $ref: '#/components/schemas/Square'
         promotion:
-          $ref: '#/components/schemas/PieceType'
+          type: string
+          enum: [n, b, r, q]
+          description: Только n/b/r/q.
         san:
           type: string
           example: Nf3
