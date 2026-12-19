@@ -1440,9 +1440,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1793050504.8194294,
-    "seen": 1796655802.3825471,
-    "ast_hash": "fce61fd899c292d96b9113204e2deec6",
+    "mtime": 1797715192.5770748,
+    "seen": 1797715247.1970577,
+    "ast_hash": "2f0af8f5bef425413837fb1bda0fb7dd",
     "semantic_hash": ""
   },
   "apps/client/index.html": {
@@ -1452,9 +1452,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1797532280.4619327,
-    "seen": 1797532282.6270301,
-    "ast_hash": "f28f2d5d4e4add193b6e1d3f3cfb9f90",
+    "mtime": 1797715237.1706839,
+    "seen": 1797715247.1970685,
+    "ast_hash": "f6774075d8fdbb24a6da4ba704a4ad9b",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -1884,9 +1884,9 @@
     "semantic_hash": ""
   },
   "STATUS.md": {
-    "mtime": 1796885877.3274658,
-    "seen": 1796885893.2943408,
-    "ast_hash": "1c2f488550860439594ca406f330914b",
+    "mtime": 1797715181.2745986,
+    "seen": 1797715247.1970625,
+    "ast_hash": "dd783c41bc5ec50b4bb9821dceaa36e9",
     "semantic_hash": ""
   },
   "apps/server/src/game/application/perft.spec.ts": {
@@ -2232,9 +2232,9 @@
     "semantic_hash": ""
   },
   "kursach/README.md": {
-    "mtime": 1796655060.9904025,
-    "seen": 1796655802.3826149,
-    "ast_hash": "33c25a8d8661272bf8ae5f8c2cca6f47",
+    "mtime": 1797715200.1068423,
+    "seen": 1797715247.1971042,
+    "ast_hash": "f2c5db509e86ef5c45256886b2e144f6",
     "semantic_hash": ""
   },
   "apps/client/src/entities/admin/api/admin.ts": {
@@ -3108,9 +3108,9 @@
     "semantic_hash": ""
   },
   "docs/asyncapi.yaml": {
-    "mtime": 1796655060.940299,
-    "seen": 1796655802.3822818,
-    "ast_hash": "1e51badc55b19b576217e54bbf3a7b33",
+    "mtime": 1797715134.9223177,
+    "seen": 1797715247.196902,
+    "ast_hash": "e80bc8ea3b9c8b9b85f760a2e9c4e3be",
     "semantic_hash": ""
   },
   "packages/shared/src/types/admin.ts": {
@@ -3168,9 +3168,9 @@
     "semantic_hash": ""
   },
   "docs/owasp-checklist.md": {
-    "mtime": 1796655060.9414034,
-    "seen": 1796655802.3825881,
-    "ast_hash": "7c10b544b864b024cdbe451d2e507c01",
+    "mtime": 1797715209.2106597,
+    "seen": 1797715247.197086,
+    "ast_hash": "dd59eb445c53411a4f9cc44a055322af",
     "semantic_hash": ""
   },
   "docs/profile-admin-backend-design.md": {
