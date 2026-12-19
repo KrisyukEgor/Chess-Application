@@ -1,5 +1,519 @@
 # Changes
 
+## 2026-12-20 — Слияние и доработка скиллов
+
+Удалены дублирующие скиллы и устаревший гайд; `ponytail-review` слит в `code-review`, в архитектурные скиллы добавлены тесты, WebSockets и Prisma, расширены UX/a11y-правила и браузерный чек-лист.
+
+### `.opencode/skills/backend-architecture/SKILL.md` — изменён
+
+```diff
+@@ -105,6 +105,30 @@ find apps/server/src -type f | sort
+
+ Контракты ответа, которые видит клиент, брать из `@chess/shared`. Свой дубль DTO не писать.
+
++## Тесты
++
++- Jest (`apps/server/jest.config.js`, `testRegex: src/.*\.spec\.ts$`), тест лежит рядом с кодом: `*.spec.ts` рядом с сервисом, агрегатом, value object, DTO, gateway, репозиторием.
++- Домен тестируется без Nest и БД; application — с рукописными fake/in-memory реализациями интерфейсов репозиториев и `IEventBus` (как `FakeGameRepository` и `FakeEventBus` в `game.service.spec.ts`). Новые библиотеки для моков не добавлять.
++- Gateway проверяется с fake socket и fake server (`game.gateway.spec.ts`); репозитории — с объектом-заглушкой `PrismaService` (`prisma-user.repository.spec.ts`).
++- Покрывай один рискованный сценарий, а не всё подряд: инвариант агрегата, граничный ход/время, права доступа, повторная доставка, ошибку на границе, исправленный баг. Тест должен падать при поломке поведения.
++- Проверки: `pnpm --filter @chess/server test` (один файл — `pnpm --filter @chess/server test -- game.service`), `pnpm --filter @chess/server typecheck`, `pnpm lint`. Скрипты `check:contracts` (статическая сверка DTO/событий `@chess/shared`) и `check:auth`/`check:e2e` (нужны запущенный сервер и PostgreSQL) — для интеграционной приёмки.
++
++## WebSockets
++
++- Namespace `/game` обслуживает `GameGateway` в `presentation`; он тонкий: валидирует payload, берёт `userId` из access-токена (`@UseWsAuth`, `@CurrentUser('sub')`), вызывает `GameService` и рассылает `game:state` в комнату `game:<gameId>`. Правила игры и запись в БД остаются в application/domain.
++- Имена событий и payload-типы — только из `WS_EVENTS` и DTO `@chess/shared`; DTO сокета валидируются `ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })`. Публичный контракт событий описан в `docs/asyncapi.yaml` — меняешь событие, обновляй и его.
++- `game:join` проверяет доступ (`IGameAccessClient`) и всегда отвечает полным `game:state`; после действия состояние получают все в комнате, ошибка (`game:error`) и актуальный `game:state` — только инициатору. `game:ping`/`game:pong` служат для RTT. Завершённые партии рассылаются подпиской на `GameFinishedEvent` в `onModuleInit`.
++- Сервер одноэкземплярный: подписки комнат живут в памяти процесса, без Redis, RabbitMQ и presence. Не добавляй второй gateway, свою шину или хранение партии в сокет-слое.
++- Клиентский сокет и его события — в `entities/game` (подробности в `frontend-fsd`), не дублируй имена событий строками.
++
++## Prisma
++
++- Схема — `apps/server/prisma/schema.prisma`, миграции — `apps/server/prisma/migrations/*`; применённые миграции не редактировать, новое изменение схемы — новая миграция (`pnpm --filter @chess/server prisma:migrate`), на окружении — `prisma:deploy`. После изменения схемы — `pnpm --filter @chess/server prisma:generate`.
++- Таблицы и колонки в snake_case через `@@map`/`@map`; внешних ключей между модулями нет — связь по id проверяет application. Уникальные ограничения и индексы держи под реальные запросы и фильтры.
++- `PrismaService` один, из `SharedModule`; репозитории (`Prisma*Repository`) — только в `infrastructure` и подключаются через `provide: TOKEN, useClass: ...`. В модуле не должно быть in-memory или «сырых» дублей репозитория; новый репозиторий — только когда правда нужна новая реализация интерфейса домена.
++- Репозиторий переводит строки БД в доменные агрегаты/entity/VO и обратно; JSON-поля (`moves` и т.п.) разбирай и валидируй на границе. Несколько связанных записей меняй в транзакции; массовые операции — без N+1 и запроса на каждый элемент.
++- Секреты и `DATABASE_URL` — только из env (`assertRequiredEnv`). В тестах репозиториев подменяй `PrismaService` простым объектом с `jest.fn()`, без реальной БД.
++
+ ## KISS, YAGNI, DRY
+
+ - Один сценарий — методы на существующем сервисе. Новый сервис, шина, фабрика или базовый класс — только если без этого дублируется уже написанное.
+```
+
+### `.opencode/skills/code-review/SKILL.md` — изменён
+
+```diff
+@@ -1,20 +1,28 @@
+ ---
+ name: code-review
+ description: >-
+-  Ревью изменений по двум осям: стандарты репозитория (слои, имена, AGENTS.md,
+-  скиллы проекта) и соответствие спекам (functionality.md, roadmap.md, задача).
+-  Use after implementing a change or when the user asks to review a diff/PR.
++  Ревью изменений по стандартам репозитория, спекам и эксплуатационным рискам:
++  логика, безопасность, нагрузка, тесты, скорость и лишний код. Use after
++  implementing a change or when the user asks to review a diff/PR, «review this»,
++  «code review», «review the last commit», «is this over-engineered», /code-review.
+ ---
+
+ # Code review
+
+-Ревью не заменяет тесты и не сводится к стилю. Две оси обязательны.
++Ревью не заменяет тесты и не сводится к стилю. Это отчёт для пользователя: сначала
++проверь факты, потом перечисляй находки.
+
+ ## Подготовка
+
+ 1. Прочитай `AGENTS.md`, скиллы затронутых частей и документы проекта.
+-2. Получи полный diff: `git diff` и список новых файлов.
++2. Получи полный diff: `git diff` и список новых файлов. Если пользователь назвал
++   ветку, PR или коммит — смотри его; иначе незакоммиченные изменения, а если их
++   нет — последний коммит.
+ 3. Найди спецификацию: требование задачи, `functionality.md`, `roadmap.md`.
++4. Прочитай код вокруг diff: вызывающих изменённых функций, вызываемые функции,
++   тесты, README. Проследи поток данных от входа до записи/ответа.
++5. Оцени ожидаемую нагрузку (README, деплой, сценарий использования) и проверяй
++   масштаб относительно неё.
+
+ ## Ось 1 — стандарты репозитория
+
+@@ -29,8 +37,60 @@ description: >-
+ - Поведение на граничных случаях совпадает с описанием.
+ - Тесты проверяют требуемое поведение, а не детали реализации.
+
++## Ось 3 — качество и риски изменения
++
++Проверяй по порядку важности: корректность → безопасность → нагрузка → тесты →
++скорость → лишний код.
++
++- **Логика:** неверный результат, падение, граничные случаи (пусто, ноль, последний
++  элемент, округление, часовые пояса), сломанный вызов после смены сигнатуры или
++  поведения. При изменении контракта грепни всех вызывающих. Если баг исправлен в
++  одном месте, а общая функция осталась сломанной — это находка.
++- **Риски:** инъекции, слабая случайность, секреты, отсутствие проверки
++  пользовательского ввода, потеря данных (проглоченные ошибки, неверный порядок
++  записей, отсутствие транзакции). Валидация на границе доверия обязательна.
++- **Нагрузка:** гонки check-then-write, работа, повторяемая каждым процессом,
++  растущие списки/память, запрос на каждый элемент, O(n²) на больших данных,
++  состояние процесса там, где нужно общее. Не считай проблемой то, что укладывается
++  в реальную нагрузку проекта.
++- **Тесты:** у рискованной новой логики (ветка, парсер, деньги, безопасность,
++  запись данных, исправление бага) есть один тест, который упадёт при поломке.
++- **Скорость:** только заметные замедления; мелкие оптимизации — в «мелочи».
++- **Лишний код:** удалить мёртвое и спекулятивное; переиспользовать существующий
++  хелпер из репозитория; взять stdlib/платформу вместо новой зависимости; убрать
++  абстракцию с одной реализацией и конфиг, который никто не задаёт; слить
++  почти-копии, которые меняются вместе; разделить функцию, делающую несколько
++  несвязанных работ (по смыслу, не по числу строк).
++- `shortcut:` (или старый `ponytail:`) с названным ограничением — осознанное
++  решение, а не находка, пока нагрузка не перешла границу.
++
++## Формат и доказательства
++
++- У каждой находки есть конкретный случай: «такой-то вход/ситуация → неверный
++  результат». Нет случая — нет находки.
++- Перечитай строки и подтверди: вызывающий существует, значение действительно
++  может быть пустым, код действительно не используется. Не пиши «стиль вкуса» и
++  «возможно, стоит».
++- Предлагай минимальное исправление; удаление кода предпочтительнее добавления.
++- Не добавляй слои, фреймворки и конфиг, без которых задача решается.
++- Сначала блокирующие проблемы с путями и строками, потом замечания, потом мелочи,
++  потом что проверено. Не предлагай правки без доказательства; разногласия решай
++  через факты и тесты, а не через авторитет.
++
+ ## Формат ответа
+
+-Сначала блокирующие проблемы с путями и строками, потом замечания, потом что
+-проверено. Не предлагай правки без доказательства; разногласия решай через
+-факты и тесты, а не через авторитет.
++Начни с `Что меняет изменение:` — 2–3 предложения. Дальше находки по группам
++(пустые группы пропускай), сквозная нумерация:
++
++1. **Короткое название** (`path/file.ts:40-52`)
++   - **Что это:** что делает код.
++   - **Проблема:** конкретный сценарий поломки.
++   - **Исправление:** минимальный фикс.
++   - **Если не исправить:** что теряет пользователь/проект.
++
++Группы: **Блокирующие** (баг, безопасность, потеря данных, ломается на ожидаемой
++нагрузке), **Замечания** (риск без теста, заметная медлительность, дублирование,
++лишняя абстракция), **Мелочи** (мелкие ускорения, короткая запись). Если всё
++чисто — `Замечаний нет. Можно мержить.` и одна строка, что проверил. В конце:
++`Вердикт: ...`; при находках — `Не проверено: ...`, если что-то важное не удалось
++проверить.
+```
+
+### `.opencode/skills/codebase-design/SKILL.md` — удалён
+
+```diff
+@@ -1,27 +0,0 @@
+----
+-name: codebase-design
+-description: >-
+-  Словарь deep modules для проектирования кода: интерфейс, реализация, сокрытие
+-  информации, границы и тестируемость. Use when choosing where code belongs,
+-  defining a module boundary, or deciding whether an abstraction is worth it.
+----
+-
+-# Codebase design
+-
+-Модуль делится на интерфейс (что знают вызывающие) и реализацию (что скрыто).
+-Хороший модуль — глубокий: маленький интерфейс, много спрятанной логики.
+-
+-## Проверка перед изменением
+-
+-1. Что именно вызывающие должны знать? Зафиксируй минимальный контракт.
+-2. Что можно спрятать внутри? Всё, что не нужно вне модуля, — приватное.
+-3. Где проходит граница? Зависимости идут вниз; соседние модули — через
+-   публичный баррель или интерфейс, а не через внутренние файлы.
+-4. Как тестировать? Через публичный контракт, подменяя только внешние зависимости.
+-5. Оправдана ли новая абстракция? Если её использует один вызов — не создавай.
+-
+-## Правила
+-
+-- Шallow module (больше интерфейс, чем логики) — повод объединить или удалить.
+-- Имя модуля говорит о поведении, а не о механизме.
+-- Новый слой или адаптер добавляй только когда есть реальная точка замены.
+```
+
+### `.opencode/skills/frontend-fsd/SKILL.md` — изменён
+
+```diff
+@@ -94,7 +94,8 @@ find apps/client/src -type f | sort
+ - Данные с сервера — TanStack Query: комнаты, пользователь, партия. Ключ — массив `['rooms']`, `['room', id]`, `['game', id]`. После мутации инвалидировать этот ключ, копию в стор не класть.
+ - Zustand — только то, чего нет на сервере: выбранная клетка, ориентация доски, открытая модалка. Один маленький стор на фичу, не глобальный `useStore` на всё приложение.
+ - Формы — React Hook Form. Разметку полей и `handleSubmit` держать в фиче. Схема валидации второй библиотекой не нужна, пока хватает правил RHF.
+-- Живая партия идёт по Socket.IO (`WS_EVENTS` из `@chess/shared`). Событие `game:state` пишет ответ в кэш Query `['game', id]`. Ход не хранить отдельно в Zustand.
++- Живая партия идёт по Socket.IO: `entities/game/api/socket.ts` подключается к namespace `/game`, передаёт access-токен в `auth` и при `VITE_MOCK=true` отдаёт локальный mock-сокет. Имена событий и payload-типы — только из `WS_EVENTS`/DTO `@chess/shared`.
++- Подключение, `game:join` с последним `lastPly`, `game:ping` раз в 5 секунд, `game:state`, `game:error` и отключение при unmount живут в `entities/game/model/use-game.ts`; `game:state` пишет полное состояние в Query-кэш `['game', id]`, ход не хранить отдельно в Zustand.
+
+ ## API
+
+```
+
+### `.opencode/skills/ponytail-review/SKILL.md` — удалён
+
+```diff
+@@ -1,101 +0,0 @@
+----
+-name: ponytail-review
+-description: >
+-  Quality review of a change: is the logic right, is it safe, does it hold
+-  under real load, is risky code tested, is it fast enough, and is every line
+-  needed. Reads the connected code, not only the diff. Each finding is
+-  explained in plain English. Use for "review this", "code review", "review
+-  the last commit", "review my PR", "is this over-engineered", /ponytail-review.
+----
+-
+-Review a change like the senior developer who will be paged when it breaks.
+-Order of importance: correct, safe, holds under load, tested, fast, lean.
+-Lean still matters: every extra line must be read, tested and fixed later.
+-This is a report the user asked for, so give it in full.
+-
+-## 1. Understand first
+-
+-- Review what the user names: uncommitted or staged changes, a branch, a PR
+-  link, or files. Nothing named: the uncommitted changes, or the last commit
+-  if there are none.
+-- Read the diff, then the code it touches: callers of every changed function,
+-  the functions it calls, the tests, the README.
+-- Trace the real flow: where data comes in, what is stored, what goes out.
+-- A change can break code it does not touch. When a signature, return value
+-  or behavior changes, grep every caller.
+-- Find the expected load in the repo (README, deploy config): one person
+-  running a script, or many users and processes at once. Judge scale against
+-  that, and say which load you assumed.
+-
+-## 2. Look for
+-
+-1. **Bug:** wrong result, crash, missed edge case (empty, zero, last item,
+-   rounding, time zones), a caller broken by the change, a fix applied in one
+-   caller while the shared function stays broken.
+-2. **Risk:** security holes (injection, weak randomness, secrets, missing
+-   checks on input from users), data loss (errors swallowed, writes in the
+-   wrong order, no transaction).
+-3. **Scale:** fine for one user, wrong for many: check-then-write races, the
+-   same work done by every process, memory or lists that only grow, a query
+-   per item, O(n^2) on big input, per-process state that must be shared.
+-4. **Missing test:** risky new logic (a branch, a parser, money, security,
+-   data writes, a bug fix) with no test that fails when it breaks. One good
+-   test, not coverage.
+-5. **Speed:** big slowdowns are problems. Small wins (work repeated in a hot
+-   loop) are suggestions; some software counts every millisecond.
+-6. **Lean:** code that should not exist or should be smaller.
+-   - delete: dead code, unused options, speculative features
+-   - reuse: the repo already has this helper (name the path)
+-   - stdlib / native: the standard library or platform already does it; a
+-     new dependency for a few lines
+-   - yagni: abstraction with one implementation, config nobody sets
+-   - merge: near-copies that must change together
+-   - split: one function doing several unrelated jobs, so it is hard to read
+-     or test. Split by job, never by line count, and never into helpers that
+-     exist only to make a function shorter.
+-
+-## 3. Check before you report
+-
+-- Every finding needs a concrete case: "this input or situation leads to this
+-  wrong result". No case, no finding.
+-- Re-read the lines and confirm: the caller exists, the value can really be
+-  empty, the code really is unused.
+-- A shortcut marked with a `shortcut:` (or older `ponytail:`) comment that names its limit is a
+-  decision, not a finding, unless the expected load already crosses it.
+-- Propose the smallest fix that works. Prefer fixes that delete code. Never
+-  add layers, frameworks or config the problem does not need.
+-- No style taste, no "consider", no vague worries.
+-
+-## 4. Output
+-
+-Very simple English: short sentences, everyday words. Explain a technical
+-term the first time you use it. The reader may never have seen this code.
+-
+-Start with `What this change does:` in two or three sentences.
+-
+-Then the findings in three groups, skip empty groups:
+-- **Must fix:** bug, security, data loss, breaks at the expected load.
+-- **Should fix:** risky code without a test, real slowness, duplication, a
+-  function that mixes jobs, code that should not exist.
+-- **Nice to have:** small speed-ups, shorter forms.
+-
+-Number findings across all groups, so the user can say "fix 2 and 5".
+-Every finding has all four parts, each one or two short sentences:
+-
+-2. **Orders land on the wrong day** (`billing/close_day.py:L40-52`)
+-   - **What this is:** At midnight this job closes the day and bills all orders of that day.
+-   - **Problem:** It takes "today" from the server clock, which runs in UTC. An order placed
+-     at 00:30 in Berlin is billed on the day before.
+-   - **Fix:** Compute the day once in the shop's time zone:
+-     `datetime.now(ZoneInfo("Europe/Berlin")).date()`. One line, nothing else changes.
+-   - **If we skip it:** Late orders show the wrong date, and accounting fixes them by hand.
+-
+-End with:
+-- `Verdict: Ship.` or `Verdict: fix 1 and 3 first.`
+-- `Lean: -<N> lines possible.` when lean findings exist.
+-- `Not checked:` one line, if something mattered and you could not check it.
+-
+-Nothing found: `What this change does:`, then `Looks good. Ship.` and one line
+-on what you checked.
+-
+-Lists findings, changes no code.
+```
+
+### `.opencode/skills/ui-system-and-a11y/SKILL.md` — изменён
+
+```diff
+@@ -1,21 +1,39 @@
+ ---
+ name: ui-system-and-a11y
+ description: >-
+-  Обеспечивает единую дизайн-систему 60-30-10, CSS Modules и доступность (a11y)
+-  в apps/client. Use when styling pages, building dropdowns, modals, forms, or
+-  interactive controls in apps/client.
++  Обеспечивает единую дизайн-систему 60-30-10, CSS Modules, проектные UX-правила
++  и доступность (a11y) в apps/client. Use when styling pages, building dropdowns,
++  modals, forms, or interactive controls in apps/client, or when checking UI in the
++  browser before completion.
+ ---
+
+ # UI System & Accessibility
+
+ Палитра 60-30-10, токены `:root`, CSS Modules и `tabular-nums` описаны в `DESIGN.md` и `frontend-fsd`; здесь не дублируются. `data-mode` не заводить.
+
+-1. **Интерактивные паттерны**: не используй нативные `<details>` для меню. Дропдауны и модалки закрываются по `Escape` и клику вне, имеют `aria-expanded` и возвращают фокус на триггер.
+-2. **Живые статусы**: объявляй шах, результат партии и ошибки форм через `aria-live="polite"` или `role="alert"`.
+-3. **Подтверждения**: показывай панель подтверждения только после действия пользователя, не постоянно.
++## Проектные UX-правила
++
++1. **Мир «Клубный стол»**: тёмная тема по умолчанию, светлая — через `data-theme="light"`; цвета доски не выходят за её границы; акценты (`--primary`, `--accent`, семантика) занимают до 10% площади и обозначают состояние, а не декор. Без градиентного текста, свечения, мигания и вложенных карточек.
++2. **Интерактивные паттерны**: не используй нативные `<details>` для меню. Дропдауны и модалки закрываются по `Escape` и клику вне, имеют `aria-expanded` и возвращают фокус на триггер.
++3. **Живые статусы**: объявляй шах, результат партии и ошибки форм через `aria-live="polite"` или `role="alert"`. Статус, ожидающий ответа игрока, остаётся видимым до ответа и не мигает.
++4. **Подтверждения**: показывай панель подтверждения только после действия пользователя, не постоянно. Опасное действие (сдача, удаление) визуально отделено от обычных.
++5. **Управление**: все действия доступны с клавиатуры, у иконочных кнопок есть `aria-label`, цель нажатия — не меньше 44×44 px, `:focus-visible` виден, disabled-состояние не единственный признак ошибки.
++6. **Тексты и числа**: пользовательские строки — только из `shared/i18n` (RU/EN), без хардкода; часы, коды, счётчики и номера ходов — `tabular-nums`; подписи и состояния говорят на языке игрока, а не разработчика.
++7. **Состояния**: у запроса и формы явно обработаны loading, error и empty; ошибка объясняет, что делать дальше, и не теряет введённые данные.
++
++## Браузерный чек-лист перед завершением
++
++Автотесты браузера и скриншот-матрицу не заводим (новые зависимости не нужны). Для UI-правок коротко проверь в браузере (`pnpm --filter @chess/client dev` или `dev:mock`; для редизайнов доступен `impeccable shot`/`detect`):
++
++- [ ] Ключевой сценарий проходит на десктопе (~1440×900) и мобильном (~390×844), без горизонтального скролла и перекрытий шапки/контента.
++- [ ] Экран проверен в тёмной и светлой темах; контраст текста и состояний не теряется.
++- [ ] Клавиатура: Tab/Shift+Tab, Enter/Space, Escape; фокус видим и возвращается после закрытия меню/модалки.
++- [ ] В консоли нет ошибок; loading/error/empty и длинный текст не ломают вёрстку.
++- [ ] Интерактивные элементы озвучены (`aria-label`, `aria-expanded`, `aria-live`/`role="alert"` где нужно), подтверждения появляются только по действию.
+
+ ## Чек-лист перед завершением
+
+ - [ ] Дропдауны/модалки закрываются по `Escape` и клику вне, без `<details>`?
+ - [ ] Важные изменения объявлены через `aria-live`/`role="alert"`?
+-- [ ] Панель подтверждения появляется только по тригеру?
++- [ ] Панель подтверждения появляется только по триггеру?
++- [ ] Пройден браузерный чек-лист для затронутого экрана (если UI менялся)?
+```
+
+### `install-skills.md` — удалён
+
+````diff
+@@ -1,157 +0,0 @@
+-# Установка навыков OpenCode
+-
+-Гайд по установке всех скиллов, которые сейчас доступны в этой сессии. Отдельной команды `npm install` для них нет: OpenCode автоматически находит `SKILL.md` в известных каталогах.
+-
+-Проверено для **OpenCode V2**. Полная документация: <https://opencode.ai/v2/docs/skills>.
+-
+----
+-
+-## Что сейчас доступно
+-
+-### Переносимые скиллы проекта
+-
+-Они лежат в `.opencode/skills/` этого репозитория — всего 14 штук:
+-
+-| ID | Назначение |
+-|---|---|
+-| `brainstorming` | обязателен перед творческой работой: уточнить задачу, выбрать подход, написать design doc |
+-| `code-review` | ревью изменений с двух осей: стандарты репозитория и соответствие спекам |
+-| `codebase-design` | словарь deep modules: интерфейсы, границы, тестируемость |
+-| `dispatching-parallel-agents` | распараллеливание независимых задач через subagent |
+-| `finance-tracker-architecture` | архитектура именно этого проекта: слои, деньги/даты, SQL, миграции |
+-| `graphify` | запросы к графу кода в `graphify-out/`, навигация и объяснения |
+-| `impeccable` | дизайн и UX-полировка: shape/critique/audit/polish/layout и др. |
+-| `receiving-code-review` | технически строгая реакция на ревью вместо слепого согласия |
+-| `subagent-driven-development` | выполнение плана: задача → реализация → ревью |
+-| `systematic-debugging` | поиск корневой причины бага/теста перед исправлением |
+-| `tdd` | test-driven development, red-green-refactor |
+-| `verification-before-completion` | доказательства до утверждения «готово/проходит» |
+-| `writing-for-agents` | написание и правка SKILL.md, AGENTS.md, CLAUDE.md |
+-| `writing-plans` | превращение спеки в план с задачами и проверками |
+-
+-### Встроенные скиллы
+-
+-Они поставляются вместе с OpenCode и **не копируются**:
+-
+-- `opencode` — всё об самом OpenCode: конфиг, CLI, MCP, плагины, SDK, V1→V2;
+-- `report` — публикация issue об OpenCode через GitHub CLI.
+-
+-Если вы видите только 14 из списка выше — это нормально: `opencode` и `report` уже загружены движком.
+-
+----
+-
+-## Вариант 1. Подключить без копирования (рекомендуется)
+-
+-Добавьте путь к каталогу скиллов в глобальный конфиг OpenCode.
+-
+-**Windows:** `~\.config\opencode\opencode.jsonc`
+-**macOS/Linux:** `~/.config/opencode/opencode.jsonc`
+-
+-```jsonc
+-{
+-  "$schema": "https://opencode.ai/config.json",
+-  "skills": [
+-    "D:/programming/projects/finance tracker/.opencode/skills"
+-  ]
+-}
+-```
+-
+-Пути с пробелами допустимы. Можно указать несколько каталогов — массивы `skills` из всех найденных конфигов объединяются.
+-
+-После изменения перезапустите сервис:
+-
+-```bash
+-opencode service restart
+-opencode service status
+-```
+-
+----
+-
+-## Вариант 2. Скопировать в другой проект
+-
+-Скиллы подхватываются автоматически из `.opencode/skills` целевого проекта.
+-
+-```powershell
+-$src = "D:\programming\projects\finance tracker\.opencode\skills"
+-$dst = "D:\programming\projects\my-app\.opencode\skills"
+-
+-New-Item -ItemType Directory -Force $dst | Out-Null
+-
+-Get-ChildItem $src -Directory |
+-  Where-Object { $_.Name -ne 'finance-tracker-architecture' } |
+-  ForEach-Object { Copy-Item $_.FullName -Destination $dst -Recurse -Force }
+-```
+-
+-`finance-tracker-architecture` исключён намеренно: он описывает структуру и правила именно этого репозитория. Если копируете скиллы **внутрь этого же проекта**, уберите `Where-Object` — скопируются все 14.
+-
+-Для macOS/Linux:
+-
+-```bash
+-SRC="$HOME/Programming/finance tracker/.opencode/skills"
+-DST="$HOME/Programming/my-app/.opencode/skills"
+-mkdir -p "$DST"
+-for d in "$SRC"/*/; do
+-  name=$(basename "$d")
+-  [ "$name" = "finance-tracker-architecture" ] && continue
+-  cp -R "$d" "$DST/"
+-done
+-```
+-
+----
+-
+-## Вариант 3. Глобально для всех проектов
+-
+-```powershell
+-$src = "D:\programming\projects\finance tracker\.opencode\skills"
+-$dst = Join-Path $HOME ".config\opencode\skills"
+-
+-New-Item -ItemType Directory -Force $dst | Out-Null
+-
+-Get-ChildItem $src -Directory |
+-  Where-Object { $_.Name -ne 'finance-tracker-architecture' } |
+-  ForEach-Object { Copy-Item $_.FullName -Destination $dst -Recurse -Force }
+-```
+-
+-Системный уровень (для всех пользователей Windows) — `%ProgramData%\opencode\skills`; изменения требуют прав администратора. На macOS — `/Library/Application Support/opencode/skills`, на Linux — `/etc/opencode/skills`.
+-
+----
+-
+-## Важные зависимости
+-
+-- `graphify` ожидает установленный CLI `graphify` и актуальный `graphify-out/graph.json`. В другом проекте без графа скилл будет бесполезен.
+-- `impeccable` содержит собственные скрипты в своей папке; при первом запуске 일부 утилиты могут скачаться. Он также читает `PRODUCT.md` и `DESIGN.md` целевого проекта.
+-- `finance-tracker-architecture` опирается на `requirements.md`, `README.md` и структуру `src/` этого репозитория.
+-- Остальные скиллы — Markdown + папки `references/`/`scripts/`, дополнительных npm-пакетов не требуют.
+-
+----
+-
+-## Как проверить установку
+-
+-1. Перезапустите OpenCode (`opencode service restart`).
+-2. Начните сессию в проекте, куда скопировали скиллы.
+-3. Напишите в промпте `@brainstorming` или попросите агента загрузить `skill` с нужным ID.
+-4. Если содержимое `SKILL.md` появилось в контексте — установка работает.
+-
+-IDs берутся из имени папки, а не из поля `name` в frontmatter. Например, папка `writing-plans/` даёт ID `writing-plans`; регистр важен.
+-
+----
+-
+-## Устранение проблем
+-
+-| Симптом | Причина и решение |
+-|---|---|
+-| Скилл не предлагается модели | Нет поля `description` во frontmatter или стоит `opencode/autoinvoke: false` |
+-| Скилл Loading fails | Файл должен быть либо `<id>.md` в корне источника, либо `SKILL.md` в папке `<id>/` |
+-| Загрузилась старая версия | Другой источник с тем же ID имеет более высокий приоритет; проверьте `.opencode/skills` проекта и глобальный каталог |
+-| Скилл заблокирован | Проверьте `permissions` с `action: "skill"` в `opencode.jsonc` |
+-| Изменения не подхватились | `opencode service restart`, затем новая сессия |
+-
+-Порядок приоритета: built-in → `.claude/skills` → `.agents/skills` → `~/.config/opencode/skills` → `.opencode/skills` проекта → явно указанные в конфиге `skills`. Побеждает последний источник, определивший тот же ID.
+-
+----
+-
+-## Ссылки
+-
+-- Skills guide: <https://opencode.ai/v2/docs/skills>
+-- Config guide: <https://opencode.ai/v2/docs/config>
+-- Troubleshooting: <https://opencode.ai/v2/docs/troubleshooting>
+````
+
+
 ## 2026-12-20 — Чистка набора скиллов
 
 Удалены чужие и дублирующие скиллы; `react-component-craft` слит в `frontend-fsd` (правила уже были в `frontend-fsd`, в description добавлен триггер на React-компоненты и хуки).

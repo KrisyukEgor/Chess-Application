@@ -105,6 +105,30 @@ find apps/server/src -type f | sort
 
 Контракты ответа, которые видит клиент, брать из `@chess/shared`. Свой дубль DTO не писать.
 
+## Тесты
+
+- Jest (`apps/server/jest.config.js`, `testRegex: src/.*\.spec\.ts$`), тест лежит рядом с кодом: `*.spec.ts` рядом с сервисом, агрегатом, value object, DTO, gateway, репозиторием.
+- Домен тестируется без Nest и БД; application — с рукописными fake/in-memory реализациями интерфейсов репозиториев и `IEventBus` (как `FakeGameRepository` и `FakeEventBus` в `game.service.spec.ts`). Новые библиотеки для моков не добавлять.
+- Gateway проверяется с fake socket и fake server (`game.gateway.spec.ts`); репозитории — с объектом-заглушкой `PrismaService` (`prisma-user.repository.spec.ts`).
+- Покрывай один рискованный сценарий, а не всё подряд: инвариант агрегата, граничный ход/время, права доступа, повторная доставка, ошибку на границе, исправленный баг. Тест должен падать при поломке поведения.
+- Проверки: `pnpm --filter @chess/server test` (один файл — `pnpm --filter @chess/server test -- game.service`), `pnpm --filter @chess/server typecheck`, `pnpm lint`. Скрипты `check:contracts` (статическая сверка DTO/событий `@chess/shared`) и `check:auth`/`check:e2e` (нужны запущенный сервер и PostgreSQL) — для интеграционной приёмки.
+
+## WebSockets
+
+- Namespace `/game` обслуживает `GameGateway` в `presentation`; он тонкий: валидирует payload, берёт `userId` из access-токена (`@UseWsAuth`, `@CurrentUser('sub')`), вызывает `GameService` и рассылает `game:state` в комнату `game:<gameId>`. Правила игры и запись в БД остаются в application/domain.
+- Имена событий и payload-типы — только из `WS_EVENTS` и DTO `@chess/shared`; DTO сокета валидируются `ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })`. Публичный контракт событий описан в `docs/asyncapi.yaml` — меняешь событие, обновляй и его.
+- `game:join` проверяет доступ (`IGameAccessClient`) и всегда отвечает полным `game:state`; после действия состояние получают все в комнате, ошибка (`game:error`) и актуальный `game:state` — только инициатору. `game:ping`/`game:pong` служат для RTT. Завершённые партии рассылаются подпиской на `GameFinishedEvent` в `onModuleInit`.
+- Сервер одноэкземплярный: подписки комнат живут в памяти процесса, без Redis, RabbitMQ и presence. Не добавляй второй gateway, свою шину или хранение партии в сокет-слое.
+- Клиентский сокет и его события — в `entities/game` (подробности в `frontend-fsd`), не дублируй имена событий строками.
+
+## Prisma
+
+- Схема — `apps/server/prisma/schema.prisma`, миграции — `apps/server/prisma/migrations/*`; применённые миграции не редактировать, новое изменение схемы — новая миграция (`pnpm --filter @chess/server prisma:migrate`), на окружении — `prisma:deploy`. После изменения схемы — `pnpm --filter @chess/server prisma:generate`.
+- Таблицы и колонки в snake_case через `@@map`/`@map`; внешних ключей между модулями нет — связь по id проверяет application. Уникальные ограничения и индексы держи под реальные запросы и фильтры.
+- `PrismaService` один, из `SharedModule`; репозитории (`Prisma*Repository`) — только в `infrastructure` и подключаются через `provide: TOKEN, useClass: ...`. В модуле не должно быть in-memory или «сырых» дублей репозитория; новый репозиторий — только когда правда нужна новая реализация интерфейса домена.
+- Репозиторий переводит строки БД в доменные агрегаты/entity/VO и обратно; JSON-поля (`moves` и т.п.) разбирай и валидируй на границе. Несколько связанных записей меняй в транзакции; массовые операции — без N+1 и запроса на каждый элемент.
+- Секреты и `DATABASE_URL` — только из env (`assertRequiredEnv`). В тестах репозиториев подменяй `PrismaService` простым объектом с `jest.fn()`, без реальной БД.
+
 ## KISS, YAGNI, DRY
 
 - Один сценарий — методы на существующем сервисе. Новый сервис, шина, фабрика или базовый класс — только если без этого дублируется уже написанное.

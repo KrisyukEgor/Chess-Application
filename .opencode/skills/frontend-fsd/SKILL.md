@@ -94,7 +94,8 @@ find apps/client/src -type f | sort
 - Данные с сервера — TanStack Query: комнаты, пользователь, партия. Ключ — массив `['rooms']`, `['room', id]`, `['game', id]`. После мутации инвалидировать этот ключ, копию в стор не класть.
 - Zustand — только то, чего нет на сервере: выбранная клетка, ориентация доски, открытая модалка. Один маленький стор на фичу, не глобальный `useStore` на всё приложение.
 - Формы — React Hook Form. Разметку полей и `handleSubmit` держать в фиче. Схема валидации второй библиотекой не нужна, пока хватает правил RHF.
-- Живая партия идёт по Socket.IO (`WS_EVENTS` из `@chess/shared`). Событие `game:state` пишет ответ в кэш Query `['game', id]`. Ход не хранить отдельно в Zustand.
+- Живая партия идёт по Socket.IO: `entities/game/api/socket.ts` подключается к namespace `/game`, передаёт access-токен в `auth` и при `VITE_MOCK=true` отдаёт локальный mock-сокет. Имена событий и payload-типы — только из `WS_EVENTS`/DTO `@chess/shared`.
+- Подключение, `game:join` с последним `lastPly`, `game:ping` раз в 5 секунд, `game:state`, `game:error` и отключение при unmount живут в `entities/game/model/use-game.ts`; `game:state` пишет полное состояние в Query-кэш `['game', id]`, ход не хранить отдельно в Zustand.
 
 ## API
 
