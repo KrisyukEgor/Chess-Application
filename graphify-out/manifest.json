@@ -1302,9 +1302,9 @@
     "semantic_hash": ""
   },
   ".opencode/skills/backend-architecture/SKILL.md": {
-    "mtime": 1796655060.8340507,
-    "seen": 1796655802.3823268,
-    "ast_hash": "ba62f2f405aeeaec0915dc075fbad18e",
+    "mtime": 1797716382.8184586,
+    "seen": 1797716463.3425307,
+    "ast_hash": "9be20b55763ea28ae11d6e8f8b3eea77",
     "semantic_hash": ""
   },
   ".opencode/skills/brainstorming/SKILL.md": {
@@ -1320,15 +1320,9 @@
     "semantic_hash": ""
   },
   ".opencode/skills/code-review/SKILL.md": {
-    "mtime": 1796655060.8344057,
-    "seen": 1796655802.382334,
-    "ast_hash": "14f11ddf1b203db48fef2828ad5d4dd7",
-    "semantic_hash": ""
-  },
-  ".opencode/skills/codebase-design/SKILL.md": {
-    "mtime": 1796655060.8344057,
-    "seen": 1796655802.3823369,
-    "ast_hash": "686161f161a1bb75feb6cfb9cfc328a6",
+    "mtime": 1797716382.8184586,
+    "seen": 1797716463.342537,
+    "ast_hash": "9827f694be2ca9e4508f3c08c4b9358e",
     "semantic_hash": ""
   },
   ".opencode/skills/dispatching-parallel-agents/SKILL.md": {
@@ -1338,9 +1332,9 @@
     "semantic_hash": ""
   },
   ".opencode/skills/frontend-fsd/SKILL.md": {
-    "mtime": 1797715999.69376,
-    "seen": 1797716024.429985,
-    "ast_hash": "fde53d91572d113e4a7e5737bf1c755e",
+    "mtime": 1797716382.8184586,
+    "seen": 1797716463.3425412,
+    "ast_hash": "2b4e2eb6c24a00a04c83b5223d1f6a57",
     "semantic_hash": ""
   },
   ".opencode/skills/impeccable/SKILL.md": {
@@ -1359,12 +1353,6 @@
     "mtime": 1796655060.858405,
     "seen": 1796655802.3824852,
     "ast_hash": "f5ddc8835fd59d3df8eedef0e1228348",
-    "semantic_hash": ""
-  },
-  ".opencode/skills/ponytail-review/SKILL.md": {
-    "mtime": 1796655060.8594053,
-    "seen": 1796655802.382493,
-    "ast_hash": "9a06da6e1f26722dd3c34b50489a1c1e",
     "semantic_hash": ""
   },
   ".opencode/skills/ponytail/SKILL.md": {
@@ -1434,21 +1422,15 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1797716015.6226242,
-    "seen": 1797716024.4301133,
-    "ast_hash": "5a2e9f25612e2511b0aa7db24d34df91",
+    "mtime": 1797716454.515884,
+    "seen": 1797716463.342658,
+    "ast_hash": "de7697e8bb7c4380ba7d5c8f108a4fef",
     "semantic_hash": ""
   },
   "functionality.md": {
     "mtime": 1796655060.9424033,
     "seen": 1796655802.3826098,
     "ast_hash": "ffdcb8d32d39f93c55257c35daff7d8c",
-    "semantic_hash": ""
-  },
-  "install-skills.md": {
-    "mtime": 1796655060.9894025,
-    "seen": 1796655802.3826122,
-    "ast_hash": "2d443b2c8a5fbad687369acb0bab34d6",
     "semantic_hash": ""
   },
   "project.md": {
@@ -3438,9 +3420,9 @@
     "semantic_hash": ""
   },
   ".opencode/skills/ui-system-and-a11y/SKILL.md": {
-    "mtime": 1796886924.1114743,
-    "seen": 1796887027.8549602,
-    "ast_hash": "0824489a222865d11b4860c7d63106bc",
+    "mtime": 1797716382.8184586,
+    "seen": 1797716463.3426337,
+    "ast_hash": "f2b228d787b9a73f60252526e3f6b0f4",
     "semantic_hash": ""
   },
   "REFACTORING_PLAN.md": {
@@ -3627,6 +3609,12 @@
     "mtime": 1796885377.5986342,
     "seen": 1796885536.334597,
     "ast_hash": "44bf5e783df63046409b5d818fe93442",
+    "semantic_hash": ""
+  },
+  "apps/client/.impeccable/live/server.json": {
+    "mtime": 1797716404.3803015,
+    "seen": 1797716463.3415744,
+    "ast_hash": "980dc8ad4d0395d1c7369d6a5fd52918",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
