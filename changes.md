@@ -1,5 +1,237 @@
 # Changes
 
+## 2026-12-20 — Чистка набора скиллов
+
+Удалены чужие и дублирующие скиллы; `react-component-craft` слит в `frontend-fsd` (правила уже были в `frontend-fsd`, в description добавлен триггер на React-компоненты и хуки).
+
+Проверки: frontmatter всех 23 оставшихся скиллов валиден, ссылок на удалённые скиллы вне истории нет, `git diff --check` без замечаний. Код не менялся.
+
+
+### `.opencode/skills/finance-tracker-architecture/SKILL.md` — удалён
+
+```diff
+@@ -1,35 +0,0 @@
+----
+-name: finance-tracker-architecture
+-description: >-
+-  Архитектура репозитория finance tracker: слои, деньги и даты, SQL, миграции.
+-  Применяется только в репозитории finance tracker (requirements.md, README.md,
+-  src/); в других проектах скилл неактивен и его правила не применяются.
+----
+-
+-# Finance tracker architecture
+-
+-Скилл привязан к конкретному репозиторию. Если текущий проект — не finance
+-tracker, не применяй эти правила и не переноси его структуру в этот проект.
+-
+-## Признаки репозитория
+-
+-Есть `requirements.md`, `README.md` с описанием finance tracker и каталог `src/`
+-с уже существующими слоями. Если признаков нет — скилл неактивен.
+-
+-## Правила внутри репозитория
+-
+-1. Слои: прочитай `AGENTS.md` и текущую структуру `src/`, затем размещай код
+-   только в существующем слое.
+-2. Деньги: точные суммы — в минимальных единицах или Decimal; для расчётов не
+-   используй float; валюта — явное поле, а не часть строки вывода.
+-3. Даты: храни UTC, показывай в часовом поясе пользователя; границы периода
+-   проверяй на входе.
+-4. SQL: запросы параметризованы, связанные записи меняются в транзакции,
+-   индексы соответствуют фильтрам, N+1 устраняется до слияния.
+-5. Миграции: обратимые, без разрушения данных без резервной копии; новая
+-   миграция — отдельный файл и проверка на тестовых данных.
+-
+-## Проверка
+-
+-Перед завершением сверь слой, типы денег и дат, SQL и миграции с
+-`requirements.md` и запусти тесты проекта.
+```
+
+### `.opencode/skills/ponytail-gain/SKILL.md` — удалён
+
+```diff
+@@ -1,52 +0,0 @@
+----
+-name: ponytail-gain
+-description: >
+-  Show ponytail's measured savings (code, cost, speed) from the benchmark.
+-  One-shot display. Use for /ponytail-gain, "what does ponytail save",
+-  "ponytail impact".
+----
+-
+-# Ponytail Gain
+-
+-Display this scoreboard when invoked. One-shot: do NOT change mode, write flag
+-files, or persist anything.
+-
+-The figures are the published agentic benchmark of Ponytail 5: headless Claude
+-Code (Opus 5.5, default effort) on 39 tasks (feature tickets in a real FastAPI +
+-React repo, bug fixes, security and privacy cases, small apps), 5 runs each,
+-against the same agent without the skill. 18 of the tasks have hidden checks
+-for correctness and safety. Each figure is the geometric mean of the per-task
+-medians. They are measured, not computed from the current repo.
+-Source: `benchmarks/results/2026-10-07-agentic.md` and the README.
+-
+-## Scoreboard
+-
+-Render plain ASCII bars. The bar length shows ponytail as a share of the
+-no-skill baseline; the label carries the exact figure:
+-
+-```
+-  ponytail gain           benchmark · 39 tasks × 5 runs · Opus 5.5
+-
+-  no-skill        ████████████████████  100%
+-  Lines of code   █████████···········   47%   ▼ 53%
+-  Output tokens   ███████████·········   55%   ▼ 45%
+-  Cost            ███████████████·····   74%   ▼ 26%
+-  Time            ████████████········   59%   ▼ 41%
+-  Hidden checks passed   97%  (no-skill 96%)
+-  Tests where the logic needs one   98%  (no-skill 68%)
+-
+-  This repo:  /ponytail-debt  (shortcuts you deferred)
+-              /ponytail-audit (what's still cuttable)
+-```
+-
+-## Honesty boundary
+-
+-These are benchmark averages, not this repo. NEVER print a per-repo savings
+-number ("you saved X lines/tokens here"): the unbuilt version was never
+-written, so there is no real baseline to subtract from in a live repo. The
+-only real per-repo figures come from `/ponytail-debt` (a counted ledger), and
+-this card points there instead of inventing one.
+-
+-## Boundaries
+-
+-One-shot display. Edits nothing, changes no mode.
+```
+
+### `.opencode/skills/ponytail-help/SKILL.md` — удалён
+
+```diff
+@@ -1,76 +0,0 @@
+----
+-name: ponytail-help
+-description: >
+-  Quick reference for ponytail levels, skills and commands. One-shot display.
+-  Use for /ponytail-help, "ponytail help", "how do I use ponytail".
+----
+-
+-# Ponytail Help
+-
+-Display this reference card when invoked. One-shot, do NOT change mode,
+-write flag files, or persist anything.
+-
+-## Levels
+-
+-| Level | Trigger | What change |
+-|-------|---------|-------------|
+-| **Lite** | `/ponytail lite` | Build what was asked, name the smaller option in one line. |
+-| **Full** | `/ponytail` | The smallest complete change, a check where the logic needs one, and a reply that names what was skipped and any risk. Default. |
+-| **Ultra** | `/ponytail ultra` | Also questions the request and pushes back before building. |
+-
+-Level sticks until changed or session end.
+-
+-## Skills
+-
+-| Skill | Trigger | What it does |
+-|-------|---------|--------------|
+-| **ponytail** | `/ponytail` | Lazy mode itself: least new code, clear replies that name skipped work and risks. |
+-| **ponytail-review** | `/ponytail-review` | Quality review of a diff: bugs, security, load, missing tests, speed, what to cut. Each finding says what goes wrong and how to fix it. |
+-| **ponytail-audit** | `/ponytail-audit` | The same quality review for the whole repo, ranked. |
+-| **ponytail-debt** | `/ponytail-debt` | Harvest `shortcut:` comments into a tracked ledger. |
+-| **ponytail-gain** | `/ponytail-gain` | Measured-impact scoreboard: less code, less cost, more speed. |
+-| **ponytail-help** | `/ponytail-help` | This card. |
+-
+-In Codex CLI and the IDE extension, invoke skills with `$ponytail:ponytail`,
+-`$ponytail:ponytail-review`, or `$ponytail:ponytail-help`. Claude Code and OpenCode use the
+-slash-command forms above (OpenCode ships all six as slash commands).
+-
+-## Deactivate
+-
+-Say "stop ponytail" or "normal mode". Resume anytime with `/ponytail`.
+-`/ponytail off` also works.
+-
+-## Band (Claude Code)
+-
+-`/ponytail band` hides the band above the prompt, the same command brings it back.
+-`/ponytail band on` and `/ponytail band off` set it directly. The level stays.
+-`/ponytail band import` adds your past Claude Code sessions (cost, agent time, tokens) to the board.
+-
+-## Configure Default Mode
+-
+-Default mode = `full`, auto-active every session. Change it:
+-
+-**Environment variable** (highest priority):
+-```bash
+-export PONYTAIL_DEFAULT_MODE=ultra
+-```
+-
+-**Config file** (`~/.config/ponytail/config.json`, Windows: `%APPDATA%\ponytail\config.json`):
+-```json
+-{ "defaultMode": "lite" }
+-```
+-
+-Set `"off"` to disable auto-activation on session start, activate manually
+-with `/ponytail` when wanted.
+-
+-Resolution: env var > config file > `full`.
+-
+-## Update
+-
+-Enable auto-update once: open `/plugin`, go to Marketplaces, pick ponytail, Enable auto-update. Claude Code then pulls new versions at startup (run `/reload-plugins` when it prompts). Manual refresh: `/plugin marketplace update ponytail` then `/reload-plugins`.
+-
+-If `/plugin` is not recognized, your Claude Code is out of date. Update it (`npm install -g @anthropic-ai/claude-code@latest`, or `brew upgrade claude-code`) and restart. Other hosts use their own update flow.
+-
+-## More
+-
+-Full docs + examples: https://github.com/DietrichGebert/ponytail
+```
+
+### `.opencode/skills/react-component-craft/SKILL.md` — удалён
+
+```diff
+@@ -1,14 +0,0 @@
+----
+-name: react-component-craft
+-description: >-
+-  Держит React-компоненты в apps/client маленькими, плоскими и переиспользуемыми:
+-  разделение ui/ и model/, запрет хардкода строк и вложенных тернарников,
+-  обязательные состояния loading/error/empty. Use when creating or editing any
+-  React component or hook in apps/client.
+----
+-
+-# React Component Craft
+-
+-Правила декомпозиции, разделения `ui/` и `model/`, переиспользования, плоского JSX, i18n и состояний `loading`/`error`/`empty` зафиксированы в `frontend-fsd`, раздел «Чистота кода и UI/UX». Читай их оттуда, здесь не дублируй.
+-
+-Детали: `DESIGN.md` (палитра), `ui-system-and-a11y` (доступность), `frontend-perf-guard` (производительность).
+```
+
+### `.opencode/skills/frontend-fsd/SKILL.md` — изменён
+
+```diff
+@@ -3,9 +3,9 @@ name: frontend-fsd
+ description: >-
+   Собирает React-клиент Chess Application упрощенным FSD и ведёт серверное
+   состояние через TanStack Query, клиентское через Zustand, формы через React
+-  Hook Form. Use when editing apps/client, adding a page, a form, a board, or
+-  when the user mentions frontend, React, FSD, React Query, Zustand, or React
+-  Hook Form.
++  Hook Form. Use when editing apps/client, creating or editing a React component
++  or hook, adding a page, a form, a board, or when the user mentions frontend,
++  React, FSD, React Query, Zustand, or React Hook Form.
+ ---
+ 
+ # Frontend
+@@ -118,4 +118,4 @@ Access-токен слать в `Authorization`. Refresh остаётся cookie
+ - **Состояния:** каждый блок с запросом явно обрабатывает `loading`, `error` (с повтором) и `empty`.
+ - **Структура:** сверь всё дерево `apps/client/src`, направления импортов FSD, баррели `index.ts` и лимит 7 файлов в каталоге без индекса. Полный чек-лист — в `changes-log`.
+ 
+-Детали: `DESIGN.md`, `react-component-craft`, `ui-system-and-a11y`, `frontend-perf-guard`.
++Детали: `DESIGN.md`, `ui-system-and-a11y`, `frontend-perf-guard`.
+```
+
 ## 2026-12-20 — Синхронизация документации с кодом
 
 Обновлены `STATUS.md`, `README.md`, `kursach/README.md`, `docs/asyncapi.yaml` и `docs/owasp-checklist.md` под фактическое состояние ветки `kursach`: описаны реализованные модули и клиент, сняты устаревшие пункты про Redis/отсутствие доски/приглашений, уточнены события сокета и ограничения, отмечены оставшиеся лимиты realtime. Код не менялся.

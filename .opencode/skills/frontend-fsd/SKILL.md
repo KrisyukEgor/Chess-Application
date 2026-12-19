@@ -3,9 +3,9 @@ name: frontend-fsd
 description: >-
   Собирает React-клиент Chess Application упрощенным FSD и ведёт серверное
   состояние через TanStack Query, клиентское через Zustand, формы через React
-  Hook Form. Use when editing apps/client, adding a page, a form, a board, or
-  when the user mentions frontend, React, FSD, React Query, Zustand, or React
-  Hook Form.
+  Hook Form. Use when editing apps/client, creating or editing a React component
+  or hook, adding a page, a form, a board, or when the user mentions frontend,
+  React, FSD, React Query, Zustand, or React Hook Form.
 ---
 
 # Frontend
@@ -118,4 +118,4 @@ Access-токен слать в `Authorization`. Refresh остаётся cookie
 - **Состояния:** каждый блок с запросом явно обрабатывает `loading`, `error` (с повтором) и `empty`.
 - **Структура:** сверь всё дерево `apps/client/src`, направления импортов FSD, баррели `index.ts` и лимит 7 файлов в каталоге без индекса. Полный чек-лист — в `changes-log`.
 
-Детали: `DESIGN.md`, `react-component-craft`, `ui-system-and-a11y`, `frontend-perf-guard`.
+Детали: `DESIGN.md`, `ui-system-and-a11y`, `frontend-perf-guard`.
