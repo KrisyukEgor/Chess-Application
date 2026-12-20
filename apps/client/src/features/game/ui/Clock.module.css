@@ -1,0 +1,75 @@
+.clock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.active {
+  border-color: var(--accent);
+}
+
+.low {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.low .time {
+  color: var(--danger);
+}
+
+.swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--text);
+  border-radius: 50%;
+}
+
+.swatchWhite {
+  background: var(--text);
+}
+
+.swatchBlack {
+  background: transparent;
+}
+
+.identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.name {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.colorLabel {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 1.1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.lowFlag {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--danger);
+}

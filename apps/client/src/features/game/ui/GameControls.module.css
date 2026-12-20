@@ -1,8 +1,40 @@
-.actionsGame {
+.controls {
+  display: grid;
+  gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
 
-.actionsGame :global(.button--danger) {
-  margin-left: auto;
+.secondary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.secondary :global(.button) {
+  padding: 8px 10px;
+  font-size: 0.875rem;
+}
+
+.resign {
+  justify-self: start;
+  color: var(--danger);
+  background: transparent;
+  border-color: var(--danger);
+}
+
+.resign:hover:not(:disabled) {
+  filter: none;
+  background: var(--danger-bg);
+}
+
+@media (max-width: 900px) {
+  .controls {
+    padding-top: 8px;
+  }
+
+  .secondary :global(.button) {
+    padding: 6px 8px;
+    font-size: 0.8125rem;
+  }
 }

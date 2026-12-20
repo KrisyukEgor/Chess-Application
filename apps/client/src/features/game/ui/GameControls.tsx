@@ -26,35 +26,37 @@ export function GameControls({
   if (!canAct) return null;
 
   return (
-    <div className={`actions ${styles.actionsGame}`}>
-      {state.moves.length < 2 && (
+    <div className={styles.controls}>
+      <div className={styles.secondary}>
+        {state.moves.length < 2 && (
+          <button
+            className="button button--ghost"
+            type="button"
+            disabled={confirming}
+            onClick={onAbort}
+          >
+            {ru.game.abort}
+          </button>
+        )}
         <button
           className="button button--ghost"
           type="button"
-          disabled={confirming}
-          onClick={onAbort}
+          disabled={Boolean(state.drawOffer) || confirming}
+          onClick={onDraw}
         >
-          {ru.game.abort}
+          {ru.game.drawOffer}
         </button>
-      )}
+        <button
+          className="button button--ghost"
+          type="button"
+          disabled={Boolean(state.takebackRequest)}
+          onClick={onTakeback}
+        >
+          {ru.game.takeback}
+        </button>
+      </div>
       <button
-        className="button button--ghost"
-        type="button"
-        disabled={Boolean(state.drawOffer) || confirming}
-        onClick={onDraw}
-      >
-        {ru.game.drawOffer}
-      </button>
-      <button
-        className="button button--ghost"
-        type="button"
-        disabled={Boolean(state.takebackRequest)}
-        onClick={onTakeback}
-      >
-        {ru.game.takeback}
-      </button>
-      <button
-        className="button button--danger"
+        className={`button ${styles.resign}`}
         type="button"
         disabled={confirming}
         onClick={onResign}

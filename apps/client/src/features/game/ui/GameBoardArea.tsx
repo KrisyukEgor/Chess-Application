@@ -55,7 +55,12 @@ export function GameBoardArea({
 }: GameBoardAreaProps) {
   const topColor: Color = myColor === 'b' ? 'w' : 'b';
   const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
-  const effectiveStatusTone = state.status === 'finished' ? 'done' : 'idle';
+  const effectiveStatusTone =
+    state.status === 'finished'
+      ? 'done'
+      : state.status === 'in_progress' && myColor !== null && myColor === state.turn
+        ? 'active'
+        : 'idle';
 
   const statusText = () => {
     if (!connected) return ru.game.connecting;
@@ -73,7 +78,7 @@ export function GameBoardArea({
   const lastMove = state.moves.at(-1);
 
   return (
-    <div className="match-board-column">
+    <div className={styles.boardColumn}>
       <p className={`${styles.gameStatus} ${STATUS_TONE_CLASS[effectiveStatusTone]}`} role="status">
         <span className={styles.gameStatusDot} aria-hidden="true" />
         {statusText()}
@@ -82,7 +87,7 @@ export function GameBoardArea({
         )}
       </p>
 
-      <div className={`${styles.boardClock} board-clock--top`}>
+      <div className={styles.boardClock}>
         <Clock
           state={state}
           color={topColor}
@@ -133,7 +138,7 @@ export function GameBoardArea({
         )}
       </div>
 
-      <div className={`${styles.boardClock} board-clock--bottom`}>
+      <div className={`${styles.boardClock} ${styles.bottomRow}`}>
         <Clock
           state={state}
           color={bottomColor}
@@ -142,9 +147,6 @@ export function GameBoardArea({
           heldNeedsAction={heldNeedsAction}
           getRttMs={getRttMs}
         />
-      </div>
-
-      <div className={styles.boardTools}>
         <button
           className="button button--ghost button--small"
           type="button"

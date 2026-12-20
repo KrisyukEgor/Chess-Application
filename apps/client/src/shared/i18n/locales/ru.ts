@@ -153,6 +153,7 @@ export const ru = {
   game: {
     boardLabel: 'Шахматная доска',
     you: 'Вы',
+    opponent: 'Соперник',
     seated: 'За столом',
     connecting: 'Подключение к партии…',
     statusYourTurn: 'Ваш ход',

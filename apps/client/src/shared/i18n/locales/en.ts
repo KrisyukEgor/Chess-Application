@@ -155,6 +155,7 @@ export const en = {
   game: {
     boardLabel: 'Chess board',
     you: 'You',
+    opponent: 'Opponent',
     seated: 'Seated',
     connecting: 'Connecting to the game…',
     statusYourTurn: 'Your turn',

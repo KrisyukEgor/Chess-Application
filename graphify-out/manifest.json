@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1796886188.6284444,
-    "seen": 1796886215.8746595,
-    "ast_hash": "3aaf9e00ef94431628cc47aa9d4e88a6",
+    "mtime": 1797752734.2704055,
+    "seen": 1797753710.2329202,
+    "ast_hash": "ea155493f65c9d59340155800369eafc",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1796886188.6284444,
-    "seen": 1796886215.8746638,
-    "ast_hash": "92cc189f53a9cb80d8a6d8572fe57156",
+    "mtime": 1797752734.2704055,
+    "seen": 1797753710.2329223,
+    "ast_hash": "1a122f62c7c67304a941d8fea78b5c95",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -1926,9 +1926,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameView.tsx": {
-    "mtime": 1796885706.343247,
-    "seen": 1796885893.2936072,
-    "ast_hash": "fc43a2040c802798bc74a5e2012030cd",
+    "mtime": 1797752759.8972208,
+    "seen": 1797753710.2327733,
+    "ast_hash": "db1533dee85b90aebfa8a561a9e5ecb9",
     "semantic_hash": ""
   },
   "apps/client/src/features/join-room/index.ts": {
@@ -1974,9 +1974,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx": {
-    "mtime": 1796655233.8076227,
-    "seen": 1796655802.3812926,
-    "ast_hash": "0b5803edb552517f751ab49538107503",
+    "mtime": 1797752977.493341,
+    "seen": 1797753710.2329042,
+    "ast_hash": "9b7b4ea606e6be23226b8336e1d9d4e0",
     "semantic_hash": ""
   },
   "apps/client/src/pages/room/index.ts": {
@@ -2388,9 +2388,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/notifications/ui/NotificationBell.tsx": {
-    "mtime": 1796655060.8725169,
-    "seen": 1796655802.3811188,
-    "ast_hash": "fd1a79f9e5a1c51eb5b15e595117f449",
+    "mtime": 1797752817.1804476,
+    "seen": 1797753710.232823,
+    "ast_hash": "0711b1255eaad3df04acfed9c3e7cfa2",
     "semantic_hash": ""
   },
   "apps/client/src/features/notifications/ui/NotificationsPanel.tsx": {
@@ -3354,9 +3354,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/api/mock.ts": {
-    "mtime": 1796655233.8076227,
-    "seen": 1796655802.3813095,
-    "ast_hash": "b741cfaca1c2e94b73b3fabb3d9f0b3b",
+    "mtime": 1797752734.2704675,
+    "seen": 1797753710.2329137,
+    "ast_hash": "da8330ff03e101c6beb9e8fb68154cfb",
     "semantic_hash": ""
   },
   "ADMIN_DESIGN_PLAN.md": {
@@ -3432,9 +3432,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/Clock.tsx": {
-    "mtime": 1796812443.233487,
-    "seen": 1796812587.7660327,
-    "ast_hash": "29c2b0d747ac9a00ecde6386029774a6",
+    "mtime": 1797752766.8595133,
+    "seen": 1797753710.2327647,
+    "ast_hash": "1621d04e28a38adada615212f19efd12",
     "semantic_hash": ""
   },
   "apps/client/src/entities/admin/model/query-keys.ts": {
@@ -3552,27 +3552,27 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameBoardArea.tsx": {
-    "mtime": 1796814017.974369,
-    "seen": 1796884965.8643944,
-    "ast_hash": "ba50f51b41ae7d2b844bf4fcf8713479",
+    "mtime": 1797752977.4998171,
+    "seen": 1797753710.2327683,
+    "ast_hash": "7c04da5201ce0333308ee38cc41e14a0",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameControls.tsx": {
-    "mtime": 1796885681.1298065,
-    "seen": 1796885893.2936027,
-    "ast_hash": "0c2b21d4d634e557a9a0f049c8bc7bab",
+    "mtime": 1797752779.621957,
+    "seen": 1797753710.2327712,
+    "ast_hash": "d7148f646b9336eb5381360aa9bf20e4",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/HeldPanel.tsx": {
-    "mtime": 1796885649.6185062,
-    "seen": 1796885893.2936106,
-    "ast_hash": "101b25e549e4fa64f953591b19eb203b",
+    "mtime": 1797753053.5234334,
+    "seen": 1797753710.2327764,
+    "ast_hash": "f8729f4729dc26aab2bfc594b08fa6bf",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/MoveList.tsx": {
-    "mtime": 1796814064.2583706,
-    "seen": 1796884965.8644087,
-    "ast_hash": "eb89d5583300bfae7a374e91883c5283",
+    "mtime": 1797752786.9218595,
+    "seen": 1797753710.2327797,
+    "ast_hash": "c6c56741f8b41820ae0152152c206e89",
     "semantic_hash": ""
   },
   "apps/client/src/features/history/ui/HistoryFilters.tsx": {
@@ -3609,12 +3609,6 @@
     "mtime": 1796885377.5986342,
     "seen": 1796885536.334597,
     "ast_hash": "44bf5e783df63046409b5d818fe93442",
-    "semantic_hash": ""
-  },
-  "apps/client/.impeccable/live/server.json": {
-    "mtime": 1797716404.3803015,
-    "seen": 1797716463.3415744,
-    "ast_hash": "980dc8ad4d0395d1c7369d6a5fd52918",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

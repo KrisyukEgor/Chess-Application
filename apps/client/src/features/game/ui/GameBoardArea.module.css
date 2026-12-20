@@ -1,16 +1,33 @@
+.boardColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100%, 600px, max(320px, calc(100vh - 372px)));
+  min-width: 0;
+}
+
 .boardStage {
   position: relative;
   width: 100%;
 }
 
-.boardClock,
-.boardTools {
+.boardClock {
   width: 100%;
 }
 
-.boardTools {
+.bottomRow {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.bottomRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.bottomRow > button {
+  flex: none;
 }
 
 .promotionOverlay {

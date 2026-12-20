@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { formatClock, remainingMs } from '@/entities/game';
 import { ru } from '@/shared/i18n';
 
+import styles from './Clock.module.css';
+
 interface ClockProps {
   state: GameStateDto;
   color: Color;
@@ -44,17 +46,28 @@ export function Clock({
   const low = time !== undefined && time < 30_000;
   const active =
     state.turn === color && state.status === 'in_progress' && connected && !heldNeedsAction;
+  const colorLabel = color === 'w' ? ru.room.white : ru.room.black;
+  const roleLabel = color === myColor ? ru.game.you : myColor ? ru.game.opponent : null;
+
+  const className = [
+    styles.clock,
+    active && styles.active,
+    low && styles.low,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <div
-      className={`clock clock--${color}${active ? ' clock--active' : ''}${low ? ' clock--low' : ''}`}
-    >
-      <span className="clock__swatch" aria-hidden="true" />
-      <span className="clock__name">
-        {color === myColor ? ru.game.you : color === 'w' ? ru.room.white : ru.room.black}
-        {low && <span className="clock__flag">{ru.game.lowTime}</span>}
+    <div className={className}>
+      <span className={`${styles.swatch} ${color === 'w' ? styles.swatchWhite : styles.swatchBlack}`} aria-hidden="true" />
+      <span className={styles.identity}>
+        <span className={styles.name}>{roleLabel ?? colorLabel}</span>
+        {roleLabel && <span className={styles.colorLabel}>{colorLabel}</span>}
       </span>
-      <span className="clock__time">{formatClock(time)}</span>
+      <span className={styles.time}>
+        {low && <span className={styles.lowFlag}>{ru.game.lowTime}</span>}
+        {formatClock(time)}
+      </span>
     </div>
   );
 }

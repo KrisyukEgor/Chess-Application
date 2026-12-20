@@ -16,7 +16,7 @@ export function MoveList({ moves, notation, onNotationChange, russian }: MoveLis
   return (
     <div className={styles.movesBlock}>
       <div className="moves-head">
-        <h3 className="field__label">{ru.game.moves}</h3>
+        <h2 className="field__label">{ru.game.moves}</h2>
         <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
           <button
             type="button"

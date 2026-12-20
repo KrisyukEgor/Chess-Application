@@ -1,5 +1,53 @@
-.matchCardLive {
+.table {
+  display: grid;
+  grid-template-columns: minmax(0, 600px) minmax(320px, 1fr);
+  align-items: start;
+  gap: 24px;
+  min-width: 0;
   animation: deal 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+.ledger {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  max-height: calc(100vh - 176px);
+  padding: 16px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+@media (max-width: 900px) {
+  .table {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .ledger {
+    gap: 8px;
+    max-height: none;
+    padding: 12px;
+    overflow: visible;
+  }
+
+  .ledger > :nth-child(2) {
+    order: 3;
+  }
+
+  .ledger > :nth-child(3) {
+    order: 2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table {
+    animation: none;
+  }
 }
 
 @keyframes deal {

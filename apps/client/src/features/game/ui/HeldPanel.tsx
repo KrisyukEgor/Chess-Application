@@ -162,8 +162,21 @@ export function HeldPanel({
     return <p className={styles.heldSlotEmpty}>{ru.game.heldEmpty}</p>;
   };
 
+  const empty =
+    !confirmAction &&
+    !drawByThem &&
+    !takebackByThem &&
+    !drawByMe &&
+    !takebackByMe &&
+    !planned &&
+    state.status !== 'finished' &&
+    !illegal;
+
   return (
-    <div className={`${styles.heldSlot} ${HELD_TONE_CLASS[heldTone]}`} aria-live="polite">
+    <div
+      className={`${styles.heldSlot}${empty ? ` ${styles.heldSlotIdle}` : ''} ${HELD_TONE_CLASS[heldTone]}`}
+      aria-live="polite"
+    >
       {body()}
     </div>
   );

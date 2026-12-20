@@ -1,5 +1,972 @@
 # Changes
 
+## 2026-12-20 — Редизайн экрана живой партии «стол + бланк»
+
+Экран комнаты с партией пересобран без вложенной карточки: доска вписывается в высоту вьюпорта, справа один «бланк» с ходами и действиями, часы стали плашками игроков, добавлены контроль времени/наблюдатели/роль соперника, исправлены мобильная шапка, контраст и mock-ходы.
+
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён
+
+```diff
+@@ -9,6 +9,8 @@ import { RoomActions } from '@/features/room-actions';
+ import { ApiError } from '@/shared/api';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './RoomDetailPage.module.css';
++
+ function errorText(error: unknown): string {
+   return error instanceof ApiError ? error.message : ru.common.unknownError;
+ }
+@@ -44,7 +46,7 @@ export function RoomDetailPage() {
+   const finished = game.state?.status === 'finished';
+ 
+   return (
+-    <div className="page page--wide">
++    <div className={`page page--wide ${styles.page}`}>
+       {!game.state && game.error && (
+         <p className="alert alert--error" role="alert">
+           {game.error}
+@@ -64,6 +66,19 @@ export function RoomDetailPage() {
+           <span>{room.code}</span>
+           <span className="match-code__hint">{copied ? '✓' : '⧉'}</span>
+         </button>
++        <p className={styles.headingMeta}>
++          <span>
++            {ru.room.time}:{' '}
++            <strong>
++              {room.timeControl
++                ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
++                : '—'}
++            </strong>
++          </span>
++          <span>
++            {ru.room.observers}: <strong>{room.observers.length}</strong>
++          </span>
++        </p>
+       </div>
+ 
+       {room.gameId && game.state ? (
+```
+
+### `apps/client/src/features/game/ui/GameView.tsx` — изменён
+
+```diff
+@@ -77,7 +77,7 @@ export function GameView({
+           </button>
+         </p>
+       )}
+-      <div className={`match-card ${styles.matchCardLive}`}>
++      <div className={styles.table}>
+         <GameBoardArea
+           state={state}
+           myColor={myColor}
+@@ -97,7 +97,7 @@ export function GameView({
+           onPromotion={board.onPromotion}
+         />
+ 
+-        <div className="match-panel">
++        <div className={styles.ledger}>
+           <HeldPanel
+             state={state}
+             drawByMe={drawByMe}
+```
+
+### `apps/client/src/features/game/ui/GameView.module.css` — изменён
+
+```diff
+@@ -1,7 +1,55 @@
+-.matchCardLive {
++.table {
++  display: grid;
++  grid-template-columns: minmax(0, 600px) minmax(320px, 1fr);
++  align-items: start;
++  gap: 24px;
++  min-width: 0;
+   animation: deal 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
+ }
+ 
++.ledger {
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++  align-self: stretch;
++  min-width: 0;
++  min-height: 0;
++  max-height: calc(100vh - 176px);
++  padding: 16px;
++  overflow: hidden;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++@media (max-width: 900px) {
++  .table {
++    grid-template-columns: 1fr;
++    gap: 12px;
++  }
++
++  .ledger {
++    gap: 8px;
++    max-height: none;
++    padding: 12px;
++    overflow: visible;
++  }
++
++  .ledger > :nth-child(2) {
++    order: 3;
++  }
++
++  .ledger > :nth-child(3) {
++    order: 2;
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .table {
++    animation: none;
++  }
++}
++
+ @keyframes deal {
+   from {
+     transform: translateY(6px);
+```
+
+### `apps/client/src/features/game/ui/GameBoardArea.tsx` — изменён
+
+```diff
+@@ -55,7 +55,12 @@ export function GameBoardArea({
+ }: GameBoardAreaProps) {
+   const topColor: Color = myColor === 'b' ? 'w' : 'b';
+   const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
+-  const effectiveStatusTone = state.status === 'finished' ? 'done' : 'idle';
++  const effectiveStatusTone =
++    state.status === 'finished'
++      ? 'done'
++      : state.status === 'in_progress' && myColor !== null && myColor === state.turn
++        ? 'active'
++        : 'idle';
+ 
+   const statusText = () => {
+     if (!connected) return ru.game.connecting;
+@@ -73,7 +78,7 @@ export function GameBoardArea({
+   const lastMove = state.moves.at(-1);
+ 
+   return (
+-    <div className="match-board-column">
++    <div className={styles.boardColumn}>
+       <p className={`${styles.gameStatus} ${STATUS_TONE_CLASS[effectiveStatusTone]}`} role="status">
+         <span className={styles.gameStatusDot} aria-hidden="true" />
+         {statusText()}
+@@ -82,7 +87,7 @@ export function GameBoardArea({
+         )}
+       </p>
+ 
+-      <div className={`${styles.boardClock} board-clock--top`}>
++      <div className={styles.boardClock}>
+         <Clock
+           state={state}
+           color={topColor}
+@@ -133,7 +138,7 @@ export function GameBoardArea({
+         )}
+       </div>
+ 
+-      <div className={`${styles.boardClock} board-clock--bottom`}>
++      <div className={`${styles.boardClock} ${styles.bottomRow}`}>
+         <Clock
+           state={state}
+           color={bottomColor}
+@@ -142,9 +147,6 @@ export function GameBoardArea({
+           heldNeedsAction={heldNeedsAction}
+           getRttMs={getRttMs}
+         />
+-      </div>
+-
+-      <div className={styles.boardTools}>
+         <button
+           className="button button--ghost button--small"
+           type="button"
+```
+
+### `apps/client/src/features/game/ui/GameBoardArea.module.css` — изменён
+
+```diff
+@@ -1,16 +1,33 @@
++.boardColumn {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++  width: min(100%, 600px, max(320px, calc(100vh - 372px)));
++  min-width: 0;
++}
++
+ .boardStage {
+   position: relative;
+   width: 100%;
+ }
+ 
+-.boardClock,
+-.boardTools {
++.boardClock {
+   width: 100%;
+ }
+ 
+-.boardTools {
++.bottomRow {
+   display: flex;
+-  justify-content: flex-end;
++  align-items: center;
++  gap: 8px;
++}
++
++.bottomRow > :first-child {
++  flex: 1;
++  min-width: 0;
++}
++
++.bottomRow > button {
++  flex: none;
+ }
+ 
+ .promotionOverlay {
+```
+
+### `apps/client/src/features/game/ui/Clock.tsx` — изменён
+
+```diff
+@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
+ import { formatClock, remainingMs } from '@/entities/game';
+ import { ru } from '@/shared/i18n';
+ 
++import styles from './Clock.module.css';
++
+ interface ClockProps {
+   state: GameStateDto;
+   color: Color;
+@@ -44,17 +46,28 @@ export function Clock({
+   const low = time !== undefined && time < 30_000;
+   const active =
+     state.turn === color && state.status === 'in_progress' && connected && !heldNeedsAction;
++  const colorLabel = color === 'w' ? ru.room.white : ru.room.black;
++  const roleLabel = color === myColor ? ru.game.you : myColor ? ru.game.opponent : null;
++
++  const className = [
++    styles.clock,
++    active && styles.active,
++    low && styles.low,
++  ]
++    .filter(Boolean)
++    .join(' ');
+ 
+   return (
+-    <div
+-      className={`clock clock--${color}${active ? ' clock--active' : ''}${low ? ' clock--low' : ''}`}
+-    >
+-      <span className="clock__swatch" aria-hidden="true" />
+-      <span className="clock__name">
+-        {color === myColor ? ru.game.you : color === 'w' ? ru.room.white : ru.room.black}
+-        {low && <span className="clock__flag">{ru.game.lowTime}</span>}
++    <div className={className}>
++      <span className={`${styles.swatch} ${color === 'w' ? styles.swatchWhite : styles.swatchBlack}`} aria-hidden="true" />
++      <span className={styles.identity}>
++        <span className={styles.name}>{roleLabel ?? colorLabel}</span>
++        {roleLabel && <span className={styles.colorLabel}>{colorLabel}</span>}
++      </span>
++      <span className={styles.time}>
++        {low && <span className={styles.lowFlag}>{ru.game.lowTime}</span>}
++        {formatClock(time)}
+       </span>
+-      <span className="clock__time">{formatClock(time)}</span>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/features/game/ui/GameControls.tsx` — изменён
+
+```diff
+@@ -26,35 +26,37 @@ export function GameControls({
+   if (!canAct) return null;
+ 
+   return (
+-    <div className={`actions ${styles.actionsGame}`}>
+-      {state.moves.length < 2 && (
++    <div className={styles.controls}>
++      <div className={styles.secondary}>
++        {state.moves.length < 2 && (
++          <button
++            className="button button--ghost"
++            type="button"
++            disabled={confirming}
++            onClick={onAbort}
++          >
++            {ru.game.abort}
++          </button>
++        )}
+         <button
+           className="button button--ghost"
+           type="button"
+-          disabled={confirming}
+-          onClick={onAbort}
++          disabled={Boolean(state.drawOffer) || confirming}
++          onClick={onDraw}
+         >
+-          {ru.game.abort}
++          {ru.game.drawOffer}
+         </button>
+-      )}
+-      <button
+-        className="button button--ghost"
+-        type="button"
+-        disabled={Boolean(state.drawOffer) || confirming}
+-        onClick={onDraw}
+-      >
+-        {ru.game.drawOffer}
+-      </button>
+-      <button
+-        className="button button--ghost"
+-        type="button"
+-        disabled={Boolean(state.takebackRequest)}
+-        onClick={onTakeback}
+-      >
+-        {ru.game.takeback}
+-      </button>
++        <button
++          className="button button--ghost"
++          type="button"
++          disabled={Boolean(state.takebackRequest)}
++          onClick={onTakeback}
++        >
++          {ru.game.takeback}
++        </button>
++      </div>
+       <button
+-        className="button button--danger"
++        className={`button ${styles.resign}`}
+         type="button"
+         disabled={confirming}
+         onClick={onResign}
+```
+
+### `apps/client/src/features/game/ui/GameControls.module.css` — изменён
+
+```diff
+@@ -1,8 +1,40 @@
+-.actionsGame {
++.controls {
++  display: grid;
++  gap: 8px;
+   padding-top: 12px;
+   border-top: 1px solid var(--border);
+ }
+ 
+-.actionsGame :global(.button--danger) {
+-  margin-left: auto;
++.secondary {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 8px;
++}
++
++.secondary :global(.button) {
++  padding: 8px 10px;
++  font-size: 0.875rem;
++}
++
++.resign {
++  justify-self: start;
++  color: var(--danger);
++  background: transparent;
++  border-color: var(--danger);
++}
++
++.resign:hover:not(:disabled) {
++  filter: none;
++  background: var(--danger-bg);
++}
++
++@media (max-width: 900px) {
++  .controls {
++    padding-top: 8px;
++  }
++
++  .secondary :global(.button) {
++    padding: 6px 8px;
++    font-size: 0.8125rem;
++  }
+ }
+```
+
+### `apps/client/src/features/game/ui/HeldPanel.tsx` — изменён
+
+```diff
+@@ -162,8 +162,21 @@ export function HeldPanel({
+     return <p className={styles.heldSlotEmpty}>{ru.game.heldEmpty}</p>;
+   };
+ 
++  const empty =
++    !confirmAction &&
++    !drawByThem &&
++    !takebackByThem &&
++    !drawByMe &&
++    !takebackByMe &&
++    !planned &&
++    state.status !== 'finished' &&
++    !illegal;
++
+   return (
+-    <div className={`${styles.heldSlot} ${HELD_TONE_CLASS[heldTone]}`} aria-live="polite">
++    <div
++      className={`${styles.heldSlot}${empty ? ` ${styles.heldSlotIdle}` : ''} ${HELD_TONE_CLASS[heldTone]}`}
++      aria-live="polite"
++    >
+       {body()}
+     </div>
+   );
+```
+
+### `apps/client/src/features/game/ui/HeldPanel.module.css` — изменён
+
+```diff
+@@ -1,11 +1,10 @@
+ .heldSlot {
+   display: flex;
+   align-items: center;
+-  min-height: 64px;
++  min-height: 44px;
+   padding: 10px 12px;
+-  font-size: 0.9rem;
+-  border-top: 1px solid var(--border);
+-  border-bottom: 1px solid var(--border);
++  font-size: 0.875rem;
++  border-radius: 10px;
+ }
+ 
+ .heldSlotBody {
+@@ -27,14 +26,25 @@
+   font-weight: 700;
+ }
+ 
++.heldSlotIdle {
++  min-height: 0;
++  padding: 4px 12px;
++}
++
+ .heldSlotEmpty {
+   margin: 0;
++  font-size: 0.8125rem;
+   color: var(--muted);
+ }
+ 
++@media (max-width: 900px) {
++  .heldSlotIdle {
++    padding: 0;
++  }
++}
++
+ .heldSlotActive {
+   background: var(--accent-soft);
+-  border-color: var(--accent);
+ }
+ 
+ .heldSlotDone {
+```
+
+### `apps/client/src/features/game/ui/MoveList.tsx` — изменён
+
+```diff
+@@ -16,7 +16,7 @@ export function MoveList({ moves, notation, onNotationChange, russian }: MoveLis
+   return (
+     <div className={styles.movesBlock}>
+       <div className="moves-head">
+-        <h3 className="field__label">{ru.game.moves}</h3>
++        <h2 className="field__label">{ru.game.moves}</h2>
+         <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
+           <button
+             type="button"
+```
+
+### `apps/client/src/features/game/ui/MoveList.module.css` — изменён
+
+```diff
+@@ -1,17 +1,21 @@
+ .movesBlock {
+-  display: grid;
++  display: flex;
++  flex: 1;
++  flex-direction: column;
+   gap: 8px;
++  min-height: 0;
+ }
+ 
+ .moves {
+-  max-height: 180px;
++  flex: 1;
++  min-height: 0;
+   overflow: auto;
+   margin: 0;
+   padding: 12px;
+   list-style: none;
+-  font-size: 0.9rem;
++  font-size: 0.875rem;
+   font-variant-numeric: tabular-nums;
+-  background: var(--surface);
++  background: var(--surface-alt);
+   border: 1px solid var(--border);
+   border-radius: 10px;
+ }
+@@ -30,24 +34,17 @@
+   font-weight: 600;
+ }
+ 
+-.moves button {
+-  padding: 2px 6px;
+-  font: inherit;
+-  color: inherit;
+-  background: transparent;
+-  border: 0;
+-  border-radius: 6px;
+-  cursor: pointer;
++.moves li:last-child .movesNum {
++  color: var(--text);
+ }
+ 
+-.moves button:hover,
+-.moves :global(button.moves__active) {
+-  color: var(--primary-text);
+-  background: var(--primary);
+-}
++@media (max-width: 900px) {
++  .movesBlock {
++    flex: none;
++  }
+ 
+-.moves {
+-  background: var(--surface-alt);
+-  border: 1px solid var(--border);
+-  border-radius: 8px;
++  .moves {
++    flex: none;
++    max-height: 220px;
++  }
+ }
+```
+
+### `apps/client/src/features/notifications/ui/NotificationBell.tsx` — изменён
+
+```diff
+@@ -18,8 +18,17 @@ export function NotificationBell() {
+   }, [count]);
+ 
+   return (
+-    <Link className="notification-bell" to="/notifications">
+-      {ru.notifications.title}
++    <Link className="notification-bell" to="/notifications" aria-label={ru.notifications.title}>
++      <svg className="notification-bell__icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
++        <path
++          d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"
++          stroke="currentColor"
++          strokeWidth="2"
++          strokeLinecap="round"
++          strokeLinejoin="round"
++        />
++      </svg>
++      <span className="notification-bell__label">{ru.notifications.title}</span>
+       {count > 0 && <span className="badge">{count}</span>}
+     </Link>
+   );
+```
+
+### `apps/client/src/shared/api/mock.ts` — изменён
+
+```diff
+@@ -34,7 +34,24 @@ export const MOCK_GAME_STATE: GameStateDto = {
+   isCheckmate: false,
+   isDraw: false,
+   winner: null,
+-  moves: [],
++  moves: [
++    {
++      halfmove: 1,
++      from: 'e2',
++      to: 'e4',
++      san: 'e4',
++      uci: 'e2e4',
++      fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
++    },
++    {
++      halfmove: 2,
++      from: 'e7',
++      to: 'e5',
++      san: 'e5',
++      uci: 'e7e5',
++      fenAfter: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
++    },
++  ],
+   whiteTimeMs: 295000,
+   blackTimeMs: 298000,
+   serverTime: new Date().toISOString(),
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -153,6 +153,7 @@ export const ru = {
+   game: {
+     boardLabel: 'Шахматная доска',
+     you: 'Вы',
++    opponent: 'Соперник',
+     seated: 'За столом',
+     connecting: 'Подключение к партии…',
+     statusYourTurn: 'Ваш ход',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -155,6 +155,7 @@ export const en = {
+   game: {
+     boardLabel: 'Chess board',
+     you: 'You',
++    opponent: 'Opponent',
+     seated: 'Seated',
+     connecting: 'Connecting to the game…',
+     statusYourTurn: 'Your turn',
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -7,6 +7,7 @@
+   --border: rgba(255, 255, 255, 0.09);
+   --primary: #3fa36c;
+   --primary-text: #0d1611;
++  --brand: #3fa36c;
+   --accent: #d4a359;
+   --accent-soft: rgba(212, 163, 89, 0.16);
+   --danger: #e06c5f;
+@@ -42,6 +43,7 @@
+   --border: #e2e2dc;
+   --primary: #2e8b57;
+   --primary-text: #ffffff;
++  --brand: #226b43;
+   --accent: #b88435;
+   --accent-soft: #f5ebd8;
+   --danger: #c0392b;
+@@ -116,7 +118,7 @@ select {
+   font-weight: 700;
+   font-size: 1rem;
+   letter-spacing: 0.01em;
+-  color: var(--primary);
++  color: var(--brand);
+ }
+ 
+ .public-layout {
+@@ -518,10 +520,22 @@ select {
+ 
+ .header__user {
+   max-width: 180px;
++  min-height: 44px;
++  padding: 6px 10px;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
++  font: inherit;
+   color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-radius: 8px;
++  cursor: pointer;
++}
++
++.header__user:hover {
++  color: var(--text);
++  background: var(--surface-alt);
+ }
+ 
+ .header__nav {
+@@ -601,9 +615,9 @@ select {
+ .burger__button {
+   display: grid;
+   gap: 4px;
+-  width: 36px;
+-  height: 36px;
+-  padding: 9px 8px;
++  width: 44px;
++  height: 44px;
++  padding: 14px 11px;
+   background: var(--surface);
+   border: 1px solid var(--border);
+   border-radius: 10px;
+@@ -651,8 +665,8 @@ select {
+ }
+ 
+ .theme-toggle {
+-  width: 36px;
+-  height: 36px;
++  width: 44px;
++  height: 44px;
+   display: grid;
+   place-items: center;
+   font-size: 1rem;
+@@ -987,8 +1001,8 @@ select {
+   padding: 2px 8px;
+   font-size: 0.72rem;
+   font-weight: 600;
+-  color: var(--primary);
+-  border: 1px solid var(--primary);
++  color: var(--brand);
++  border: 1px solid var(--brand);
+   border-radius: 999px;
+ }
+ 
+@@ -1297,57 +1311,6 @@ select {
+   width: 100%;
+ }
+ 
+-.clock {
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-  padding: 8px 12px;
+-  font-size: 0.9rem;
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 10px;
+-}
+-
+-.clock--active {
+-  border-color: var(--accent);
+-  box-shadow: inset 0 0 0 1px var(--accent);
+-}
+-
+-.clock--low {
+-  border-color: var(--danger);
+-  background: var(--danger-bg);
+-}
+-
+-.clock--low .clock__time {
+-  color: var(--danger);
+-}
+-
+-.clock__flag {
+-  margin-left: 6px;
+-  font-size: 0.7rem;
+-  font-weight: 600;
+-  color: var(--danger);
+-}
+-
+-.clock__swatch {
+-  width: 12px;
+-  height: 12px;
+-  border: 1px solid var(--border);
+-  border-radius: 50%;
+-  background: var(--board-light);
+-}
+-
+-.clock--b .clock__swatch {
+-  background: var(--board-dark);
+-}
+-
+-.clock__time {
+-  margin-left: auto;
+-  font-size: 1.1rem;
+-  font-weight: 700;
+-  font-variant-numeric: tabular-nums;
+-}
+-
+ .notice {
+   display: grid;
+   gap: 10px;
+@@ -1478,8 +1441,9 @@ select {
+ }
+ 
+ .notation-toggle button {
++  min-height: 44px;
+   padding: 3px 10px;
+-  font-size: 0.78rem;
++  font-size: 0.875rem;
+   color: var(--muted);
+   background: transparent;
+   border: 0;
+@@ -2105,11 +2069,18 @@ select {
+   display: inline-flex;
+   align-items: center;
+   gap: 6px;
++  min-height: 44px;
+   font-weight: 600;
+   color: var(--text);
+   text-decoration: none;
+ }
+ 
++.notification-bell__icon {
++  flex: none;
++  width: 20px;
++  height: 20px;
++}
++
+ @media (max-width: 900px) {
+ 
+ .profile-layout {
+@@ -2128,14 +2099,22 @@ select {
+     padding: 12px 16px;
+   }
+ 
++.header__side {
++    gap: 8px;
++  }
++
+ .brand {
+     white-space: nowrap;
+   }
+ 
+-.header__side {
++.header__left {
+     gap: 8px;
+   }
+ 
++.notification-bell__label {
++    display: none;
++  }
++
+ .header__user {
+     display: none;
+   }
+@@ -2522,6 +2501,7 @@ select {
+   display: inline-flex;
+   align-items: center;
+   gap: 8px;
++  min-height: 44px;
+   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+   font-variant-numeric: tabular-nums;
+   cursor: pointer;
+@@ -2557,15 +2537,13 @@ select {
+   background: var(--surface);
+ }
+ 
+-.clock,
+ .player-bar__clock,
+ .moves__item {
+   font-variant-numeric: tabular-nums;
+ }
+ 
+ .game-panel,
+-.match-card,
+-.match-panel {
++.match-card {
+   background: var(--surface);
+   border: 1px solid var(--border);
+   border-radius: 12px;
+```
+
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,20 @@
++.headingMeta {
++  display: flex;
++  flex-basis: 100%;
++  flex-wrap: wrap;
++  gap: 4px 16px;
++  font-size: 0.875rem;
++  color: var(--muted);
++  font-variant-numeric: tabular-nums;
++}
++
++.headingMeta strong {
++  color: var(--text);
++  font-weight: 600;
++}
++
++@media (max-width: 520px) {
++  .page {
++    padding: 16px 12px 32px;
++  }
++}
+```
+
+### `apps/client/src/features/game/ui/Clock.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,75 @@
++.clock {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  min-height: 44px;
++  padding: 6px 12px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.active {
++  border-color: var(--accent);
++}
++
++.low {
++  border-color: var(--danger);
++  background: var(--danger-bg);
++}
++
++.low .time {
++  color: var(--danger);
++}
++
++.swatch {
++  flex: none;
++  width: 10px;
++  height: 10px;
++  border: 1px solid var(--text);
++  border-radius: 50%;
++}
++
++.swatchWhite {
++  background: var(--text);
++}
++
++.swatchBlack {
++  background: transparent;
++}
++
++.identity {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: baseline;
++  gap: 2px 8px;
++  min-width: 0;
++}
++
++.name {
++  font-size: 0.875rem;
++  font-weight: 600;
++  color: var(--text);
++}
++
++.colorLabel {
++  font-size: 0.875rem;
++  color: var(--muted);
++}
++
++.time {
++  display: inline-flex;
++  align-items: baseline;
++  gap: 6px;
++  margin-left: auto;
++  font-size: 1.1rem;
++  font-weight: 700;
++  font-variant-numeric: tabular-nums;
++  color: var(--text);
++}
++
++.lowFlag {
++  font-size: 0.75rem;
++  font-weight: 600;
++  color: var(--danger);
++}
+```
+
+
 ## 2026-12-20 — Слияние и доработка скиллов
 
 Удалены дублирующие скиллы и устаревший гайд; `ponytail-review` слит в `code-review`, в архитектурные скиллы добавлены тесты, WebSockets и Prisma, расширены UX/a11y-правила и браузерный чек-лист.

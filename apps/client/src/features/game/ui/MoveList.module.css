@@ -1,17 +1,21 @@
 .movesBlock {
-  display: grid;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   gap: 8px;
+  min-height: 0;
 }
 
 .moves {
-  max-height: 180px;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   margin: 0;
   padding: 12px;
   list-style: none;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
-  background: var(--surface);
+  background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 10px;
 }
@@ -30,24 +34,17 @@
   font-weight: 600;
 }
 
-.moves button {
-  padding: 2px 6px;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  cursor: pointer;
+.moves li:last-child .movesNum {
+  color: var(--text);
 }
 
-.moves button:hover,
-.moves :global(button.moves__active) {
-  color: var(--primary-text);
-  background: var(--primary);
-}
+@media (max-width: 900px) {
+  .movesBlock {
+    flex: none;
+  }
 
-.moves {
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  .moves {
+    flex: none;
+    max-height: 220px;
+  }
 }

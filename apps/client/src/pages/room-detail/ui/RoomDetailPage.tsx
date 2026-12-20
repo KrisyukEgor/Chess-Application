@@ -9,6 +9,8 @@ import { RoomActions } from '@/features/room-actions';
 import { ApiError } from '@/shared/api';
 import { ru } from '@/shared/i18n';
 
+import styles from './RoomDetailPage.module.css';
+
 function errorText(error: unknown): string {
   return error instanceof ApiError ? error.message : ru.common.unknownError;
 }
@@ -44,7 +46,7 @@ export function RoomDetailPage() {
   const finished = game.state?.status === 'finished';
 
   return (
-    <div className="page page--wide">
+    <div className={`page page--wide ${styles.page}`}>
       {!game.state && game.error && (
         <p className="alert alert--error" role="alert">
           {game.error}
@@ -64,6 +66,19 @@ export function RoomDetailPage() {
           <span>{room.code}</span>
           <span className="match-code__hint">{copied ? '✓' : '⧉'}</span>
         </button>
+        <p className={styles.headingMeta}>
+          <span>
+            {ru.room.time}:{' '}
+            <strong>
+              {room.timeControl
+                ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
+                : '—'}
+            </strong>
+          </span>
+          <span>
+            {ru.room.observers}: <strong>{room.observers.length}</strong>
+          </span>
+        </p>
       </div>
 
       {room.gameId && game.state ? (

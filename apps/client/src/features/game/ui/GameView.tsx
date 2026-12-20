@@ -77,7 +77,7 @@ export function GameView({
           </button>
         </p>
       )}
-      <div className={`match-card ${styles.matchCardLive}`}>
+      <div className={styles.table}>
         <GameBoardArea
           state={state}
           myColor={myColor}
@@ -97,7 +97,7 @@ export function GameView({
           onPromotion={board.onPromotion}
         />
 
-        <div className="match-panel">
+        <div className={styles.ledger}>
           <HeldPanel
             state={state}
             drawByMe={drawByMe}
