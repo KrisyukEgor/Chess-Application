@@ -11,6 +11,7 @@ import {
   MAILER,
   SESSION_REPOSITORY,
   SessionService,
+  TestUsersSeedService,
   TokenService,
   USER_REPOSITORY,
 } from '@/auth/application';
@@ -32,6 +33,7 @@ import { AuthController, HttpAuthGuard, WsAuthGuard } from '@/auth/presentation'
     SessionService,
     TokenService,
     AuthCleanupService,
+    TestUsersSeedService,
     EmailQueueService,
     HttpAuthGuard,
     WsAuthGuard,

@@ -1945,6 +1945,296 @@
  ### Hierarchy
  
 ```
+## 2026-12-20 — Сид тестовых игроков и администратора при старте
+
+`TestUsersSeedService` на `OnApplicationBootstrap` идемпотентно создаёт/восстанавливает двух тестовых игроков и администратора (`player1@example.com`, `player2@example.com`, `admin@example.com`, пароль `Passw0rd123`); обновление в `PrismaUserRepository.save` теперь снимает блокировку (`blockedReason: null`).
+
+### `apps/server/src/auth/application/index.ts` — изменён
+
+```diff
+@@ -1,4 +1,5 @@
+ export * from './auth.constants';
+ export * from './auth.types';
+ export * from './email';
++export * from './seed';
+ export * from './services';
+```
+
+### `apps/server/src/auth/auth.module.ts` — изменён
+
+```diff
+@@ -11,6 +11,7 @@ import {
+   MAILER,
+   SESSION_REPOSITORY,
+   SessionService,
++  TestUsersSeedService,
+   TokenService,
+   USER_REPOSITORY,
+ } from '@/auth/application';
+@@ -32,6 +33,7 @@ import { AuthController, HttpAuthGuard, WsAuthGuard } from '@/auth/presentation'
+     SessionService,
+     TokenService,
+     AuthCleanupService,
++    TestUsersSeedService,
+     EmailQueueService,
+     HttpAuthGuard,
+     WsAuthGuard,
+```
+
+### `apps/server/src/auth/infrastructure/repositories/prisma-user.repository.ts` — изменён
+
+```diff
+@@ -53,7 +53,7 @@ export class PrismaUserRepository implements IUserRepository {
+         role: user.role,
+         countryCode: user.countryCode ?? null,
+         emailVerifiedAt: user.emailVerifiedAt,
+-        blockedReason: user.blockedReason,
++        blockedReason: user.blockedReason ?? null,
+         updatedAt: user.updated_at,
+       },
+     });
+```
+
+### `apps/server/src/auth/application/seed/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './test-users-seed.service';
+```
+
+### `apps/server/src/auth/application/seed/test-users-seed.service.ts` — новый файл
+
+```diff
+@@ -0,0 +1,76 @@
++import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
++import * as bcrypt from 'bcryptjs';
++import { createHash } from 'crypto';
++
++import { BCRYPT_COST, BCRYPT_PREHASH, USER_REPOSITORY } from '@/auth/application/auth.constants';
++import { IUserRepository, User, UserId, UserRole } from '@/auth/domain';
++
++const TEST_PASSWORD = 'Passw0rd123';
++
++const TEST_ACCOUNTS: ReadonlyArray<{
++  email: string;
++  username: string;
++  role: UserRole;
++}> = [
++  { email: 'player1@example.com', username: 'player1', role: 'player' },
++  { email: 'player2@example.com', username: 'player2', role: 'player' },
++  { email: 'admin@example.com', username: 'admin_test', role: 'admin' },
++];
++
++@Injectable()
++export class TestUsersSeedService implements OnApplicationBootstrap {
++  private readonly logger = new Logger(TestUsersSeedService.name);
++
++  constructor(
++    @Inject(USER_REPOSITORY)
++    private readonly userRepository: IUserRepository,
++  ) {}
++
++  public async onApplicationBootstrap(): Promise<void> {
++    try {
++      for (const account of TEST_ACCOUNTS) {
++        await this.ensureAccount(account);
++      }
++      this.logger.log(
++        `Тестовые учётные записи готовы: ${TEST_ACCOUNTS.map(({ email, role }) => `${email} (${role})`).join(', ')}`,
++      );
++    } catch (error) {
++      this.logger.error(error instanceof Error ? error.stack : String(error));
++    }
++  }
++
++  private async ensureAccount(account: (typeof TEST_ACCOUNTS)[number]): Promise<void> {
++    const existing = await this.userRepository.findByEmail(account.email);
++    const passwordHash = await this.hashPassword(TEST_PASSWORD);
++    const now = new Date();
++
++    if (existing) {
++      await this.userRepository.save(
++        User.restore(UserId.create(existing.id), {
++          email: existing.email,
++          username: existing.username,
++          usernameNormalized: existing.usernameNormalized,
++          passwordHash,
++          role: account.role,
++          countryCode: existing.countryCode,
++          consentAt: existing.consentAt,
++          emailVerifiedAt: now,
++          created_at: existing.created_at,
++          updated_at: now,
++        }),
++      );
++      return;
++    }
++
++    const user = User.create(account.email, account.username, passwordHash, now, account.role);
++    user.verifyEmail(now);
++    await this.userRepository.save(user);
++  }
++
++  private async hashPassword(password: string): Promise<string> {
++    const input = BCRYPT_PREHASH
++      ? createHash('sha256').update(password).digest('base64')
++      : password;
++    return bcrypt.hash(input, BCRYPT_COST);
++  }
++}
+```
+
+### `apps/server/src/auth/application/seed/test-users-seed.service.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,105 @@
++import * as bcrypt from 'bcryptjs';
++import { createHash } from 'crypto';
++
++import { IUserRepository, User, UserId } from '@/auth/domain';
++
++import { TestUsersSeedService } from './test-users-seed.service';
++
++const PASSWORD = 'Passw0rd123';
++
++class InMemoryUserRepository implements IUserRepository {
++  public readonly users = new Map<string, User>();
++
++  public async findById(id: UserId): Promise<User | null> {
++    return this.users.get(id.value) ?? null;
++  }
++
++  public async findByEmail(email: string): Promise<User | null> {
++    return (
++      [...this.users.values()].find((user) => user.email === User.normalizeEmail(email)) ?? null
++    );
++  }
++
++  public async findByUsernameNormalized(username: string): Promise<User | null> {
++    return (
++      [...this.users.values()].find(
++        (user) => user.usernameNormalized === User.normalizeUsername(username),
++      ) ?? null
++    );
++  }
++
++  public async save(user: User): Promise<void> {
++    this.users.set(user.id, user);
++  }
++
++  public async deleteAccount(id: UserId): Promise<void> {
++    this.users.delete(id.value);
++  }
++
++  public async deleteExpiredUnverified(): Promise<number> {
++    return 0;
++  }
++}
++
++function prehash(password: string): string {
++  return createHash('sha256').update(password).digest('base64');
++}
++
++describe('TestUsersSeedService', () => {
++  let users: InMemoryUserRepository;
++  let service: TestUsersSeedService;
++
++  beforeEach(() => {
++    users = new InMemoryUserRepository();
++    service = new TestUsersSeedService(users);
++  });
++
++  it('создаёт двух тестовых игроков и администратора', async () => {
++    await service.onApplicationBootstrap();
++
++    const all = [...users.users.values()];
++    expect(all).toHaveLength(3);
++    expect(all.filter((user) => user.role === 'player')).toHaveLength(2);
++    expect(all.filter((user) => user.role === 'admin')).toHaveLength(1);
++    expect(all.map((user) => user.email).sort()).toEqual([
++      'admin@example.com',
++      'player1@example.com',
++      'player2@example.com',
++    ]);
++
++    for (const user of all) {
++      expect(user.isEmailVerified).toBe(true);
++      expect(bcrypt.compareSync(prehash(PASSWORD), user.password)).toBe(true);
++    }
++  });
++
++  it('идемпотентно восстанавливает тестовую учётку администратора', async () => {
++    await service.onApplicationBootstrap();
++    const admin = [...users.users.values()].find((user) => user.email === 'admin@example.com')!;
++    const now = new Date();
++
++    await users.save(
++      User.restore(UserId.create(admin.id), {
++        email: admin.email,
++        username: admin.username,
++        usernameNormalized: admin.usernameNormalized,
++        passwordHash: bcrypt.hashSync('other-password', 4),
++        role: 'player',
++        consentAt: admin.consentAt,
++        created_at: admin.created_at,
++        updated_at: now,
++        blockedReason: 'blocked',
++      }),
++    );
++
++    await service.onApplicationBootstrap();
++
++    const all = [...users.users.values()];
++    expect(all).toHaveLength(3);
++    const restored = all.find((user) => user.email === 'admin@example.com')!;
++    expect(restored.role).toBe('admin');
++    expect(restored.isEmailVerified).toBe(true);
++    expect(restored.blockedReason).toBeUndefined();
++    expect(bcrypt.compareSync(prehash(PASSWORD), restored.password)).toBe(true);
++  });
++});
+```
+
+### `docs/runbook.md` — изменён
+
+```diff
+@@ -59,3 +59,15 @@ pnpm dev:frontend
+ Сервисы `backend`/`frontend` в `docker-compose.yml` закомментированы: приложение
+ запускается локально через pnpm, в Docker поднимается только БД.
+ 
++### Тестовые учётные записи
++
++При старте сервер создаёт или восстанавливает три тестовые учётные записи:
++
++| Роль | Email | Username | Пароль |
++| --- | --- | --- | --- |
++| Игрок | `player1@example.com` | `player1` | `Passw0rd123` |
++| Игрок | `player2@example.com` | `player2` | `Passw0rd123` |
++| Администратор | `admin@example.com` | `admin_test` | `Passw0rd123` |
++
++Войти можно по email или username.
++
+```
+
+## 2026-12-20 — Исправлен `pnpm run dev` (watch-сервер Nest)
+
+Nest CLI удаляет `dist` при старте watch-режима, а `incremental` из `tsconfig.json` заставлял TypeScript считать сборку актуальной по `tsconfig.build.tsbuildinfo` и не эмитить `dist/main`; для build-конфига инкрементальная сборка отключена.
+
+### `apps/server/tsconfig.build.json` — изменён
+
+```diff
+@@ -1,7 +1,8 @@
+ {
+   "extends": "./tsconfig.json",
+   "compilerOptions": {
+-    "outDir": "./dist"
++    "outDir": "./dist",
++    "incremental": false
+   },
+   "include": ["src/**/*"]
+ }
+```
+
 ## 2026-12-20 — Редизайн экрана живой партии «стол + бланк»
 
 Экран комнаты с партией пересобран без вложенной карточки: доска вписывается в высоту вьюпорта, справа один «бланк» с ходами и действиями, часы стали плашками игроков, добавлены контроль времени/наблюдатели/роль соперника, исправлены мобильная шапка, контраст и mock-ходы.

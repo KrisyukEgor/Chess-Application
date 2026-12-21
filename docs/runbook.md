@@ -59,6 +59,18 @@ pnpm dev:frontend
 Сервисы `backend`/`frontend` в `docker-compose.yml` закомментированы: приложение
 запускается локально через pnpm, в Docker поднимается только БД.
 
+### Тестовые учётные записи
+
+При старте сервер создаёт или восстанавливает три тестовые учётные записи:
+
+| Роль | Email | Username | Пароль |
+| --- | --- | --- | --- |
+| Игрок | `player1@example.com` | `player1` | `Passw0rd123` |
+| Игрок | `player2@example.com` | `player2` | `Passw0rd123` |
+| Администратор | `admin@example.com` | `admin_test` | `Passw0rd123` |
+
+Войти можно по email или username.
+
 ## 3. Проверки
 
 ```bash

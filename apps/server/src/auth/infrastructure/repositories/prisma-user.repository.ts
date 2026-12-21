@@ -53,7 +53,7 @@ export class PrismaUserRepository implements IUserRepository {
         role: user.role,
         countryCode: user.countryCode ?? null,
         emailVerifiedAt: user.emailVerifiedAt,
-        blockedReason: user.blockedReason,
+        blockedReason: user.blockedReason ?? null,
         updatedAt: user.updated_at,
       },
     });
