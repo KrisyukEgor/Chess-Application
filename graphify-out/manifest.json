@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1797752734.2704055,
-    "seen": 1797753710.2329202,
-    "ast_hash": "ea155493f65c9d59340155800369eafc",
+    "mtime": 1797840130.5208583,
+    "seen": 1797840705.6875546,
+    "ast_hash": "f6784d823860678a94f15e8bdf56e463",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1797752734.2704055,
-    "seen": 1797753710.2329223,
-    "ast_hash": "1a122f62c7c67304a941d8fea78b5c95",
+    "mtime": 1797840130.5208583,
+    "seen": 1797840705.687557,
+    "ast_hash": "032b9fb2fe7ef8dc94f57089955af0c2",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -504,9 +504,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/auth/application/index.ts": {
-    "mtime": 1796655060.8914044,
-    "seen": 1796655802.3816035,
-    "ast_hash": "2cf0f18f7855ecfa017c37699575eec8",
+    "mtime": 1797754973.4598763,
+    "seen": 1797755468.8579462,
+    "ast_hash": "b3318b283df1da8938d11a082e5780bb",
     "semantic_hash": ""
   },
   "apps/server/src/auth/application/services/auth-cleanup.service.spec.ts": {
@@ -534,8 +534,8 @@
     "semantic_hash": ""
   },
   "apps/server/src/auth/application/services/index.ts": {
-    "mtime": 1796655060.8924046,
-    "seen": 1796655802.3816204,
+    "mtime": 1797754973.4614356,
+    "seen": 1797755468.8579721,
     "ast_hash": "421b8035a27fab1818900e053c1996d8",
     "semantic_hash": ""
   },
@@ -552,9 +552,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/auth/auth.module.ts": {
-    "mtime": 1796655060.8934045,
-    "seen": 1796655802.38163,
-    "ast_hash": "833aacc6fb30e706590c9579a8445724",
+    "mtime": 1797754918.5762396,
+    "seen": 1797755468.857981,
+    "ast_hash": "f5a66f105736c6d7bc6a63dde8be8d9b",
     "semantic_hash": ""
   },
   "apps/server/src/auth/domain/entities/index.ts": {
@@ -672,9 +672,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/auth/infrastructure/repositories/prisma-user.repository.ts": {
-    "mtime": 1796655060.8974044,
-    "seen": 1796655802.3816981,
-    "ast_hash": "22cad7d2594fe05daf6159ff1c2a48d1",
+    "mtime": 1797754918.5709069,
+    "seen": 1797755468.8580287,
+    "ast_hash": "00f137a4b7bab968cd147553d0a92a62",
     "semantic_hash": ""
   },
   "apps/server/src/auth/presentation/auth.controller.ts": {
@@ -1188,10 +1188,10 @@
     "semantic_hash": ""
   },
   "apps/server/tsconfig.build.json": {
-    "mtime": 1793050504.8323212,
-    "seen": 1796655802.3822715,
-    "ast_hash": "b8993bd7791abd86794a6847b49abedf",
-    "semantic_hash": "b8993bd7791abd86794a6847b49abedf"
+    "mtime": 1797754322.7623312,
+    "seen": 1797755468.8584592,
+    "ast_hash": "9163f61c6c791cec31e0b92523a441a8",
+    "semantic_hash": ""
   },
   "apps/server/tsconfig.json": {
     "mtime": 1796655060.920404,
@@ -1302,111 +1302,93 @@
     "semantic_hash": ""
   },
   ".opencode/skills/backend-architecture/SKILL.md": {
-    "mtime": 1797716382.8184586,
-    "seen": 1797716463.3425307,
-    "ast_hash": "9be20b55763ea28ae11d6e8f8b3eea77",
+    "mtime": 1797841593.1460254,
+    "seen": 1797841792.5575037,
+    "ast_hash": "d66161b414e749be0b798b9d70d0259c",
     "semantic_hash": ""
   },
   ".opencode/skills/brainstorming/SKILL.md": {
-    "mtime": 1796655060.8340507,
-    "seen": 1796655802.382329,
-    "ast_hash": "1c8fc7a0c569d3863a790199cad5867f",
+    "mtime": 1797841593.1516638,
+    "seen": 1797841792.557507,
+    "ast_hash": "a5adba12bbfdfbf06f76444241c944d1",
     "semantic_hash": ""
   },
   ".opencode/skills/changes-log/SKILL.md": {
-    "mtime": 1796655060.8344057,
-    "seen": 1796655802.3823316,
-    "ast_hash": "4b5a18fb37e78369050c8c098a588a31",
+    "mtime": 1797841593.1470137,
+    "seen": 1797841792.55751,
+    "ast_hash": "40a1551a34d8eefea651cc80582c31d5",
     "semantic_hash": ""
   },
   ".opencode/skills/code-review/SKILL.md": {
-    "mtime": 1797716382.8184586,
-    "seen": 1797716463.342537,
-    "ast_hash": "9827f694be2ca9e4508f3c08c4b9358e",
-    "semantic_hash": ""
-  },
-  ".opencode/skills/dispatching-parallel-agents/SKILL.md": {
-    "mtime": 1796655060.8344057,
-    "seen": 1796655802.3823392,
-    "ast_hash": "b93053749a2d9b6647c1471b8330778b",
+    "mtime": 1797841593.1473653,
+    "seen": 1797841792.5575185,
+    "ast_hash": "915798dd1bd5922027503dfdf9e3e45c",
     "semantic_hash": ""
   },
   ".opencode/skills/frontend-fsd/SKILL.md": {
-    "mtime": 1797716382.8184586,
-    "seen": 1797716463.3425412,
-    "ast_hash": "2b4e2eb6c24a00a04c83b5223d1f6a57",
+    "mtime": 1797841593.1477563,
+    "seen": 1797841792.5575213,
+    "ast_hash": "4773d3f125ec7db932ca06e49083fa9f",
     "semantic_hash": ""
   },
   ".opencode/skills/impeccable/SKILL.md": {
-    "mtime": 1796655060.8374057,
-    "seen": 1796655802.3823497,
-    "ast_hash": "af60fd350dce0f77052aabc7ba83b20b",
-    "semantic_hash": ""
-  },
-  ".opencode/skills/ponytail-audit/SKILL.md": {
-    "mtime": 1796655060.858405,
-    "seen": 1796655802.382483,
-    "ast_hash": "4a8ec0358488fe552500e549503771b4",
+    "mtime": 1797841593.1490645,
+    "seen": 1797841792.557527,
+    "ast_hash": "59249480ccec8b3ac13335c513466bb0",
     "semantic_hash": ""
   },
   ".opencode/skills/ponytail-debt/SKILL.md": {
-    "mtime": 1796655060.858405,
-    "seen": 1796655802.3824852,
-    "ast_hash": "f5ddc8835fd59d3df8eedef0e1228348",
+    "mtime": 1797841593.1498797,
+    "seen": 1797841792.5576038,
+    "ast_hash": "5da41901a028bc382e569c0ed02056e6",
     "semantic_hash": ""
   },
   ".opencode/skills/ponytail/SKILL.md": {
-    "mtime": 1796655060.8594053,
-    "seen": 1796655802.3824956,
-    "ast_hash": "546be8ebd490e5b8d3b291c33442641a",
+    "mtime": 1797841593.1496737,
+    "seen": 1797841792.5576065,
+    "ast_hash": "958fac3ce3bfc0a5abc23aed206eb7b5",
     "semantic_hash": ""
   },
   ".opencode/skills/receiving-code-review/SKILL.md": {
-    "mtime": 1796655060.8594053,
-    "seen": 1796655802.3825006,
-    "ast_hash": "3de7d387ffbec958eee35e9f29db1f8e",
-    "semantic_hash": ""
-  },
-  ".opencode/skills/subagent-driven-development/SKILL.md": {
-    "mtime": 1796655060.8594053,
-    "seen": 1796655802.3825028,
-    "ast_hash": "afecca25248d67d168bd00345e683c5d",
+    "mtime": 1797841593.150092,
+    "seen": 1797841792.5576086,
+    "ast_hash": "b24cb4e4b977e52405edb6b2072fc624",
     "semantic_hash": ""
   },
   ".opencode/skills/systematic-debugging/SKILL.md": {
-    "mtime": 1796655060.8594053,
-    "seen": 1796655802.382506,
-    "ast_hash": "09ac93d02138e060d34cc43c12c968e1",
+    "mtime": 1797841593.1503096,
+    "seen": 1797841792.557611,
+    "ast_hash": "957d0ce96ca20e629c177a210120e7b9",
     "semantic_hash": ""
   },
   ".opencode/skills/tdd/SKILL.md": {
-    "mtime": 1796655060.8594053,
-    "seen": 1796655802.3825088,
-    "ast_hash": "ae1b55a19398b4ec0fab78b8f7b195e7",
+    "mtime": 1797841593.150508,
+    "seen": 1797841792.557614,
+    "ast_hash": "a01b804672266300546b73b5698ca8b2",
     "semantic_hash": ""
   },
   ".opencode/skills/verification-before-completion/SKILL.md": {
-    "mtime": 1796655060.8604052,
-    "seen": 1796655802.3825135,
-    "ast_hash": "f8b4c598a980c41f8185e17f918d1ade",
+    "mtime": 1797841593.1510422,
+    "seen": 1797841792.557619,
+    "ast_hash": "043cd8d22bed1660f04e24cb61069f90",
     "semantic_hash": ""
   },
   ".opencode/skills/writing-for-agents/SKILL.md": {
-    "mtime": 1796655060.8604052,
-    "seen": 1796655802.3825161,
-    "ast_hash": "1f536477b47386da30594c5eabb05588",
+    "mtime": 1797841593.1512673,
+    "seen": 1797841792.5576215,
+    "ast_hash": "1763f938629dccc2a02ce391e409f87e",
     "semantic_hash": ""
   },
   ".opencode/skills/writing-plans/SKILL.md": {
-    "mtime": 1796655060.8604052,
-    "seen": 1796655802.3825185,
-    "ast_hash": "737e62ae4c7c78a214c0a89d8e47c255",
+    "mtime": 1797841593.151809,
+    "seen": 1797841792.557624,
+    "ast_hash": "0666ee61ccd696bca64cbe2a2af4d775",
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1797532186.7195692,
-    "seen": 1797532282.6270115,
-    "ast_hash": "0ae313fe9232499a20e4fe49f2a529e5",
+    "mtime": 1797841553.2938821,
+    "seen": 1797841792.5576282,
+    "ast_hash": "14936230e475125ca6597c1a1deec080",
     "semantic_hash": ""
   },
   "README.md": {
@@ -1416,15 +1398,15 @@
     "semantic_hash": ""
   },
   "apps/client/index.html": {
-    "mtime": 1796655060.8621411,
-    "seen": 1796655802.3825588,
-    "ast_hash": "21b0c38551345009b8f5fbebf553efec",
+    "mtime": 1797840697.1360908,
+    "seen": 1797840705.6881604,
+    "ast_hash": "54bbd9c50ce1a47a08b0d1ea76ce07cd",
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1797753735.08893,
-    "seen": 1797753760.4814715,
-    "ast_hash": "a8501d1aae9727990975437a0ba21206",
+    "mtime": 1797841649.6260407,
+    "seen": 1797841792.5576446,
+    "ast_hash": "41f1e11dc1c9c5688bd2bcb6289b3bbd",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -1836,9 +1818,9 @@
     "semantic_hash": ""
   },
   "DESIGN.md": {
-    "mtime": 1796655759.533307,
-    "seen": 1796655802.3825262,
-    "ast_hash": "b9d1b5dad8f2166709b0cafc82c8070e",
+    "mtime": 1797840697.1425185,
+    "seen": 1797840705.6881347,
+    "ast_hash": "b8fbcabef564a45dd2c2dc6c34439ec8",
     "semantic_hash": ""
   },
   "PRODUCT.md": {
@@ -1920,9 +1902,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/Board.tsx": {
-    "mtime": 1796655060.8688605,
-    "seen": 1796655802.3810368,
-    "ast_hash": "64bad884eac3930ba36a3ec0b9ad3761",
+    "mtime": 1797840064.0332892,
+    "seen": 1797840705.687403,
+    "ast_hash": "12ef4f2745a12594b5805c0adcaaa289",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameView.tsx": {
@@ -1974,9 +1956,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx": {
-    "mtime": 1797752977.493341,
-    "seen": 1797753710.2329042,
-    "ast_hash": "9b7b4ea606e6be23226b8336e1d9d4e0",
+    "mtime": 1797840143.7730744,
+    "seen": 1797840705.68754,
+    "ast_hash": "a2503c7406ba1746ce60a65f9675ce7e",
     "semantic_hash": ""
   },
   "apps/client/src/pages/room/index.ts": {
@@ -2226,15 +2208,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/entities/game/model/board-view.test.ts": {
-    "mtime": 1796655060.8640714,
-    "seen": 1796655802.3809283,
-    "ast_hash": "7192089acc04b5e7651445f7d95d7a5f",
+    "mtime": 1797840349.0432394,
+    "seen": 1797840705.6873038,
+    "ast_hash": "29a1091c50845229bd63d69f302c70ce",
     "semantic_hash": ""
   },
   "apps/client/src/entities/game/model/board-view.ts": {
-    "mtime": 1796655060.8643506,
-    "seen": 1796655802.3809311,
-    "ast_hash": "fde47f5bf698d390fcbee5150db7179b",
+    "mtime": 1797840049.5676038,
+    "seen": 1797840705.687308,
+    "ast_hash": "9c5a454191fa7d64da34afec7010b310",
     "semantic_hash": ""
   },
   "apps/client/src/entities/game/model/notation.test.ts": {
@@ -3102,9 +3084,9 @@
     "semantic_hash": ""
   },
   ".opencode/skills/observer-pattern/SKILL.md": {
-    "mtime": 1796655060.858405,
-    "seen": 1796655802.3824806,
-    "ast_hash": "4a19ab77e2a3ff613855353a06ee7e0a",
+    "mtime": 1797841593.1494162,
+    "seen": 1797841792.557601,
+    "ast_hash": "d1c23a2be9e652dc73c2b00d6019db5c",
     "semantic_hash": ""
   },
   "docs/admin-guide.md": {
@@ -3150,9 +3132,9 @@
     "semantic_hash": ""
   },
   "docs/runbook.md": {
-    "mtime": 1796655245.9596395,
-    "seen": 1796655802.3825989,
-    "ast_hash": "ea70a210787dc551a5395e5de144e563",
+    "mtime": 1797755543.59667,
+    "seen": 1797840705.6881866,
+    "ast_hash": "f5394e5440e7e7c8e73faecd7789b12a",
     "semantic_hash": ""
   },
   "docs/user-guide.md": {
@@ -3276,9 +3258,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/ui/Piece.tsx": {
-    "mtime": 1796655060.8820548,
-    "seen": 1796655802.3813808,
-    "ast_hash": "969ae902f408461fe2faeffe85b5b91b",
+    "mtime": 1797840056.6274502,
+    "seen": 1797840705.6875832,
+    "ast_hash": "76d3ecec78954bf98581f9d51935e4d7",
     "semantic_hash": ""
   },
   "docs/game-page-design.md": {
@@ -3354,8 +3336,8 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/api/mock.ts": {
-    "mtime": 1797752734.2704675,
-    "seen": 1797753710.2329137,
+    "mtime": 1797840581.771037,
+    "seen": 1797840705.6875489,
     "ast_hash": "da8330ff03e101c6beb9e8fb68154cfb",
     "semantic_hash": ""
   },
@@ -3414,15 +3396,15 @@
     "semantic_hash": ""
   },
   ".opencode/skills/frontend-perf-guard/SKILL.md": {
-    "mtime": 1796886936.3270674,
-    "seen": 1796887027.8548522,
-    "ast_hash": "fcf54479103a261b3dd993c9f1c61b87",
+    "mtime": 1797841593.1480882,
+    "seen": 1797841792.5575242,
+    "ast_hash": "ceb3256f7680c4a72dff9102892ee589",
     "semantic_hash": ""
   },
   ".opencode/skills/ui-system-and-a11y/SKILL.md": {
-    "mtime": 1797716382.8184586,
-    "seen": 1797716463.3426337,
-    "ast_hash": "f2b228d787b9a73f60252526e3f6b0f4",
+    "mtime": 1797841593.1507516,
+    "seen": 1797841792.5576165,
+    "ast_hash": "061ffd00bc0eb0b875f4c4e20d3c6c51",
     "semantic_hash": ""
   },
   "REFACTORING_PLAN.md": {
@@ -3432,9 +3414,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/Clock.tsx": {
-    "mtime": 1797752766.8595133,
-    "seen": 1797753710.2327647,
-    "ast_hash": "1621d04e28a38adada615212f19efd12",
+    "mtime": 1797840074.2025523,
+    "seen": 1797840705.6874063,
+    "ast_hash": "545c3c319416d394b0ae201846641931",
     "semantic_hash": ""
   },
   "apps/client/src/entities/admin/model/query-keys.ts": {
@@ -3552,9 +3534,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameBoardArea.tsx": {
-    "mtime": 1797752977.4998171,
-    "seen": 1797753710.2327683,
-    "ast_hash": "7c04da5201ce0333308ee38cc41e14a0",
+    "mtime": 1797840086.6267989,
+    "seen": 1797840705.6874092,
+    "ast_hash": "daf71fdea29368145d6dd0462f0df8b8",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/GameControls.tsx": {
@@ -3564,15 +3546,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/HeldPanel.tsx": {
-    "mtime": 1797753053.5234334,
-    "seen": 1797753710.2327764,
-    "ast_hash": "f8729f4729dc26aab2bfc594b08fa6bf",
+    "mtime": 1797840209.9936166,
+    "seen": 1797840705.6874154,
+    "ast_hash": "dc05c32e5321dba3c981f65f47bf78c1",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/ui/MoveList.tsx": {
-    "mtime": 1797752786.9218595,
-    "seen": 1797753710.2327797,
-    "ast_hash": "c6c56741f8b41820ae0152152c206e89",
+    "mtime": 1797840104.065907,
+    "seen": 1797840705.6874182,
+    "ast_hash": "2ddc9ea68da0d9645d3748297570dabe",
     "semantic_hash": ""
   },
   "apps/client/src/features/history/ui/HistoryFilters.tsx": {
@@ -3609,6 +3591,48 @@
     "mtime": 1796885377.5986342,
     "seen": 1796885536.334597,
     "ast_hash": "44bf5e783df63046409b5d818fe93442",
+    "semantic_hash": ""
+  },
+  "apps/server/src/auth/application/seed/index.ts": {
+    "mtime": 1797754973.4578764,
+    "seen": 1797755468.8579516,
+    "ast_hash": "c3996e1c8ed794d3c5a2a07f6c6e1bc3",
+    "semantic_hash": ""
+  },
+  "apps/server/src/auth/application/seed/test-users-seed.service.spec.ts": {
+    "mtime": 1797754973.4598763,
+    "seen": 1797755468.8579562,
+    "ast_hash": "706075df6f75816c85d57981c788dd8e",
+    "semantic_hash": ""
+  },
+  "apps/server/src/auth/application/seed/test-users-seed.service.ts": {
+    "mtime": 1797754973.4678762,
+    "seen": 1797755468.8579588,
+    "ast_hash": "cd3b5a5762640a1ee53378268e44b7b2",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/changes-log/references/architecture-check.md": {
+    "mtime": 1797841565.717903,
+    "seen": 1797841792.557513,
+    "ast_hash": "7d7142ece13b65b00c3c0cea93643dd9",
+    "semantic_hash": ""
+  },
+  ".opencode/skills/changes-log/references/changes-format.md": {
+    "mtime": 1797841565.7180438,
+    "seen": 1797841792.5575159,
+    "ast_hash": "059ac049b3b55eeeea1848023678c37c",
+    "semantic_hash": ""
+  },
+  "docs/archive/changes-2026-11.md": {
+    "mtime": 1797841604.9587715,
+    "seen": 1797841792.5576491,
+    "ast_hash": "30ffa2e68070057174a3f6fa38a18aec",
+    "semantic_hash": ""
+  },
+  "docs/archive/changes-2026-12-early.md": {
+    "mtime": 1797841604.9740903,
+    "seen": 1797841792.5576518,
+    "ast_hash": "3ba5103cb45c835fa90e9336c8eb11e8",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
