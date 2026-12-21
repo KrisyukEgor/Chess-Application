@@ -1,9 +1,10 @@
 ---
 name: frontend-perf-guard
 description: >-
-  Контролирует размер бандла и ререндеры в apps/client: code splitting в роутере,
-  изоляция частых обновлений (часы, сокеты) и отмена устаревших запросов.
-  Use when adding routes, heavy components, timers, or board/table renders.
+  Контроль бандла и ререндеров в `apps/client`: code splitting в роутере,
+  изоляция часов/сокетов, мемоизация, отмена запросов. Триггеры: perf, бандл,
+  ререндер, таймер, тяжёлая таблица. НЕ вызывать вне правок производительности
+  фронтенда.
 ---
 
 # Frontend Performance Guard

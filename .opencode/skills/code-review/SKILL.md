@@ -1,10 +1,10 @@
 ---
 name: code-review
 description: >-
-  Ревью изменений по стандартам репозитория, спекам и эксплуатационным рискам:
-  логика, безопасность, нагрузка, тесты, скорость и лишний код. Use after
-  implementing a change or when the user asks to review a diff/PR, «review this»,
-  «code review», «review the last commit», «is this over-engineered», /code-review.
+  Ревью diff/PR/коммита: стандарты репозитория, соответствие спекам,
+  безопасность, нагрузка, тесты и лишний код. Триггеры: review, code review,
+  ревью, PR, is this over-engineered. НЕ вызывать для написания кода или отладки
+  падающего теста.
 ---
 
 # Code review

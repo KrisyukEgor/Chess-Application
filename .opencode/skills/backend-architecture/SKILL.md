@@ -1,11 +1,10 @@
 ---
 name: backend-architecture
 description: >-
-  Строит и меняет NestJS-бэкенд Chess Application в текущих слоях чистой
-  архитектуры и DDD (domain, application, infrastructure, presentation),
-  держась KISS, YAGNI и DRY. Use when editing apps/server, adding an endpoint,
-  a module, Prisma, a websocket handler, or when the user mentions backend,
-  NestJS, DDD, clean architecture, rooms, games, or auth.
+  Правки NestJS-бэкенда `apps/server`: слои
+  domain/application/infrastructure/presentation, DDD, Prisma, комнаты, игры,
+  auth, WebSockets, тесты. Триггеры: backend, NestJS, endpoint, Prisma, game. НЕ
+  вызывать для `apps/client`, UI и доков.
 ---
 
 # Backend

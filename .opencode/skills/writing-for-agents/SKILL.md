@@ -2,8 +2,9 @@
 name: writing-for-agents
 description: >-
   Написание и правка SKILL.md, AGENTS.md, CLAUDE.md: короткие императивные
-  правила, trigger-rich описания, без воды. Use when asked to create or edit
-  instructions for an AI agent, or to fix a skill that does not activate.
+  правила, trigger-rich description, запреты, без воды. Триггеры: skill,
+  instructions, frontmatter, AGENTS. НЕ вызывать для правок кода приложения и
+  обычной документации.
 ---
 
 # Writing for agents

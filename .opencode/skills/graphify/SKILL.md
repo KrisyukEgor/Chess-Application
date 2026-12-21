@@ -1,6 +1,10 @@
 ---
 name: graphify
-description: "Use for any question about a codebase, its architecture, file relationships, or project content — especially when graphify-out/ exists, where the question should be treated as a graphify query first. Turns any input (code, docs, papers, images, videos) into a persistent knowledge graph with god nodes, community detection, and query/path/explain tools."
+description: >-
+  Вопросы о коде, архитектуре и связях файлов при наличии `graphify-out/`:
+  сначала graphify query/path/explain/section, затем точечное чтение. Триггеры:
+  /graphify, graphify, где живёт символ. НЕ вызывать для багов, UI, рантайма и
+  известных файлов.
 ---
 
 # /graphify

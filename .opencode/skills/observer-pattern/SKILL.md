@@ -1,10 +1,10 @@
 ---
 name: observer-pattern
 description: >-
-  Observer / pub-sub для NestJS-бэкенда Chess Application: event bus, domain
-  events, publish/subscribe, подписчики, уведомления, реакции на действия
-  других модулей. Применять, когда модуль должен отреагировать на событие,
-  не завися от его источника.
+  События и pub/sub в NestJS-бэкенде: event bus, domain events, подписчики и
+  реакции модулей без прямой зависимости. Триггеры: observer, event bus, domain
+  event, подписчик, уведомление. НЕ вызывать для простых вызовов сервиса без
+  событий.
 ---
 
 # Observer

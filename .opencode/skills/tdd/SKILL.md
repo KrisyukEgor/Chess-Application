@@ -1,9 +1,10 @@
 ---
 name: tdd
 description: >-
-  Test-driven development: red-green-refactor. Use when implementing new logic
-  or fixing a bug and a failing test must be written before the implementation.
-  Требует минимального теста, прохождения и только затем рефакторинга.
+  Разработка и багфиксы через red-green-refactor: сначала минимальный падающий
+  тест, затем код и только потом рефакторинг. Триггеры: TDD, test-first, новый
+  тест, фикс бага. НЕ вызывать для документации, стилей и других изменений без
+  исполняемой логики.
 ---
 
 # TDD

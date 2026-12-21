@@ -1,0 +1,12 @@
+# Шум для поиска и агента; git-игнор остаётся в .gitignore
+graphify-out/
+dist/
+build/
+node_modules/
+.turbo/
+*.tsbuildinfo
+coverage/
+.impeccable/shots/
+.impeccable/review/
+.impeccable/mocks/
+.impeccable/questions/

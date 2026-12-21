@@ -1,9 +1,10 @@
 ---
 name: verification-before-completion
 description: >-
-  Доказательства до утверждения «готово/проходит»: запустить тесты, сборку,
-  lint и показать результат. Use before saying a task is complete, a fix works,
-  or tests pass, and whenever the user asks for proof of completion.
+  Доказательства перед словом «готово»: прогнать тесты, typecheck, lint, build и
+  показать фактический результат. Триггеры: verification, проверка, тесты,
+  build, доказательства. НЕ вызывать, пока изменения не внесены и проверки не
+  запущены.
 ---
 
 # Verification before completion

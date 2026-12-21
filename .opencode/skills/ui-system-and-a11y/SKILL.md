@@ -1,10 +1,10 @@
 ---
 name: ui-system-and-a11y
 description: >-
-  Обеспечивает единую дизайн-систему 60-30-10, CSS Modules, проектные UX-правила
-  и доступность (a11y) в apps/client. Use when styling pages, building dropdowns,
-  modals, forms, or interactive controls in apps/client, or when checking UI in the
-  browser before completion.
+  Проектные UX-правила, дизайн-система 60-30-10, CSS Modules и доступность в
+  `apps/client`: клавиатура, aria, 44px, темы. Триггеры: UI, стили, модалка,
+  dropdown, a11y, доступность. НЕ вызывать для backend-only и правок без
+  интерфейса.
 ---
 
 # UI System & Accessibility
