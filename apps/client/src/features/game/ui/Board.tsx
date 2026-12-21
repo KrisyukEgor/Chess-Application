@@ -46,7 +46,11 @@ export function Board({
         const piece = pieces[index];
         // Ордера меняется при перевороте, координаты клетки — нет.
         const square = squareName(index);
-        const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
+        const light = (Math.floor(index / 8) + index % 8) % 2 === 0;
+        const rank = Math.floor(index / 8);
+        const file = index % 8;
+        const showRank = flipped ? file === 7 : file === 0;
+        const showFile = flipped ? rank === 0 : rank === 7;
         const visual = {
           selected: selected === square,
           target: targets.includes(square),
@@ -60,6 +64,7 @@ export function Board({
           light ? 'square--light' : 'square--dark',
           visual.selected ? 'square--selected' : '',
           visual.target ? 'square--target' : '',
+          visual.target && piece ? 'square--capture' : '',
           visual.illegal ? 'square--illegal' : '',
           visual.last ? 'square--last' : '',
           visual.check ? 'square--check' : '',
@@ -91,6 +96,16 @@ export function Board({
                 onDragStart={(event) => event.dataTransfer.setData('text/plain', square)}
               >
                 <Piece type={piece.type} color={piece.color} />
+              </span>
+            )}
+            {showRank && (
+              <span className="square__coord square__coord--rank" aria-hidden="true">
+                {square[1]}
+              </span>
+            )}
+            {showFile && (
+              <span className="square__coord square__coord--file" aria-hidden="true">
+                {square[0]}
               </span>
             )}
           </button>

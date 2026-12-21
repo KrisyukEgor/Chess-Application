@@ -1,0 +1,27 @@
+.piece {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.white {
+  --piece-fill: #f8f4e8;
+  --piece-stroke: #2f271c;
+  --piece-detail: #2f271c;
+  filter: drop-shadow(0 1px 1px rgba(30, 24, 16, 0.28));
+}
+
+.black {
+  --piece-fill: #22261f;
+  --piece-stroke: #10130d;
+  --piece-detail: #d9d1bd;
+  filter: drop-shadow(0 1px 1px rgba(15, 12, 8, 0.25));
+}
+
+.mono {
+  --piece-fill: currentColor;
+  --piece-stroke: currentColor;
+  --piece-detail: transparent;
+  filter: none;
+}

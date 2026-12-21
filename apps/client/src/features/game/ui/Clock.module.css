@@ -2,20 +2,20 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
-  padding: 6px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  min-height: 48px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
   border-radius: 10px;
 }
 
 .active {
+  background: var(--accent-soft);
   border-color: var(--accent);
 }
 
 .low {
-  border-color: var(--danger);
   background: var(--danger-bg);
+  border-color: var(--danger);
 }
 
 .low .time {
@@ -24,18 +24,19 @@
 
 .swatch {
   flex: none;
-  width: 10px;
-  height: 10px;
-  border: 1px solid var(--text);
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
 }
 
 .swatchWhite {
   background: var(--text);
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 .swatchBlack {
   background: transparent;
+  border: 2px solid var(--text);
 }
 
 .identity {
@@ -47,22 +48,63 @@
 }
 
 .name {
-  font-size: 0.875rem;
+  font-size: 0.9rem;
   font-weight: 600;
   color: var(--text);
 }
 
 .colorLabel {
-  font-size: 0.875rem;
+  font-size: 0.8rem;
   color: var(--muted);
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.captured {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.capturedGroup {
+  display: inline-flex;
+  align-items: center;
+}
+
+.capturedPiece {
+  display: block;
+  width: 17px;
+  height: 17px;
+}
+
+.capturedCount {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.advantage {
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 
 .time {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-  margin-left: auto;
-  font-size: 1.1rem;
+  flex: none;
+  font-size: 1.15rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -72,4 +114,19 @@
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--danger);
+}
+
+@media (max-width: 520px) {
+  .clock {
+    gap: 8px;
+    padding: 4px 6px;
+  }
+
+  .time {
+    font-size: 1.05rem;
+  }
+
+  .lowFlag {
+    display: none;
+  }
 }

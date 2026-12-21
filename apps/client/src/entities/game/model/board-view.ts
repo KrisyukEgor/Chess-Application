@@ -2,6 +2,9 @@ import type { Color, GameStateDto, MoveDto, Piece, PieceType, Square } from '@ch
 import { Chess } from 'chess.js';
 
 const FILES = 'abcdefgh';
+const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const PIECE_VALUES: Record<PieceType, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const CAPTURE_ORDER: PieceType[] = ['q', 'r', 'b', 'n', 'p'];
 
 export const PIECE_GLYPH: Record<Color, Record<PieceType, string>> = {
   w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
@@ -85,6 +88,49 @@ export function squareName(index: number): Square {
   const row = Math.floor(index / 8);
   const column = index % 8;
   return `${FILES[column]}${8 - row}` as Square;
+}
+
+function pieceCounts(fen: string): Record<Color, Record<PieceType, number>> {
+  const counts: Record<Color, Record<PieceType, number>> = {
+    w: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 },
+    b: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 },
+  };
+  for (const piece of parseBoard(fen)) {
+    if (piece) counts[piece.color][piece.type] += 1;
+  }
+  return counts;
+}
+
+export function capturedPieces(
+  moves: ReadonlyArray<Pick<MoveDto, 'halfmove' | 'fenAfter'>>,
+): Record<Color, PieceType[]> {
+  const captured: Record<Color, PieceType[]> = { w: [], b: [] };
+  let previousFen = STARTING_FEN;
+
+  for (const move of moves) {
+    const mover: Color = move.halfmove % 2 === 1 ? 'w' : 'b';
+    const opponent: Color = mover === 'w' ? 'b' : 'w';
+    const before = pieceCounts(previousFen)[opponent];
+    const after = pieceCounts(move.fenAfter)[opponent];
+    for (const type of CAPTURE_ORDER) {
+      for (let lost = before[type] - after[type]; lost > 0; lost -= 1) {
+        captured[mover].push(type);
+      }
+    }
+    previousFen = move.fenAfter;
+  }
+
+  for (const color of ['w', 'b'] as const) {
+    captured[color].sort((a, b) => PIECE_VALUES[b] - PIECE_VALUES[a]);
+  }
+  return captured;
+}
+
+export function materialBalance(fen: string): number {
+  return parseBoard(fen).reduce((balance, piece) => {
+    if (!piece) return balance;
+    return balance + (piece.color === 'w' ? 1 : -1) * PIECE_VALUES[piece.type];
+  }, 0);
 }
 
 export function pieceAt(fen: string, square: Square): Piece | null {

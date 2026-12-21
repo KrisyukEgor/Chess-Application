@@ -14,6 +14,12 @@
 .secondary :global(.button) {
   padding: 8px 10px;
   font-size: 0.875rem;
+  background: var(--surface-alt);
+  border-color: transparent;
+}
+
+.secondary :global(.button):hover:not(:disabled) {
+  border-color: var(--border);
 }
 
 .resign {
@@ -30,11 +36,11 @@
 
 @media (max-width: 900px) {
   .controls {
-    padding-top: 8px;
+    padding-top: 10px;
   }
 
   .secondary :global(.button) {
-    padding: 6px 8px;
+    padding: 7px 8px;
     font-size: 0.8125rem;
   }
 }

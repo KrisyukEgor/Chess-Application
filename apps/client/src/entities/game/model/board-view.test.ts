@@ -4,10 +4,12 @@ import test from 'node:test';
 import type { GameStateDto } from '@chess/shared';
 
 import {
+  capturedPieces,
   formatClock,
   isLegalMove,
   lastMoveColor,
   legalTargets,
+  materialBalance,
   parseBoard,
   remainingMs,
   squareAriaLabel,
@@ -89,6 +91,19 @@ test('цвет последнего хода определяется по halfm
   assert.equal(lastMoveColor([{ halfmove: 1 }]), 'w');
   assert.equal(lastMoveColor([{ halfmove: 1 }, { halfmove: 2 }]), 'b');
   assert.equal(lastMoveColor([{ halfmove: 1 }, { halfmove: 2 }, { halfmove: 3 }]), 'w');
+});
+
+test('взятые фигуры считаются по FEN после каждого хода', () => {
+  const moves = [
+    { halfmove: 1, fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1' },
+    { halfmove: 2, fenAfter: 'rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2' },
+    { halfmove: 3, fenAfter: 'rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 3' },
+  ];
+  const captured = capturedPieces(moves);
+  assert.deepEqual(captured.w, ['p']);
+  assert.deepEqual(captured.b, []);
+  assert.equal(materialBalance(moves[2].fenAfter), 1);
+  assert.equal(materialBalance(moves[0].fenAfter), 0);
 });
 
 test('подпись клетки содержит фигуру и состояния хода', () => {

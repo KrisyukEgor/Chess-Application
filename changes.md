@@ -35,6 +35,1916 @@
  27 files changed, 73208 insertions(+), 423 deletions(-)
 ```
 
+## 2026-12-21 — Игровой экран: фигуры Cburnett, явный шах, крупные цели и наполнение страницы
+
+Заменены SVG-фигуры и подсветка состояний доски, добавлены координаты, взятые фигуры/материал, таблица ходов и метаданные комнаты, упорядочены шапка/меню и мобильная раскладка; фигуры описаны в DESIGN.md, добавлена иконка вкладки.
+
+### `apps/client/src/entities/game/model/board-view.ts` — изменён
+
+```diff
+@@ -2,6 +2,9 @@ import type { Color, GameStateDto, MoveDto, Piece, PieceType, Square } from '@ch
+ import { Chess } from 'chess.js';
+ 
+ const FILES = 'abcdefgh';
++const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
++const PIECE_VALUES: Record<PieceType, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
++const CAPTURE_ORDER: PieceType[] = ['q', 'r', 'b', 'n', 'p'];
+ 
+ export const PIECE_GLYPH: Record<Color, Record<PieceType, string>> = {
+   w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
+@@ -87,6 +90,49 @@ export function squareName(index: number): Square {
+   return `${FILES[column]}${8 - row}` as Square;
+ }
+ 
++function pieceCounts(fen: string): Record<Color, Record<PieceType, number>> {
++  const counts: Record<Color, Record<PieceType, number>> = {
++    w: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 },
++    b: { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 },
++  };
++  for (const piece of parseBoard(fen)) {
++    if (piece) counts[piece.color][piece.type] += 1;
++  }
++  return counts;
++}
++
++export function capturedPieces(
++  moves: ReadonlyArray<Pick<MoveDto, 'halfmove' | 'fenAfter'>>,
++): Record<Color, PieceType[]> {
++  const captured: Record<Color, PieceType[]> = { w: [], b: [] };
++  let previousFen = STARTING_FEN;
++
++  for (const move of moves) {
++    const mover: Color = move.halfmove % 2 === 1 ? 'w' : 'b';
++    const opponent: Color = mover === 'w' ? 'b' : 'w';
++    const before = pieceCounts(previousFen)[opponent];
++    const after = pieceCounts(move.fenAfter)[opponent];
++    for (const type of CAPTURE_ORDER) {
++      for (let lost = before[type] - after[type]; lost > 0; lost -= 1) {
++        captured[mover].push(type);
++      }
++    }
++    previousFen = move.fenAfter;
++  }
++
++  for (const color of ['w', 'b'] as const) {
++    captured[color].sort((a, b) => PIECE_VALUES[b] - PIECE_VALUES[a]);
++  }
++  return captured;
++}
++
++export function materialBalance(fen: string): number {
++  return parseBoard(fen).reduce((balance, piece) => {
++    if (!piece) return balance;
++    return balance + (piece.color === 'w' ? 1 : -1) * PIECE_VALUES[piece.type];
++  }, 0);
++}
++
+ export function pieceAt(fen: string, square: Square): Piece | null {
+   const file = FILES.indexOf(square[0]);
+   const rank = Number(square[1]);
+```
+
+### `apps/client/src/entities/game/model/board-view.test.ts` — изменён
+
+```diff
+@@ -4,10 +4,12 @@ import test from 'node:test';
+ import type { GameStateDto } from '@chess/shared';
+ 
+ import {
++  capturedPieces,
+   formatClock,
+   isLegalMove,
+   lastMoveColor,
+   legalTargets,
++  materialBalance,
+   parseBoard,
+   remainingMs,
+   squareAriaLabel,
+@@ -91,6 +93,19 @@ test('цвет последнего хода определяется по halfm
+   assert.equal(lastMoveColor([{ halfmove: 1 }, { halfmove: 2 }, { halfmove: 3 }]), 'w');
+ });
+ 
++test('взятые фигуры считаются по FEN после каждого хода', () => {
++  const moves = [
++    { halfmove: 1, fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1' },
++    { halfmove: 2, fenAfter: 'rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2' },
++    { halfmove: 3, fenAfter: 'rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 3' },
++  ];
++  const captured = capturedPieces(moves);
++  assert.deepEqual(captured.w, ['p']);
++  assert.deepEqual(captured.b, []);
++  assert.equal(materialBalance(moves[2].fenAfter), 1);
++  assert.equal(materialBalance(moves[0].fenAfter), 0);
++});
++
+ test('подпись клетки содержит фигуру и состояния хода', () => {
+   assert.equal(
+     squareAriaLabel('e4', { piece: { color: 'w', type: 'p' }, selected: true, last: true }, 'ru'),
+```
+
+### `apps/client/src/features/game/ui/Board.tsx` — изменён
+
+```diff
+@@ -46,7 +46,11 @@ export function Board({
+         const piece = pieces[index];
+         // Ордера меняется при перевороте, координаты клетки — нет.
+         const square = squareName(index);
+-        const light = (Math.floor(index / 8) + (index % 8)) % 2 === 0;
++        const light = (Math.floor(index / 8) + index % 8) % 2 === 0;
++        const rank = Math.floor(index / 8);
++        const file = index % 8;
++        const showRank = flipped ? file === 7 : file === 0;
++        const showFile = flipped ? rank === 0 : rank === 7;
+         const visual = {
+           selected: selected === square,
+           target: targets.includes(square),
+@@ -60,6 +64,7 @@ export function Board({
+           light ? 'square--light' : 'square--dark',
+           visual.selected ? 'square--selected' : '',
+           visual.target ? 'square--target' : '',
++          visual.target && piece ? 'square--capture' : '',
+           visual.illegal ? 'square--illegal' : '',
+           visual.last ? 'square--last' : '',
+           visual.check ? 'square--check' : '',
+@@ -93,6 +98,16 @@ export function Board({
+                 <Piece type={piece.type} color={piece.color} />
+               </span>
+             )}
++            {showRank && (
++              <span className="square__coord square__coord--rank" aria-hidden="true">
++                {square[1]}
++              </span>
++            )}
++            {showFile && (
++              <span className="square__coord square__coord--file" aria-hidden="true">
++                {square[0]}
++              </span>
++            )}
+           </button>
+         );
+       })}
+```
+
+### `apps/client/src/features/game/ui/Clock.tsx` — изменён
+
+```diff
+@@ -1,8 +1,9 @@
+-import type { Color, GameStateDto } from '@chess/shared';
++import type { Color, GameStateDto, PieceType } from '@chess/shared';
+ import { useEffect, useRef, useState } from 'react';
+ 
+ import { formatClock, remainingMs } from '@/entities/game';
+ import { ru } from '@/shared/i18n';
++import { Piece } from '@/shared/ui';
+ 
+ import styles from './Clock.module.css';
+ 
+@@ -13,6 +14,8 @@ interface ClockProps {
+   connected: boolean;
+   heldNeedsAction: boolean;
+   getRttMs: () => number;
++  captured?: PieceType[];
++  advantage?: number;
+ }
+ 
+ export function Clock({
+@@ -22,6 +25,8 @@ export function Clock({
+   connected,
+   heldNeedsAction,
+   getRttMs,
++  captured = [],
++  advantage = 0,
+ }: ClockProps) {
+   const [now, setNow] = useState(() => Date.now());
+   const anchor = useRef({
+@@ -48,25 +53,46 @@ export function Clock({
+     state.turn === color && state.status === 'in_progress' && connected && !heldNeedsAction;
+   const colorLabel = color === 'w' ? ru.room.white : ru.room.black;
+   const roleLabel = color === myColor ? ru.game.you : myColor ? ru.game.opponent : null;
++  const enemyColor: Color = color === 'w' ? 'b' : 'w';
++  const groups = Array.from(
++    captured.reduce((counts, type) => counts.set(type, (counts.get(type) ?? 0) + 1), new Map<PieceType, number>()),
++  );
+ 
+-  const className = [
+-    styles.clock,
+-    active && styles.active,
+-    low && styles.low,
+-  ]
++  const className = [styles.clock, active && styles.active, low && styles.low]
+     .filter(Boolean)
+     .join(' ');
+ 
+   return (
+     <div className={className}>
+-      <span className={`${styles.swatch} ${color === 'w' ? styles.swatchWhite : styles.swatchBlack}`} aria-hidden="true" />
++      <span
++        className={`${styles.swatch} ${color === 'w' ? styles.swatchWhite : styles.swatchBlack}`}
++        aria-hidden="true"
++      />
+       <span className={styles.identity}>
+         <span className={styles.name}>{roleLabel ?? colorLabel}</span>
+         {roleLabel && <span className={styles.colorLabel}>{colorLabel}</span>}
+       </span>
+-      <span className={styles.time}>
+-        {low && <span className={styles.lowFlag}>{ru.game.lowTime}</span>}
+-        {formatClock(time)}
++      <span className={styles.right}>
++        {(groups.length > 0 || advantage > 0) && (
++          <span
++            className={styles.captured}
++            aria-label={advantage > 0 ? `${ru.game.materialAdvantage} +${advantage}` : ru.game.capturedPieces}
++          >
++            {groups.map(([type, count]) => (
++              <span key={type} className={styles.capturedGroup}>
++                <span className={styles.capturedPiece}>
++                  <Piece type={type} color={enemyColor} mono />
++                </span>
++                {count > 1 && <span className={styles.capturedCount}>×{count}</span>}
++              </span>
++            ))}
++            {advantage > 0 && <span className={styles.advantage}>+{advantage}</span>}
++          </span>
++        )}
++        <span className={styles.time}>
++          {low && <span className={styles.lowFlag}>{ru.game.lowTime}</span>}
++          {formatClock(time)}
++        </span>
+       </span>
+     </div>
+   );
+```
+
+### `apps/client/src/features/game/ui/Clock.module.css` — изменён
+
+```diff
+@@ -2,20 +2,20 @@
+   display: flex;
+   align-items: center;
+   gap: 10px;
+-  min-height: 44px;
+-  padding: 6px 12px;
+-  background: var(--surface);
+-  border: 1px solid var(--border);
++  min-height: 48px;
++  padding: 4px 10px;
++  border: 1px solid transparent;
+   border-radius: 10px;
+ }
+ 
+ .active {
++  background: var(--accent-soft);
+   border-color: var(--accent);
+ }
+ 
+ .low {
+-  border-color: var(--danger);
+   background: var(--danger-bg);
++  border-color: var(--danger);
+ }
+ 
+ .low .time {
+@@ -24,18 +24,19 @@
+ 
+ .swatch {
+   flex: none;
+-  width: 10px;
+-  height: 10px;
+-  border: 1px solid var(--text);
++  width: 12px;
++  height: 12px;
+   border-radius: 50%;
+ }
+ 
+ .swatchWhite {
+   background: var(--text);
++  box-shadow: 0 0 0 1px var(--border);
+ }
+ 
+ .swatchBlack {
+   background: transparent;
++  border: 2px solid var(--text);
+ }
+ 
+ .identity {
+@@ -47,22 +48,63 @@
+ }
+ 
+ .name {
+-  font-size: 0.875rem;
++  font-size: 0.9rem;
+   font-weight: 600;
+   color: var(--text);
+ }
+ 
+ .colorLabel {
+-  font-size: 0.875rem;
++  font-size: 0.8rem;
+   color: var(--muted);
+ }
+ 
++.right {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  min-width: 0;
++  margin-left: auto;
++}
++
++.captured {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 4px;
++  min-width: 0;
++  color: var(--muted);
++}
++
++.capturedGroup {
++  display: inline-flex;
++  align-items: center;
++}
++
++.capturedPiece {
++  display: block;
++  width: 17px;
++  height: 17px;
++}
++
++.capturedCount {
++  font-size: 0.7rem;
++  font-variant-numeric: tabular-nums;
++  color: var(--muted);
++}
++
++.advantage {
++  font-size: 0.78rem;
++  font-weight: 700;
++  font-variant-numeric: tabular-nums;
++  color: var(--text);
++}
++
+ .time {
+   display: inline-flex;
+   align-items: baseline;
+   gap: 6px;
+-  margin-left: auto;
+-  font-size: 1.1rem;
++  flex: none;
++  font-size: 1.15rem;
+   font-weight: 700;
+   font-variant-numeric: tabular-nums;
+   color: var(--text);
+@@ -73,3 +115,18 @@
+   font-weight: 600;
+   color: var(--danger);
+ }
++
++@media (max-width: 520px) {
++  .clock {
++    gap: 8px;
++    padding: 4px 6px;
++  }
++
++  .time {
++    font-size: 1.05rem;
++  }
++
++  .lowFlag {
++    display: none;
++  }
++}
+```
+
+### `apps/client/src/features/game/ui/GameBoardArea.tsx` — изменён
+
+```diff
+@@ -1,6 +1,12 @@
+ import type { Color, GameStateDto, Square } from '@chess/shared';
+ 
+-import { kingSquare, type Premove, type PromotionPiece } from '@/entities/game';
++import {
++  capturedPieces,
++  kingSquare,
++  materialBalance,
++  type Premove,
++  type PromotionPiece,
++} from '@/entities/game';
+ import type { Promotion } from '@/features/game/model/use-game-board';
+ import { ru } from '@/shared/i18n';
+ import { Piece } from '@/shared/ui';
+@@ -10,11 +16,6 @@ import { Clock } from './Clock';
+ import styles from './GameBoardArea.module.css';
+ 
+ const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
+-const STATUS_TONE_CLASS = {
+-  active: styles.gameStatusActive,
+-  done: styles.gameStatusDone,
+-  idle: '',
+-} as const;
+ 
+ interface GameBoardAreaProps {
+   state: GameStateDto;
+@@ -55,12 +56,9 @@ export function GameBoardArea({
+ }: GameBoardAreaProps) {
+   const topColor: Color = myColor === 'b' ? 'w' : 'b';
+   const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
+-  const effectiveStatusTone =
+-    state.status === 'finished'
+-      ? 'done'
+-      : state.status === 'in_progress' && myColor !== null && myColor === state.turn
+-        ? 'active'
+-        : 'idle';
++  const inProgress = state.status === 'in_progress';
++  const checking = state.isCheck && inProgress;
++  const activeTurn = inProgress && connected && myColor === state.turn && !heldNeedsAction;
+ 
+   const statusText = () => {
+     if (!connected) return ru.game.connecting;
+@@ -71,33 +69,48 @@ export function GameBoardArea({
+     return ru.game.statusOpponentTurn;
+   };
+ 
+-  const checkSquare =
+-    state.isCheck && state.status === 'in_progress'
+-      ? kingSquare(state.fen, state.turn)
+-      : null;
++  const checkSquare = checking ? kingSquare(state.fen, state.turn) : null;
+   const lastMove = state.moves.at(-1);
++  const captured = capturedPieces(state.moves);
++  const balance = materialBalance(state.fen);
++  const advantageFor = (color: Color) => Math.max(0, balance * (color === 'w' ? 1 : -1));
++
++  const statusClass = [
++    styles.gameStatus,
++    checking ? styles.gameStatusCheckTone : activeTurn ? styles.gameStatusActive : '',
++    state.status === 'finished' ? styles.gameStatusDone : '',
++  ]
++    .filter(Boolean)
++    .join(' ');
+ 
+   return (
+     <div className={styles.boardColumn}>
+-      <p className={`${styles.gameStatus} ${STATUS_TONE_CLASS[effectiveStatusTone]}`} role="status">
+-        <span className={styles.gameStatusDot} aria-hidden="true" />
+-        {statusText()}
+-        {state.isCheck && state.status === 'in_progress' && (
+-          <span className={styles.gameStatusCheck}>{ru.game.check}</span>
+-        )}
+-      </p>
+-
+-      <div className={styles.boardClock}>
+-        <Clock
+-          state={state}
+-          color={topColor}
+-          myColor={myColor}
+-          connected={connected}
+-          heldNeedsAction={heldNeedsAction}
+-          getRttMs={getRttMs}
+-        />
++      <div className={styles.boardHeader}>
++        <p className={statusClass} role="status">
++          <span className={styles.gameStatusDot} aria-hidden="true" />
++          {statusText()}
++          {checking && <span className={styles.gameStatusCheck}>{ru.game.check}</span>}
++        </p>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          onClick={onToggleFlip}
++        >
++          {ru.game.flip}
++        </button>
+       </div>
+ 
++      <Clock
++        state={state}
++        color={topColor}
++        myColor={myColor}
++        connected={connected}
++        heldNeedsAction={heldNeedsAction}
++        getRttMs={getRttMs}
++        captured={captured[topColor]}
++        advantage={advantageFor(topColor)}
++      />
++
+       <div className={styles.boardStage}>
+         <Board
+           fen={state.fen}
+@@ -120,7 +133,7 @@ export function GameBoardArea({
+             role="group"
+             aria-label={ru.game.promotion}
+           >
+-            <p className="field__label">{ru.game.promotion}</p>
++            <p className={styles.promotionLabel}>{ru.game.promotion}</p>
+             <div className={styles.promotionChoices}>
+               {PROMOTIONS.map((piece) => (
+                 <button
+@@ -138,23 +151,16 @@ export function GameBoardArea({
+         )}
+       </div>
+ 
+-      <div className={`${styles.boardClock} ${styles.bottomRow}`}>
+-        <Clock
+-          state={state}
+-          color={bottomColor}
+-          myColor={myColor}
+-          connected={connected}
+-          heldNeedsAction={heldNeedsAction}
+-          getRttMs={getRttMs}
+-        />
+-        <button
+-          className="button button--ghost button--small"
+-          type="button"
+-          onClick={onToggleFlip}
+-        >
+-          {ru.game.flip}
+-        </button>
+-      </div>
++      <Clock
++        state={state}
++        color={bottomColor}
++        myColor={myColor}
++        connected={connected}
++        heldNeedsAction={heldNeedsAction}
++        getRttMs={getRttMs}
++        captured={captured[bottomColor]}
++        advantage={advantageFor(bottomColor)}
++      />
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/features/game/ui/GameBoardArea.module.css` — изменён
+
+```diff
+@@ -1,33 +1,30 @@
+ .boardColumn {
+   display: flex;
+   flex-direction: column;
+-  gap: 10px;
+-  width: min(100%, 600px, max(320px, calc(100vh - 372px)));
++  gap: 8px;
++  width: min(100%, 634px, max(320px, calc(100vh - 390px)));
+   min-width: 0;
++  padding: 12px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 14px;
+ }
+ 
+-.boardStage {
+-  position: relative;
+-  width: 100%;
+-}
+-
+-.boardClock {
+-  width: 100%;
+-}
+-
+-.bottomRow {
++.boardHeader {
+   display: flex;
+   align-items: center;
++  justify-content: space-between;
+   gap: 8px;
++  min-height: 44px;
+ }
+ 
+-.bottomRow > :first-child {
+-  flex: 1;
+-  min-width: 0;
++.boardHeader > button {
++  flex: none;
+ }
+ 
+-.bottomRow > button {
+-  flex: none;
++.boardStage {
++  position: relative;
++  width: 100%;
+ }
+ 
+ .promotionOverlay {
+@@ -48,16 +45,17 @@
+   display: flex;
+   align-items: center;
+   gap: 8px;
++  width: fit-content;
++  max-width: 100%;
++  min-width: 0;
+   margin: 0;
+-  padding: 7px 12px;
+-  font-size: 0.875rem;
++  padding: 6px 12px;
++  font-size: 0.85rem;
+   font-weight: 600;
+   color: var(--text);
+   background: var(--surface-alt);
+   border: 1px solid var(--border);
+   border-radius: 999px;
+-  width: fit-content;
+-  max-width: 100%;
+ }
+ 
+ .gameStatusDot {
+@@ -81,9 +79,24 @@
+   background: var(--primary);
+ }
+ 
++.gameStatusCheckTone {
++  background: var(--danger-bg);
++  border-color: var(--danger);
++}
++
++.gameStatusCheckTone .gameStatusDot {
++  background: var(--danger);
++}
++
+ .gameStatusCheck {
+-  color: var(--danger);
+-  font-variant-numeric: tabular-nums;
++  padding: 1px 8px;
++  font-size: 0.75rem;
++  font-weight: 700;
++  letter-spacing: 0.04em;
++  text-transform: uppercase;
++  color: var(--surface);
++  background: var(--danger);
++  border-radius: 999px;
+ }
+ 
+ .promotion {
+@@ -91,6 +104,12 @@
+   gap: 8px;
+ }
+ 
++.promotionLabel {
++  margin: 0;
++  font-size: 0.875rem;
++  color: var(--muted);
++}
++
+ .promotionChoices {
+   display: grid;
+   grid-template-columns: repeat(4, 1fr);
+@@ -109,7 +128,12 @@
+   cursor: pointer;
+ }
+ 
+-.promotionPiece :global(.piece) {
++.promotionPiece:hover {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.promotionPiece svg {
+   width: 34px;
+   height: 34px;
+ }
+@@ -118,3 +142,13 @@
+   font-size: 0.72rem;
+   color: var(--muted);
+ }
++
++@media (max-width: 900px) {
++  .boardColumn {
++    padding: 10px;
++  }
++
++  .boardHeader {
++    min-height: 40px;
++  }
++}
+```
+
+### `apps/client/src/features/game/ui/GameControls.module.css` — изменён
+
+```diff
+@@ -14,6 +14,12 @@
+ .secondary :global(.button) {
+   padding: 8px 10px;
+   font-size: 0.875rem;
++  background: var(--surface-alt);
++  border-color: transparent;
++}
++
++.secondary :global(.button):hover:not(:disabled) {
++  border-color: var(--border);
+ }
+ 
+ .resign {
+@@ -30,11 +36,11 @@
+ 
+ @media (max-width: 900px) {
+   .controls {
+-    padding-top: 8px;
++    padding-top: 10px;
+   }
+ 
+   .secondary :global(.button) {
+-    padding: 6px 8px;
++    padding: 7px 8px;
+     font-size: 0.8125rem;
+   }
+ }
+```
+
+### `apps/client/src/features/game/ui/GameView.module.css` — изменён
+
+```diff
+@@ -1,25 +1,27 @@
+ .table {
+   display: grid;
+-  grid-template-columns: minmax(0, 600px) minmax(320px, 1fr);
+-  align-items: start;
++  grid-template-columns: minmax(0, 624px) minmax(300px, 1fr);
++  align-items: stretch;
+   gap: 24px;
+   min-width: 0;
+   animation: deal 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
+ }
+ 
++.table > :first-child {
++  justify-self: center;
++}
++
+ .ledger {
+   display: flex;
+   flex-direction: column;
+   gap: 12px;
+-  align-self: stretch;
+   min-width: 0;
+   min-height: 0;
+-  max-height: calc(100vh - 176px);
+   padding: 16px;
+   overflow: hidden;
+   background: var(--surface);
+   border: 1px solid var(--border);
+-  border-radius: 12px;
++  border-radius: 14px;
+ }
+ 
+ @media (max-width: 900px) {
+@@ -29,18 +31,8 @@
+   }
+ 
+   .ledger {
+-    gap: 8px;
+-    max-height: none;
++    gap: 10px;
+     padding: 12px;
+-    overflow: visible;
+-  }
+-
+-  .ledger > :nth-child(2) {
+-    order: 3;
+-  }
+-
+-  .ledger > :nth-child(3) {
+-    order: 2;
+   }
+ }
+ 
+```
+
+### `apps/client/src/features/game/ui/HeldPanel.tsx` — изменён
+
+```diff
+@@ -172,11 +172,10 @@ export function HeldPanel({
+     state.status !== 'finished' &&
+     !illegal;
+ 
++  if (empty) return null;
++
+   return (
+-    <div
+-      className={`${styles.heldSlot}${empty ? ` ${styles.heldSlotIdle}` : ''} ${HELD_TONE_CLASS[heldTone]}`}
+-      aria-live="polite"
+-    >
++    <div className={`${styles.heldSlot} ${HELD_TONE_CLASS[heldTone]}`} aria-live="polite">
+       {body()}
+     </div>
+   );
+```
+
+### `apps/client/src/features/game/ui/HeldPanel.module.css` — изменён
+
+```diff
+@@ -4,6 +4,7 @@
+   min-height: 44px;
+   padding: 10px 12px;
+   font-size: 0.875rem;
++  border: 1px solid transparent;
+   border-radius: 10px;
+ }
+ 
+@@ -26,27 +27,18 @@
+   font-weight: 700;
+ }
+ 
+-.heldSlotIdle {
+-  min-height: 0;
+-  padding: 4px 12px;
+-}
+-
+ .heldSlotEmpty {
+   margin: 0;
+   font-size: 0.8125rem;
+   color: var(--muted);
+ }
+ 
+-@media (max-width: 900px) {
+-  .heldSlotIdle {
+-    padding: 0;
+-  }
+-}
+-
+ .heldSlotActive {
+   background: var(--accent-soft);
++  border-color: var(--accent);
+ }
+ 
+ .heldSlotDone {
+   background: var(--surface-alt);
++  border-color: var(--border);
+ }
+```
+
+### `apps/client/src/features/game/ui/MoveList.tsx` — изменён
+
+```diff
+@@ -5,6 +5,8 @@ import { ru } from '@/shared/i18n';
+ 
+ import styles from './MoveList.module.css';
+ 
++const MIN_ROWS = 14;
++
+ interface MoveListProps {
+   moves: GameStateDto['moves'];
+   notation: Notation;
+@@ -13,10 +15,24 @@ interface MoveListProps {
+ }
+ 
+ export function MoveList({ moves, notation, onNotationChange, russian }: MoveListProps) {
++  const actualRows = Math.ceil(moves.length / 2);
++  const rowCount = Math.max(MIN_ROWS, actualRows);
++  const lastIndex = moves.length - 1;
++
++  const cell = (index: number) => {
++    const move = moves[index];
++    if (!move) return null;
++    return (
++      <span className={[styles.cell, index === lastIndex ? styles.cellActive : ''].filter(Boolean).join(' ')}>
++        {formatMove(move, notation, russian)}
++      </span>
++    );
++  };
++
+   return (
+     <div className={styles.movesBlock}>
+-      <div className="moves-head">
+-        <h2 className="field__label">{ru.game.moves}</h2>
++      <div className={styles.header}>
++        <h2 className={styles.title}>{ru.game.moves}</h2>
+         <div className="notation-toggle" role="group" aria-label={ru.game.notation}>
+           <button
+             type="button"
+@@ -35,16 +51,36 @@ export function MoveList({ moves, notation, onNotationChange, russian }: MoveLis
+         </div>
+       </div>
+       {moves.length === 0 ? (
+-        <p className="room-hint">{ru.game.noMoves}</p>
++        <p className={styles.movesEmpty} role="status">
++          {ru.game.noMoves}
++        </p>
+       ) : (
+         <ol className={styles.moves}>
+-          {Array.from({ length: Math.ceil(moves.length / 2) }, (_, index) => (
+-            <li key={index}>
+-              <span className={styles.movesNum}>{index + 1}.</span>{' '}
+-              {moves[index * 2] ? formatMove(moves[index * 2], notation, russian) : ''}{' '}
+-              {moves[index * 2 + 1] ? formatMove(moves[index * 2 + 1], notation, russian) : ''}
+-            </li>
+-          ))}
++          {Array.from({ length: rowCount }, (_, index) => {
++            const whiteIndex = index * 2;
++            const blackIndex = whiteIndex + 1;
++            const empty = index >= actualRows;
++            return (
++              <li
++                key={index}
++                className={empty ? styles.rowEmpty : styles.row}
++                aria-hidden={empty || undefined}
++              >
++                <span className={styles.rowNum}>{index + 1}.</span>
++                {empty ? (
++                  <>
++                    <span className={styles.cell} />
++                    <span className={styles.cell} />
++                  </>
++                ) : (
++                  <>
++                    <span className={styles.cellSlot}>{cell(whiteIndex)}</span>
++                    <span className={styles.cellSlot}>{cell(blackIndex)}</span>
++                  </>
++                )}
++              </li>
++            );
++          })}
+         </ol>
+       )}
+     </div>
+```
+
+### `apps/client/src/features/game/ui/MoveList.module.css` — изменён
+
+```diff
+@@ -2,16 +2,33 @@
+   display: flex;
+   flex: 1;
+   flex-direction: column;
+-  gap: 8px;
++  gap: 10px;
+   min-height: 0;
+ }
+ 
++.header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  min-height: 44px;
++}
++
++.title {
++  margin: 0;
++  font-size: 0.95rem;
++  font-weight: 700;
++  color: var(--text);
++}
++
+ .moves {
++  display: flex;
+   flex: 1;
++  flex-direction: column;
+   min-height: 0;
+-  overflow: auto;
+   margin: 0;
+-  padding: 12px;
++  padding: 4px;
++  overflow-y: auto;
+   list-style: none;
+   font-size: 0.875rem;
+   font-variant-numeric: tabular-nums;
+@@ -20,22 +37,67 @@
+   border-radius: 10px;
+ }
+ 
+-.movesNum {
+-  margin-right: 6px;
++.row,
++.rowEmpty {
++  display: grid;
++  flex: 1 0 30px;
++  grid-template-columns: 32px minmax(0, 1fr) minmax(0, 1fr);
++  align-items: center;
++  max-height: 40px;
++  padding: 0 6px;
++  border-bottom: 1px solid var(--border);
++}
++
++.row:last-child,
++.rowEmpty:last-child {
++  border-bottom: 0;
++}
++
++.rowNum {
++  padding-right: 8px;
++  font-size: 0.78rem;
++  text-align: right;
+   color: var(--muted);
+ }
+ 
+-.moves li {
+-  padding: 2px 0;
++.rowEmpty .rowNum {
++  opacity: 0.6;
+ }
+ 
+-.moves li:last-child {
+-  color: var(--text);
+-  font-weight: 600;
++.cellSlot {
++  display: flex;
++  min-width: 0;
+ }
+ 
+-.moves li:last-child .movesNum {
++.cell {
++  min-width: 0;
++  padding: 4px 8px;
++  overflow: hidden;
+   color: var(--text);
++  white-space: nowrap;
++  text-overflow: ellipsis;
++  border-radius: 6px;
++}
++
++.cellActive {
++  font-weight: 700;
++  background: var(--accent-soft);
++  box-shadow: inset 0 0 0 1px var(--accent);
++}
++
++.movesEmpty {
++  display: grid;
++  flex: 1;
++  place-items: center;
++  min-height: 180px;
++  margin: 0;
++  padding: 16px;
++  font-size: 0.875rem;
++  text-align: center;
++  color: var(--muted);
++  background: var(--surface-alt);
++  border: 1px dashed var(--border);
++  border-radius: 10px;
+ }
+ 
+ @media (max-width: 900px) {
+@@ -45,6 +107,20 @@
+ 
+   .moves {
+     flex: none;
+-    max-height: 220px;
++    max-height: 340px;
++  }
++
++  .row,
++  .rowEmpty {
++    flex: 0 0 32px;
++    max-height: none;
++  }
++
++  .rowEmpty:nth-child(n + 8) {
++    display: none;
++  }
++
++  .movesEmpty {
++    min-height: 140px;
+   }
+ }
+```
+
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён
+
+```diff
+@@ -53,32 +53,38 @@ export function RoomDetailPage() {
+         </p>
+       )}
+ 
+-      <div className="match-heading">
+-        <h1 className="page-title">{ru.room.title}</h1>
++      <div className={`match-heading ${styles.heading}`}>
++        <div className={styles.headingMain}>
++          <h1 className="page-title">{ru.room.title}</h1>
++          <p className={styles.headingMeta}>
++            <span>
++              {ru.room.time}:{' '}
++              <strong>
++                {room.timeControl
++                  ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
++                  : '—'}
++              </strong>
++            </span>
++            <span>
++              {ru.room.observers}: <strong>{room.observers.length}</strong>
++            </span>
++          </p>
++        </div>
+         <button
+           type="button"
+-          className="match-code match-code--copy"
++          className={`match-code match-code--copy ${styles.codeButton}`}
++          aria-label={copied ? ru.room.copied : ru.room.codeCopy}
+           onClick={() => {
+             void navigator.clipboard?.writeText(room.code);
+             setCopied(true);
+           }}
+         >
+-          <span>{room.code}</span>
+-          <span className="match-code__hint">{copied ? '✓' : '⧉'}</span>
+-        </button>
+-        <p className={styles.headingMeta}>
+-          <span>
+-            {ru.room.time}:{' '}
+-            <strong>
+-              {room.timeControl
+-                ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
+-                : '—'}
+-            </strong>
+-          </span>
+-          <span>
+-            {ru.room.observers}: <strong>{room.observers.length}</strong>
++          <span className={styles.codeLabel}>{ru.room.code}</span>
++          <span className={styles.codeValue}>{room.code}</span>
++          <span className={styles.codeState} aria-hidden="true">
++            {copied ? ru.room.copied : '⧉'}
+           </span>
+-        </p>
++        </button>
+       </div>
+ 
+       {room.gameId && game.state ? (
+```
+
+### `apps/client/src/pages/room-detail/ui/RoomDetailPage.module.css` — изменён
+
+```diff
+@@ -1,8 +1,24 @@
++.page {
++  max-width: 1080px;
++}
++
++.heading {
++  align-items: flex-end;
++  padding-bottom: 14px;
++  border-bottom: 1px solid var(--border);
++}
++
++.headingMain {
++  display: grid;
++  gap: 6px;
++  min-width: 0;
++}
++
+ .headingMeta {
+   display: flex;
+-  flex-basis: 100%;
+   flex-wrap: wrap;
+   gap: 4px 16px;
++  margin: 0;
+   font-size: 0.875rem;
+   color: var(--muted);
+   font-variant-numeric: tabular-nums;
+@@ -13,8 +29,57 @@
+   font-weight: 600;
+ }
+ 
++.codeButton {
++  display: grid;
++  grid-template-areas:
++    'label state'
++    'value state';
++  grid-template-columns: auto auto;
++  align-items: center;
++  gap: 0 12px;
++  padding: 8px 12px;
++  text-align: left;
++  border-radius: 12px;
++}
++
++.codeLabel {
++  grid-area: label;
++  font-family: inherit;
++  font-size: 0.68rem;
++  font-weight: 600;
++  line-height: 1.3;
++  letter-spacing: 0.06em;
++  text-transform: uppercase;
++  color: var(--muted);
++}
++
++.codeValue {
++  grid-area: value;
++  font-size: 1.15rem;
++  line-height: 1.25;
++  color: var(--accent);
++}
++
++.codeState {
++  grid-area: state;
++  min-width: 18px;
++  font-size: 0.82rem;
++  font-weight: 600;
++  line-height: 1.2;
++  text-align: right;
++  color: var(--primary);
++}
++
+ @media (max-width: 520px) {
+   .page {
+     padding: 16px 12px 32px;
+   }
++
++  .heading {
++    align-items: flex-start;
++  }
++
++  .codeButton {
++    padding: 7px 10px;
++  }
+ }
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -131,6 +131,8 @@ export const ru = {
+     create: 'Создать комнату',
+     joinByCode: 'Войти по коду',
+     code: 'Код комнаты',
++    codeCopy: 'Скопировать код комнаты',
++    copied: 'Скопировано',
+     color: 'Ваш цвет',
+     white: 'Белые',
+     black: 'Чёрные',
+@@ -164,6 +166,8 @@ export const ru = {
+     heldEmpty: 'Ожидающих действий нет',
+     lowTime: 'Мало времени',
+     check: 'Шах',
++    capturedPieces: 'Взятые фигуры',
++    materialAdvantage: 'Перевес в материале',
+     illegalMove: 'Этот ход недоступен',
+     premovePlanned: 'Ход запланирован',
+     premoveCancel: 'Отменить ход',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -133,6 +133,8 @@ export const en = {
+     create: 'Create a room',
+     joinByCode: 'Join by code',
+     code: 'Room code',
++    codeCopy: 'Copy room code',
++    copied: 'Copied',
+     color: 'Your color',
+     white: 'White',
+     black: 'Black',
+@@ -166,6 +168,8 @@ export const en = {
+     heldEmpty: 'Nothing pending',
+     lowTime: 'Low time',
+     check: 'Check',
++    capturedPieces: 'Captured pieces',
++    materialAdvantage: 'Material advantage',
+     illegalMove: 'That move is not available',
+     premovePlanned: 'Move planned',
+     premoveCancel: 'Cancel move',
+```
+
+### `apps/client/src/shared/ui/Piece.tsx` — изменён
+
+```diff
+@@ -1,64 +1,135 @@
+ import type { Color, PieceType } from '@chess/shared';
+ import type { ReactNode } from 'react';
+ 
++import styles from './Piece.module.css';
++
+ interface PieceProps {
+   type: PieceType;
+   color: Color;
+   className?: string;
++  mono?: boolean;
+ }
+ 
+-// Один силуэт на тип фигуры: все фигуры занимают одинаковую площадь и выравниваются по одной оптике.
+-const SHAPES: Record<PieceType, ReactNode> = {
++// Силуэты: набор Cburnett (Colin M. L. Burnett, CC BY-SA 3.0), встроены как SVG.
++const SHAPES: Record<Color, Record<PieceType, ReactNode>> = {
++  w: {
++
+   p: (
+     <>
+-      <circle cx="50" cy="24" r="13" />
+-      <path d="M50 38c-10 0-15 8-11 16l6 16H36c-5 0-8 4-8 8v8h44v-8c0-4-3-8-8-8H55l6-16c4-8-1-16-11-16z" />
++      <path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++    </>
++  ),
++  n: (
++    <>
++      <path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M9.5 25.5a.5.5 0 1 1-1 0 .5.5 0 1 1 1 0m5.433-9.75a.5 1.5 30 1 1-.866-.5.5 1.5 30 1 1 .866.5" fill="var(--piece-stroke)" stroke="var(--piece-stroke)" />
++    </>
++  ),
++  b: (
++    <>
++      <path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.35.49-2.32.47-3-.5 1.35-1.94 3-2 3-2z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M25 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" fill="none" stroke="var(--piece-stroke)" strokeLinejoin="miter" />
+     </>
+   ),
+   r: (
+     <>
+-      <path d="M20 16h14v12h12V16h12v12h12V16h14v24l-9 8v18H29V48l-9-8z" />
+-      <path d="M24 68h52v9H24z" />
++      <path d="M9 39h27v-3H9zm3-3v-4h21v4zm-1-22V9h4v2h5V9h5v2h5V9h4v5" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="m34 14-3 3H14l-3-3" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M31 17v12.5H14V17" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" strokeLinejoin="miter" />
++      <path d="m31 29.5 1.5 2.5h-20l1.5-2.5" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M11 14h23" fill="none" stroke="var(--piece-stroke)" strokeLinejoin="miter" />
++    </>
++  ),
++  q: (
++    <>
++      <path d="M8 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0m16.5-4.5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M41 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 8.5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M33 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="var(--piece-stroke)" />
++    </>
++  ),
++  k: (
++    <>
++      <path d="M22.5 11.63V6M20 8h5" fill="none" stroke="var(--piece-stroke)" strokeLinejoin="miter" />
++      <path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" strokeLinejoin="miter" />
++      <path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" fill="none" stroke="var(--piece-stroke)" />
++    </>
++  ),
++  },
++  b: {
++
++  p: (
++    <>
++      <path d="M22.5 9a4 4 0 0 0-3.22 6.38 6.48 6.48 0 0 0-.87 10.65c-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47a6.46 6.46 0 0 0-.87-10.65A4.01 4.01 0 0 0 22.5 9z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
+     </>
+   ),
+   n: (
+     <>
+-      <path d="M30 82h44v8H26v-8z" />
+-      <path d="M38 78c1-14 5-23 13-33l-7-11 8-5 5 9 12-12 8 7-8 16c8 9 11 18 10 29z" />
++      <path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.04-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-1-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-2 2.5-3c1 0 1 3 1 3" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M9.5 25.5a.5.5 0 1 1-1 0 .5.5 0 1 1 1 0m5.43-9.75a.5 1.5 30 1 1-.86-.5.5 1.5 30 1 1 .86.5" fill="var(--piece-detail)" stroke="var(--piece-detail)" />
++      <path d="m24.55 10.4-.45 1.45.5.15c3.15 1 5.65 2.49 7.9 6.75S35.75 29.06 35.25 39l-.05.5h2.25l.05-.5c.5-10.06-.88-16.85-3.25-21.34s-5.79-6.64-9.19-7.16z" fill="var(--piece-detail)" stroke="none" />
+     </>
+   ),
+   b: (
+     <>
+-      <path d="M50 9c9 9 14 17 14 25 0 7-4 13-9 17l11 21H34l11-21c-5-4-9-10-9-17 0-8 5-16 14-25z" />
+-      <path d="M28 74h44v8H28z" />
++      <path d="M9 36c3.4-1 10.1.4 13.5-2 3.4 2.4 10.1 1 13.5 2 0 0 1.6.5 3 2-.7 1-1.6 1-3 .5-3.4-1-10.1.5-13.5-1-3.4 1.5-10.1 0-13.5 1-1.4.5-2.3.5-3-.5 1.4-2 3-2 3-2z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M25 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" fill="none" stroke="var(--piece-detail)" strokeLinejoin="miter" />
++    </>
++  ),
++  r: (
++    <>
++      <path d="M9 39h27v-3H9zm3.5-7 1.5-2.5h17l1.5 2.5zm-.5 4v-4h21v4z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M14 29.5v-13h17v13z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" strokeLinejoin="miter" />
++      <path d="M14 16.5 11 14h23l-3 2.5zM11 14V9h4v2h5V9h5v2h5V9h4v5z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M12 35.5h21m-20-4h19m-18-2h17m-17-13h17M11 14h23" fill="none" stroke="var(--piece-detail)" strokeLinejoin="miter" strokeWidth="1" />
+     </>
+   ),
+   q: (
+     <>
+-      <path d="M16 32l10 12 10-18 14 22 14-22 10 18 10-12-7 28H23z" />
+-      <path d="M30 60h40l6 16H24z" />
+-      <path d="M18 80h64v8H18z" />
++      <circle cx="6" cy="12" r="2.75" fill="var(--piece-fill)" stroke="none" />
++      <circle cx="14" cy="9" r="2.75" fill="var(--piece-fill)" stroke="none" />
++      <circle cx="22.5" cy="8" r="2.75" fill="var(--piece-fill)" stroke="none" />
++      <circle cx="31" cy="9" r="2.75" fill="var(--piece-fill)" stroke="none" />
++      <circle cx="39" cy="12" r="2.75" fill="var(--piece-fill)" stroke="none" />
++      <path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M11 38.5a35 35 1 0 0 23 0" fill="none" stroke="var(--piece-stroke)" strokeLinecap="butt" />
++      <path d="M11 29a35 35 1 0 1 23 0m-21.5 2.5h20m-21 3a35 35 1 0 0 22 0m-23 3a35 35 1 0 0 24 0" fill="none" stroke="var(--piece-detail)" />
+     </>
+   ),
+   k: (
+     <>
+-      <path d="M46 8h8v10h11v8H55v9H45v-9H35v-8h11z" />
+-      <path d="M27 38h46l-5 18H32z" />
+-      <path d="M31 56h38l7 24H24z" />
+-      <path d="M18 82h64v8H18z" />
++      <path d="M22.5 11.6V6" fill="none" stroke="var(--piece-stroke)" strokeLinejoin="miter" />
++      <path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="var(--piece-fill)" stroke="var(--piece-stroke)" strokeLinecap="butt" strokeLinejoin="miter" />
++      <path d="M11.5 37a22.3 22.3 0 0 0 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10z" fill="var(--piece-fill)" stroke="var(--piece-stroke)" />
++      <path d="M20 8h5" fill="none" stroke="var(--piece-stroke)" strokeLinejoin="miter" />
++      <path d="M32 29.5s8.5-4 6-9.7C34.1 14 25 18 22.5 24.6v2.1-2.1C20 18 9.9 14 7 19.9c-2.5 5.6 4.8 9 4.8 9" fill="none" stroke="var(--piece-detail)" />
++      <path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" fill="none" stroke="var(--piece-detail)" />
+     </>
+   ),
++  },
+ };
+ 
+-export function Piece({ type, color, className = '' }: PieceProps) {
++export function Piece({ type, color, className, mono = false }: PieceProps) {
+   return (
+     <svg
+-      className={`piece piece--${color} ${className}`.trim()}
+-      viewBox="0 0 100 100"
++      className={[styles.piece, color === 'w' ? styles.white : styles.black, mono ? styles.mono : '', className]
++        .filter(Boolean)
++        .join(' ')}
++      viewBox="0 0 45 45"
+       aria-hidden="true"
+       focusable="false"
+     >
+-      {SHAPES[type]}
++      <g fillRule="evenodd" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5">
++        {SHAPES[color][type]}
++      </g>
+     </svg>
+   );
+ }
+```
+
+### `apps/client/src/shared/ui/Piece.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,27 @@
++.piece {
++  display: block;
++  width: 100%;
++  height: 100%;
++  overflow: visible;
++}
++
++.white {
++  --piece-fill: #f8f4e8;
++  --piece-stroke: #2f271c;
++  --piece-detail: #2f271c;
++  filter: drop-shadow(0 1px 1px rgba(30, 24, 16, 0.28));
++}
++
++.black {
++  --piece-fill: #22261f;
++  --piece-stroke: #10130d;
++  --piece-detail: #d9d1bd;
++  filter: drop-shadow(0 1px 1px rgba(15, 12, 8, 0.25));
++}
++
++.mono {
++  --piece-fill: currentColor;
++  --piece-stroke: currentColor;
++  --piece-detail: transparent;
++  filter: none;
++}
+```
+
+### `apps/client/src/index.css` — изменён
+
+```diff
+@@ -115,10 +115,34 @@ select {
+ }
+ 
+ .brand {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
+   font-weight: 700;
+-  font-size: 1rem;
+-  letter-spacing: 0.01em;
+-  color: var(--brand);
++  font-size: 1.02rem;
++  letter-spacing: -0.01em;
++  color: var(--text);
++  white-space: nowrap;
++  text-decoration: none;
++}
++
++.brand::before {
++  content: '♞';
++  display: grid;
++  place-items: center;
++  flex: none;
++  width: 28px;
++  height: 28px;
++  font-size: 1.15rem;
++  line-height: 1;
++  color: var(--primary);
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 8px;
++}
++
++.brand:hover {
++  text-decoration: none;
+ }
+ 
+ .public-layout {
+@@ -507,7 +531,8 @@ select {
+   justify-content: space-between;
+   align-items: center;
+   gap: 16px;
+-  padding: 16px 24px;
++  min-height: 64px;
++  padding: 0 24px;
+   background: var(--surface);
+   border-bottom: 1px solid var(--border);
+ }
+@@ -515,54 +540,68 @@ select {
+ .header__side {
+   display: flex;
+   align-items: center;
+-  gap: 12px;
++  gap: 6px;
+ }
+ 
+ .header__user {
+   max-width: 180px;
+   min-height: 44px;
+-  padding: 6px 10px;
++  padding: 6px 12px;
+   overflow: hidden;
++  font: inherit;
++  font-size: 0.9rem;
++  color: var(--text);
+   text-overflow: ellipsis;
+   white-space: nowrap;
+-  font: inherit;
+-  color: var(--muted);
+   background: transparent;
+-  border: 0;
+-  border-radius: 8px;
++  border: 1px solid var(--border);
++  border-radius: 999px;
+   cursor: pointer;
+ }
+ 
+ .header__user:hover {
+-  color: var(--text);
+   background: var(--surface-alt);
+ }
+ 
+ .header__nav {
+   display: flex;
+-  gap: 4px;
++  gap: 2px;
+   margin-left: auto;
+ }
+ 
+ .header__link {
+-  padding: 8px 10px;
+-  border-radius: 8px;
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  min-height: 44px;
++  padding: 0 12px;
++  font-size: 0.92rem;
++  font-weight: 500;
+   color: var(--muted);
+-  font-size: 0.9rem;
+   text-decoration: none;
++  border-radius: 8px;
++}
++
++.header__link:hover {
++  color: var(--text);
++  text-decoration: none;
++  background: var(--surface-alt);
+ }
+ 
+-.header__link:hover,
+ .header__link--active {
++  font-weight: 600;
+   color: var(--text);
++  background: var(--surface-alt);
+ }
+ 
+ .header__link--active::after {
+   content: '';
+-  display: block;
++  position: absolute;
++  right: 12px;
++  bottom: 4px;
++  left: 12px;
+   height: 2px;
+-  margin-top: 4px;
+-  background: var(--accent);
++  background: var(--primary);
+   border-radius: 2px;
+ }
+ 
+@@ -612,6 +651,12 @@ select {
+   position: relative;
+ }
+ 
++@media (min-width: 901px) {
++  .burger {
++    display: none;
++  }
++}
++
+ .burger__button {
+   display: grid;
+   gap: 4px;
+@@ -678,6 +723,11 @@ select {
+   cursor: pointer;
+ }
+ 
++.theme-toggle:hover {
++  background: var(--surface-alt);
++  border-color: var(--muted);
++}
++
+ .page {
+   display: grid;
+   gap: 16px;
+@@ -1162,11 +1212,9 @@ select {
+   grid-template-rows: repeat(8, minmax(0, 1fr));
+   grid-auto-rows: minmax(0, 1fr);
+   container-type: inline-size;
+-  border: 12px solid var(--wood);
++  border: 8px solid var(--wood);
+   border-radius: 6px;
+-  box-shadow:
+-    inset 0 0 0 2px var(--wood-dark),
+-    0 10px 22px rgba(52, 41, 23, 0.14);
++  box-shadow: inset 0 0 0 1px var(--wood-dark);
+   overflow: hidden;
+ }
+ 
+@@ -1177,9 +1225,9 @@ select {
+ 
+ .board-arrows {
+   position: absolute;
+-  inset: 12px;
+-  width: calc(100% - 24px);
+-  height: calc(100% - 24px);
++  inset: 8px;
++  width: calc(100% - 16px);
++  height: calc(100% - 16px);
+   overflow: visible;
+   pointer-events: none;
+ }
+@@ -1215,17 +1263,19 @@ select {
+   content: '';
+   position: absolute;
+   inset: 0;
++  z-index: 0;
+   pointer-events: none;
+ }
+ 
+ .square--last::before {
+   background: var(--accent);
+-  opacity: 0.18;
++  opacity: 0.24;
+ }
+ 
+ .square--check::before {
+   background: var(--danger);
+-  opacity: 0.34;
++  box-shadow: inset 0 0 0 4px rgba(0, 0, 0, 0.38);
++  opacity: 0.9;
+ }
+ 
+ .square--selected {
+@@ -1240,6 +1290,7 @@ select {
+   content: '×';
+   position: absolute;
+   inset: 0;
++  z-index: 2;
+   display: grid;
+   place-items: center;
+   color: var(--danger);
+@@ -1250,14 +1301,54 @@ select {
+ 
+ .square--target::after {
+   content: '';
+-  width: 22%;
++  z-index: 2;
++  width: 30%;
+   aspect-ratio: 1;
+   border-radius: 50%;
+   background: var(--accent);
+-  opacity: 0.8;
++  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
++  opacity: 0.92;
+   pointer-events: none;
+ }
+ 
++.square--capture::after {
++  width: 84%;
++  background: transparent;
++  border: 4px solid var(--accent);
++  box-shadow:
++    0 0 0 1px rgba(0, 0, 0, 0.3),
++    inset 0 0 0 1px rgba(0, 0, 0, 0.25);
++  opacity: 0.95;
++}
++
++.square__coord {
++  position: absolute;
++  z-index: 3;
++  font-size: clamp(9px, 1.9cqw, 12px);
++  font-weight: 700;
++  line-height: 1;
++  pointer-events: none;
++  user-select: none;
++}
++
++.square__coord--rank {
++  top: 4%;
++  left: 5%;
++}
++
++.square__coord--file {
++  right: 6%;
++  bottom: 4%;
++}
++
++.square--light .square__coord {
++  color: var(--board-dark);
++}
++
++.square--dark .square__coord {
++  color: var(--board-light);
++}
++
+ .square--premove,
+ .square--arrow-from {
+   outline: 3px dashed var(--accent);
+@@ -1265,6 +1356,8 @@ select {
+ }
+ 
+ .piece-holder {
++  position: relative;
++  z-index: 1;
+   display: grid;
+   place-items: center;
+   width: 88%;
+@@ -1272,32 +1365,6 @@ select {
+   user-select: none;
+ }
+ 
+-.piece {
+-  display: block;
+-  width: 100%;
+-  height: 100%;
+-  overflow: visible;
+-}
+-
+-.piece path,
+-.piece circle {
+-  fill: currentColor;
+-  stroke: var(--piece-stroke);
+-  stroke-width: 2.5;
+-  stroke-linejoin: round;
+-}
+-
+-.piece--w {
+-  color: #f7f2e6;
+-  --piece-stroke: #5b4931;
+-  filter: drop-shadow(0 1px 1px rgba(36, 28, 18, 0.35));
+-}
+-
+-.piece--b {
+-  color: #22271f;
+-  --piece-stroke: #e8dfc6;
+-}
+-
+ 
+ 
+ 
+@@ -1460,12 +1527,6 @@ select {
+ 
+ 
+ 
+-.piece {
+-  width: 34px;
+-  height: 34px;
+-}
+-
+-
+ .room-actions {
+   display: grid;
+   gap: 12px;
+@@ -2070,15 +2131,36 @@ select {
+   align-items: center;
+   gap: 6px;
+   min-height: 44px;
++  padding: 0 10px;
+   font-weight: 600;
+   color: var(--text);
+   text-decoration: none;
++  border: 1px solid var(--border);
++  border-radius: 999px;
++}
++
++.notification-bell:hover {
++  background: var(--surface-alt);
++  text-decoration: none;
+ }
+ 
+ .notification-bell__icon {
+   flex: none;
+-  width: 20px;
+-  height: 20px;
++  width: 18px;
++  height: 18px;
++}
++
++.notification-bell__label {
++  display: none;
++}
++
++.notification-bell .badge {
++  padding: 0 5px;
++  font-size: 0.72rem;
++  line-height: 1.5;
++  color: var(--surface);
++  background: var(--accent);
++  border-color: var(--accent);
+ }
+ 
+ @media (max-width: 900px) {
+@@ -2360,8 +2442,8 @@ select {
+ 
+ /* Stage 1: Layout & Auth Minimalist Overrides */
+ .header {
+-  min-height: 56px;
+-  padding: 0 20px;
++  min-height: 64px;
++  padding: 0 24px;
+   background: var(--surface);
+   border-bottom: 1px solid var(--border);
+   box-shadow: none;
+@@ -2370,7 +2452,7 @@ select {
+ .header__left {
+   display: flex;
+   align-items: center;
+-  gap: 24px;
++  gap: 20px;
+   min-width: 0;
+ }
+ 
+@@ -2601,3 +2683,35 @@ select {
+   padding: 10px 12px;
+   border-bottom: 1px solid var(--border);
+ }
++
++@media (max-width: 520px) {
++  .header {
++    gap: 4px;
++    padding: 0 12px;
++  }
++
++  .header__left {
++    gap: 6px;
++  }
++
++  .header__side {
++    gap: 4px;
++  }
++
++  .brand {
++    gap: 6px;
++    font-size: 0.95rem;
++  }
++
++  .brand::before {
++    width: 26px;
++    height: 26px;
++    font-size: 1rem;
++  }
++}
++
++@media (max-width: 420px) {
++  .notification-bell {
++    display: none;
++  }
++}
+```
+
+### `apps/client/index.html` — изменён
+
+```diff
+@@ -4,6 +4,10 @@
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+     <title>Chess Platform</title>
++    <link
++      rel="icon"
++      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23201e1a'/%3E%3Ctext x='32' y='49' text-anchor='middle' font-size='44' fill='%233fa36c'%3E%E2%99%9E%3C/text%3E%3C/svg%3E"
++    />
+   </head>
+   <body>
+     <div id="root"></div>
+```
+
+### `DESIGN.md` — изменён
+
+```diff
+@@ -134,7 +134,7 @@ components:
+ 
+ ## Typography
+ 
+-Один Inter с системным fallback. Иерархия строится размером, весом и межстрочным интервалом, а не сменой гарнитуры. Для фигур — системные шахматные глифы.
++Один Inter с системным fallback. Иерархия строится размером, весом и межстрочным интервалом, а не сменой гарнитуры. Для фигур — набор SVG-силуэтов Cburnett.
+ 
+ ### Hierarchy
+ 
+```
 ## 2026-12-20 — Редизайн экрана живой партии «стол + бланк»
 
 Экран комнаты с партией пересобран без вложенной карточки: доска вписывается в высоту вьюпорта, справа один «бланк» с ходами и действиями, часы стали плашками игроков, добавлены контроль времени/наблюдатели/роль соперника, исправлены мобильная шапка, контраст и mock-ходы.

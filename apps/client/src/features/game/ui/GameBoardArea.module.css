@@ -1,33 +1,30 @@
 .boardColumn {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  width: min(100%, 600px, max(320px, calc(100vh - 372px)));
+  gap: 8px;
+  width: min(100%, 634px, max(320px, calc(100vh - 390px)));
   min-width: 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.boardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.boardHeader > button {
+  flex: none;
 }
 
 .boardStage {
   position: relative;
   width: 100%;
-}
-
-.boardClock {
-  width: 100%;
-}
-
-.bottomRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.bottomRow > :first-child {
-  flex: 1;
-  min-width: 0;
-}
-
-.bottomRow > button {
-  flex: none;
 }
 
 .promotionOverlay {
@@ -48,16 +45,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
   margin: 0;
-  padding: 7px 12px;
-  font-size: 0.875rem;
+  padding: 6px 12px;
+  font-size: 0.85rem;
   font-weight: 600;
   color: var(--text);
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 999px;
-  width: fit-content;
-  max-width: 100%;
 }
 
 .gameStatusDot {
@@ -81,14 +79,35 @@
   background: var(--primary);
 }
 
+.gameStatusCheckTone {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+
+.gameStatusCheckTone .gameStatusDot {
+  background: var(--danger);
+}
+
 .gameStatusCheck {
-  color: var(--danger);
-  font-variant-numeric: tabular-nums;
+  padding: 1px 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--surface);
+  background: var(--danger);
+  border-radius: 999px;
 }
 
 .promotion {
   display: grid;
   gap: 8px;
+}
+
+.promotionLabel {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
 }
 
 .promotionChoices {
@@ -109,7 +128,12 @@
   cursor: pointer;
 }
 
-.promotionPiece :global(.piece) {
+.promotionPiece:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.promotionPiece svg {
   width: 34px;
   height: 34px;
 }
@@ -117,4 +141,14 @@
 .promotionName {
   font-size: 0.72rem;
   color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .boardColumn {
+    padding: 10px;
+  }
+
+  .boardHeader {
+    min-height: 40px;
+  }
 }

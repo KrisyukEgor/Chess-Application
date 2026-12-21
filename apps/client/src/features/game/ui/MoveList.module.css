@@ -2,16 +2,33 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-height: 0;
 }
 
-.moves {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.title {
   margin: 0;
-  padding: 12px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.moves {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
   list-style: none;
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
@@ -20,22 +37,67 @@
   border-radius: 10px;
 }
 
-.movesNum {
-  margin-right: 6px;
+.row,
+.rowEmpty {
+  display: grid;
+  flex: 1 0 30px;
+  grid-template-columns: 32px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  max-height: 40px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.row:last-child,
+.rowEmpty:last-child {
+  border-bottom: 0;
+}
+
+.rowNum {
+  padding-right: 8px;
+  font-size: 0.78rem;
+  text-align: right;
   color: var(--muted);
 }
 
-.moves li {
-  padding: 2px 0;
+.rowEmpty .rowNum {
+  opacity: 0.6;
 }
 
-.moves li:last-child {
-  color: var(--text);
-  font-weight: 600;
+.cellSlot {
+  display: flex;
+  min-width: 0;
 }
 
-.moves li:last-child .movesNum {
+.cell {
+  min-width: 0;
+  padding: 4px 8px;
+  overflow: hidden;
   color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 6px;
+}
+
+.cellActive {
+  font-weight: 700;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.movesEmpty {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 180px;
+  margin: 0;
+  padding: 16px;
+  font-size: 0.875rem;
+  text-align: center;
+  color: var(--muted);
+  background: var(--surface-alt);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
 }
 
 @media (max-width: 900px) {
@@ -45,6 +107,20 @@
 
   .moves {
     flex: none;
-    max-height: 220px;
+    max-height: 340px;
+  }
+
+  .row,
+  .rowEmpty {
+    flex: 0 0 32px;
+    max-height: none;
+  }
+
+  .rowEmpty:nth-child(n + 8) {
+    display: none;
+  }
+
+  .movesEmpty {
+    min-height: 140px;
   }
 }

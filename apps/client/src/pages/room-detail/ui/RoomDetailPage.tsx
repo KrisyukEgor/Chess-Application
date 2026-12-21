@@ -53,32 +53,38 @@ export function RoomDetailPage() {
         </p>
       )}
 
-      <div className="match-heading">
-        <h1 className="page-title">{ru.room.title}</h1>
+      <div className={`match-heading ${styles.heading}`}>
+        <div className={styles.headingMain}>
+          <h1 className="page-title">{ru.room.title}</h1>
+          <p className={styles.headingMeta}>
+            <span>
+              {ru.room.time}:{' '}
+              <strong>
+                {room.timeControl
+                  ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
+                  : '—'}
+              </strong>
+            </span>
+            <span>
+              {ru.room.observers}: <strong>{room.observers.length}</strong>
+            </span>
+          </p>
+        </div>
         <button
           type="button"
-          className="match-code match-code--copy"
+          className={`match-code match-code--copy ${styles.codeButton}`}
+          aria-label={copied ? ru.room.copied : ru.room.codeCopy}
           onClick={() => {
             void navigator.clipboard?.writeText(room.code);
             setCopied(true);
           }}
         >
-          <span>{room.code}</span>
-          <span className="match-code__hint">{copied ? '✓' : '⧉'}</span>
+          <span className={styles.codeLabel}>{ru.room.code}</span>
+          <span className={styles.codeValue}>{room.code}</span>
+          <span className={styles.codeState} aria-hidden="true">
+            {copied ? ru.room.copied : '⧉'}
+          </span>
         </button>
-        <p className={styles.headingMeta}>
-          <span>
-            {ru.room.time}:{' '}
-            <strong>
-              {room.timeControl
-                ? `${room.timeControl.minutes} + ${room.timeControl.incrementSeconds}`
-                : '—'}
-            </strong>
-          </span>
-          <span>
-            {ru.room.observers}: <strong>{room.observers.length}</strong>
-          </span>
-        </p>
       </div>
 
       {room.gameId && game.state ? (

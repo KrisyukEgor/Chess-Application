@@ -1,6 +1,12 @@
 import type { Color, GameStateDto, Square } from '@chess/shared';
 
-import { kingSquare, type Premove, type PromotionPiece } from '@/entities/game';
+import {
+  capturedPieces,
+  kingSquare,
+  materialBalance,
+  type Premove,
+  type PromotionPiece,
+} from '@/entities/game';
 import type { Promotion } from '@/features/game/model/use-game-board';
 import { ru } from '@/shared/i18n';
 import { Piece } from '@/shared/ui';
@@ -10,11 +16,6 @@ import { Clock } from './Clock';
 import styles from './GameBoardArea.module.css';
 
 const PROMOTIONS: PromotionPiece[] = ['q', 'r', 'b', 'n'];
-const STATUS_TONE_CLASS = {
-  active: styles.gameStatusActive,
-  done: styles.gameStatusDone,
-  idle: '',
-} as const;
 
 interface GameBoardAreaProps {
   state: GameStateDto;
@@ -55,12 +56,9 @@ export function GameBoardArea({
 }: GameBoardAreaProps) {
   const topColor: Color = myColor === 'b' ? 'w' : 'b';
   const bottomColor: Color = topColor === 'w' ? 'b' : 'w';
-  const effectiveStatusTone =
-    state.status === 'finished'
-      ? 'done'
-      : state.status === 'in_progress' && myColor !== null && myColor === state.turn
-        ? 'active'
-        : 'idle';
+  const inProgress = state.status === 'in_progress';
+  const checking = state.isCheck && inProgress;
+  const activeTurn = inProgress && connected && myColor === state.turn && !heldNeedsAction;
 
   const statusText = () => {
     if (!connected) return ru.game.connecting;
@@ -71,32 +69,47 @@ export function GameBoardArea({
     return ru.game.statusOpponentTurn;
   };
 
-  const checkSquare =
-    state.isCheck && state.status === 'in_progress'
-      ? kingSquare(state.fen, state.turn)
-      : null;
+  const checkSquare = checking ? kingSquare(state.fen, state.turn) : null;
   const lastMove = state.moves.at(-1);
+  const captured = capturedPieces(state.moves);
+  const balance = materialBalance(state.fen);
+  const advantageFor = (color: Color) => Math.max(0, balance * (color === 'w' ? 1 : -1));
+
+  const statusClass = [
+    styles.gameStatus,
+    checking ? styles.gameStatusCheckTone : activeTurn ? styles.gameStatusActive : '',
+    state.status === 'finished' ? styles.gameStatusDone : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div className={styles.boardColumn}>
-      <p className={`${styles.gameStatus} ${STATUS_TONE_CLASS[effectiveStatusTone]}`} role="status">
-        <span className={styles.gameStatusDot} aria-hidden="true" />
-        {statusText()}
-        {state.isCheck && state.status === 'in_progress' && (
-          <span className={styles.gameStatusCheck}>{ru.game.check}</span>
-        )}
-      </p>
-
-      <div className={styles.boardClock}>
-        <Clock
-          state={state}
-          color={topColor}
-          myColor={myColor}
-          connected={connected}
-          heldNeedsAction={heldNeedsAction}
-          getRttMs={getRttMs}
-        />
+      <div className={styles.boardHeader}>
+        <p className={statusClass} role="status">
+          <span className={styles.gameStatusDot} aria-hidden="true" />
+          {statusText()}
+          {checking && <span className={styles.gameStatusCheck}>{ru.game.check}</span>}
+        </p>
+        <button
+          className="button button--ghost button--small"
+          type="button"
+          onClick={onToggleFlip}
+        >
+          {ru.game.flip}
+        </button>
       </div>
+
+      <Clock
+        state={state}
+        color={topColor}
+        myColor={myColor}
+        connected={connected}
+        heldNeedsAction={heldNeedsAction}
+        getRttMs={getRttMs}
+        captured={captured[topColor]}
+        advantage={advantageFor(topColor)}
+      />
 
       <div className={styles.boardStage}>
         <Board
@@ -120,7 +133,7 @@ export function GameBoardArea({
             role="group"
             aria-label={ru.game.promotion}
           >
-            <p className="field__label">{ru.game.promotion}</p>
+            <p className={styles.promotionLabel}>{ru.game.promotion}</p>
             <div className={styles.promotionChoices}>
               {PROMOTIONS.map((piece) => (
                 <button
@@ -138,23 +151,16 @@ export function GameBoardArea({
         )}
       </div>
 
-      <div className={`${styles.boardClock} ${styles.bottomRow}`}>
-        <Clock
-          state={state}
-          color={bottomColor}
-          myColor={myColor}
-          connected={connected}
-          heldNeedsAction={heldNeedsAction}
-          getRttMs={getRttMs}
-        />
-        <button
-          className="button button--ghost button--small"
-          type="button"
-          onClick={onToggleFlip}
-        >
-          {ru.game.flip}
-        </button>
-      </div>
+      <Clock
+        state={state}
+        color={bottomColor}
+        myColor={myColor}
+        connected={connected}
+        heldNeedsAction={heldNeedsAction}
+        getRttMs={getRttMs}
+        captured={captured[bottomColor]}
+        advantage={advantageFor(bottomColor)}
+      />
     </div>
   );
 }

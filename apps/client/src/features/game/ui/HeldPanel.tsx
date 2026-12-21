@@ -172,11 +172,10 @@ export function HeldPanel({
     state.status !== 'finished' &&
     !illegal;
 
+  if (empty) return null;
+
   return (
-    <div
-      className={`${styles.heldSlot}${empty ? ` ${styles.heldSlotIdle}` : ''} ${HELD_TONE_CLASS[heldTone]}`}
-      aria-live="polite"
-    >
+    <div className={`${styles.heldSlot} ${HELD_TONE_CLASS[heldTone]}`} aria-live="polite">
       {body()}
     </div>
   );

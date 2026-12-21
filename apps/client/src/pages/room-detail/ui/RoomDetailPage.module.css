@@ -1,8 +1,24 @@
+.page {
+  max-width: 1080px;
+}
+
+.heading {
+  align-items: flex-end;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.headingMain {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
 .headingMeta {
   display: flex;
-  flex-basis: 100%;
   flex-wrap: wrap;
   gap: 4px 16px;
+  margin: 0;
   font-size: 0.875rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -13,8 +29,57 @@
   font-weight: 600;
 }
 
+.codeButton {
+  display: grid;
+  grid-template-areas:
+    'label state'
+    'value state';
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 0 12px;
+  padding: 8px 12px;
+  text-align: left;
+  border-radius: 12px;
+}
+
+.codeLabel {
+  grid-area: label;
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.codeValue {
+  grid-area: value;
+  font-size: 1.15rem;
+  line-height: 1.25;
+  color: var(--accent);
+}
+
+.codeState {
+  grid-area: state;
+  min-width: 18px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: right;
+  color: var(--primary);
+}
+
 @media (max-width: 520px) {
   .page {
     padding: 16px 12px 32px;
+  }
+
+  .heading {
+    align-items: flex-start;
+  }
+
+  .codeButton {
+    padding: 7px 10px;
   }
 }
