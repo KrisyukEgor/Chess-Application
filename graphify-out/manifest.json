@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1797840130.5208583,
-    "seen": 1797840705.6875546,
-    "ast_hash": "f6784d823860678a94f15e8bdf56e463",
+    "mtime": 1797843573.79754,
+    "seen": 1797921581.4911711,
+    "ast_hash": "8a43e39358ca4d08453aeca7a3f904ea",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1797840130.5208583,
-    "seen": 1797840705.687557,
-    "ast_hash": "032b9fb2fe7ef8dc94f57089955af0c2",
+    "mtime": 1797843573.79754,
+    "seen": 1797921581.491174,
+    "ast_hash": "6013237b784d2e780e1f475719de39ec",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -1404,9 +1404,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1797841649.6260407,
-    "seen": 1797841792.5576446,
-    "ast_hash": "41f1e11dc1c9c5688bd2bcb6289b3bbd",
+    "mtime": 1797921600.420597,
+    "seen": 1797921617.0216615,
+    "ast_hash": "aa8d919458fa712562c391d028394e98",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -2184,9 +2184,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/entities/admin/api/admin.ts": {
-    "mtime": 1796812806.3385684,
-    "seen": 1796813361.7063456,
-    "ast_hash": "966edb1eaf40f371f06edf722a552081",
+    "mtime": 1797843513.576807,
+    "seen": 1797921581.4907515,
+    "ast_hash": "3fce1b4b4e70e6048097cec04de94773",
     "semantic_hash": ""
   },
   "apps/client/src/entities/admin/index.ts": {
@@ -2298,15 +2298,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/admin/model/use-admin.ts": {
-    "mtime": 1796813251.0781167,
-    "seen": 1796813361.7064686,
-    "ast_hash": "ab95188725c8d9bbef17707c26010698",
+    "mtime": 1797843513.5774562,
+    "seen": 1797921581.4908614,
+    "ast_hash": "a2e2d982acee36aa3c16e91eba79c315",
     "semantic_hash": ""
   },
   "apps/client/src/features/admin/ui/AdminPanel.tsx": {
-    "mtime": 1796813621.2139504,
-    "seen": 1796813781.20159,
-    "ast_hash": "d35c6b4deaa41a2a3abcbf662a5abbc5",
+    "mtime": 1797921467.6878097,
+    "seen": 1797921581.4908652,
+    "ast_hash": "1754cdd1658975850a0c02cb73945e6f",
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/index.ts": {
@@ -2406,9 +2406,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/admin/ui/AdminPage.tsx": {
-    "mtime": 1796655060.8760893,
-    "seen": 1796655802.3811922,
-    "ast_hash": "24bad4367efe99d069e6bcb10062a9c0",
+    "mtime": 1797843549.7270298,
+    "seen": 1797921581.491081,
+    "ast_hash": "efba2e6f3e88b01ea54ea1e121eb94f6",
     "semantic_hash": ""
   },
   "apps/client/src/pages/friends/index.ts": {
@@ -3336,9 +3336,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/api/mock.ts": {
-    "mtime": 1797840581.771037,
-    "seen": 1797840705.6875489,
-    "ast_hash": "da8330ff03e101c6beb9e8fb68154cfb",
+    "mtime": 1797843584.655279,
+    "seen": 1797921581.4911628,
+    "ast_hash": "5272250abdb248405fe982cf47870d0a",
     "semantic_hash": ""
   },
   "ADMIN_DESIGN_PLAN.md": {
@@ -3420,9 +3420,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/entities/admin/model/query-keys.ts": {
-    "mtime": 1796813277.755353,
-    "seen": 1796813361.7063544,
-    "ast_hash": "18a7cbf5b8332096fdc587510ce83048",
+    "mtime": 1797843513.576807,
+    "seen": 1797921581.4907594,
+    "ast_hash": "c6ec4614b50454ade2f4129015c61988",
     "semantic_hash": ""
   },
   "apps/client/src/entities/friend/model/query-keys.ts": {
@@ -3468,39 +3468,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/admin/model/use-admin-period.ts": {
-    "mtime": 1796813549.3005004,
-    "seen": 1796813781.2015743,
-    "ast_hash": "9e82760d23a58ff100f248d18dfb8a41",
-    "semantic_hash": ""
-  },
-  "apps/client/src/features/admin/ui/AdminAuditTab.tsx": {
-    "mtime": 1796813931.431342,
-    "seen": 1796884965.8643174,
-    "ast_hash": "232677a74e3dca96edf915252c927c1e",
-    "semantic_hash": ""
-  },
-  "apps/client/src/features/admin/ui/AdminKpiRow.tsx": {
-    "mtime": 1796813925.383042,
-    "seen": 1796884965.864323,
-    "ast_hash": "bca40e880394a757496bf9cf44cfb6f4",
-    "semantic_hash": ""
-  },
-  "apps/client/src/features/admin/ui/AdminSettingsCard.tsx": {
-    "mtime": 1796813934.14618,
-    "seen": 1796884965.86433,
-    "ast_hash": "1eee95ad6f4813bf10627354cb910a7f",
-    "semantic_hash": ""
-  },
-  "apps/client/src/features/admin/ui/AdminStates.tsx": {
-    "mtime": 1796813922.1377988,
-    "seen": 1796884965.8643334,
-    "ast_hash": "1c4b24d3c111ceb20568b13b3db07d6b",
-    "semantic_hash": ""
-  },
-  "apps/client/src/features/admin/ui/AdminUsersTab.tsx": {
-    "mtime": 1796885280.6188405,
-    "seen": 1796885536.3345268,
-    "ast_hash": "b5dabf5c9e9bffd99f16c013bdcce781",
+    "mtime": 1797843513.5774562,
+    "seen": 1797921581.4908574,
+    "ast_hash": "cbcf3e1486b49fcb5b2f3ebff1e751f7",
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/ui/FriendRequestsList.tsx": {
@@ -3575,18 +3545,6 @@
     "ast_hash": "7ba77e52a94f759796033f270e592300",
     "semantic_hash": ""
   },
-  "apps/client/src/features/admin/ui/ConfirmBanner.tsx": {
-    "mtime": 1796885254.5624175,
-    "seen": 1796885536.3345318,
-    "ast_hash": "71523eed33e07772b6aa7820d09fafba",
-    "semantic_hash": ""
-  },
-  "apps/client/src/features/admin/ui/UsersTable.tsx": {
-    "mtime": 1796885348.7523031,
-    "seen": 1796885536.3345356,
-    "ast_hash": "e1a6064ebb4afb19b42ad8026d27f19f",
-    "semantic_hash": ""
-  },
   "apps/client/src/features/history/ui/AppliedFilters.tsx": {
     "mtime": 1796885377.5986342,
     "seen": 1796885536.334597,
@@ -3633,6 +3591,90 @@
     "mtime": 1797841604.9740903,
     "seen": 1797841792.5576518,
     "ast_hash": "3ba5103cb45c835fa90e9336c8eb11e8",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/model/labels.ts": {
+    "mtime": 1797843518.9127693,
+    "seen": 1797921581.4908495,
+    "ast_hash": "7f7c2fcd5083565c6370969e3e54576c",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/model/types.ts": {
+    "mtime": 1797843518.9096923,
+    "seen": 1797921581.4908538,
+    "ast_hash": "045c8040f136fbfe00a7bc596c829290",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/audit/AdminAuditTab.tsx": {
+    "mtime": 1797921467.6878097,
+    "seen": 1797921581.490869,
+    "ast_hash": "7ff8844e6e2691a67654b1e2dca99f14",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/audit/index.ts": {
+    "mtime": 1797843549.7157104,
+    "seen": 1797921581.4908733,
+    "ast_hash": "fd9f697f4850de989f1274bff5b78867",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/settings/AdminSettingsCard.tsx": {
+    "mtime": 1797921467.6948094,
+    "seen": 1797921581.490877,
+    "ast_hash": "e6e3fa58759e02599666eb8e2efc739a",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/settings/index.ts": {
+    "mtime": 1797843549.7234535,
+    "seen": 1797921581.4908803,
+    "ast_hash": "52c6aa5e6a5c41aa884a6b23b6251e71",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/shared/AdminStates.tsx": {
+    "mtime": 1797843597.9249644,
+    "seen": 1797921581.4908838,
+    "ast_hash": "377a2adc5cab32a0b7e3f88849bd37a2",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/shared/index.ts": {
+    "mtime": 1797843518.9116924,
+    "seen": 1797921581.4908872,
+    "ast_hash": "b0f2a9591c27107153d062a04a8c1fd3",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/summary/AdminSummary.tsx": {
+    "mtime": 1797843597.9249644,
+    "seen": 1797921581.49089,
+    "ast_hash": "93f6afd408b41d5bbf7eb061a55dc5bd",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/summary/index.ts": {
+    "mtime": 1797843535.5233352,
+    "seen": 1797921581.4908938,
+    "ast_hash": "53601637c0167c217ea36485f9e7372a",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/users/AdminUsersTab.tsx": {
+    "mtime": 1797843597.9249644,
+    "seen": 1797921581.4908972,
+    "ast_hash": "c47a4a7762a28062b2f83437d8edc00c",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/users/ConfirmBanner.tsx": {
+    "mtime": 1797921460.5482895,
+    "seen": 1797921581.4909005,
+    "ast_hash": "13bf0c883c13a72db0abad4c02fa57ad",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/users/UsersTable.tsx": {
+    "mtime": 1797921467.6948094,
+    "seen": 1797921581.4909039,
+    "ast_hash": "e8a0e5f8908788f21067a4005d8bb880",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/admin/ui/users/index.ts": {
+    "mtime": 1797843535.5314133,
+    "seen": 1797921581.4909072,
+    "ast_hash": "ba09732fa6054358c993f331a6e60f97",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

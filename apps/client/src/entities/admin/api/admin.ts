@@ -50,6 +50,8 @@ export function forceLogout(id: string, reason: string): Promise<void> {
   });
 }
 
+export const AUDIT_PAGE_SIZE = 20;
+
 export function getAudit(page = 1, signal?: AbortSignal): Promise<AuditLogDto[]> {
   return apiRequest<AuditLogDto[]>(`/admin/audit?page=${page}`, { signal });
 }

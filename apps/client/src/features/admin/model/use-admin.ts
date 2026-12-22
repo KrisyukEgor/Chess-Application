@@ -1,5 +1,5 @@
 import type { AdminSettingsDto } from '@chess/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
   adminKeys,
@@ -16,19 +16,31 @@ import {
 } from '@/entities/admin';
 
 export function useAdminUsers(params: AdminListParams) {
-  return useQuery({ queryKey: adminKeys.users(params), queryFn: ({ signal }) => listAdminUsers(params, signal) });
+  return useQuery({
+    queryKey: adminKeys.users(params),
+    queryFn: ({ signal }) => listAdminUsers(params, signal),
+    placeholderData: keepPreviousData,
+  });
 }
 
-export function useAudit() {
-  return useQuery({ queryKey: adminKeys.audit, queryFn: ({ signal }) => getAudit(1, signal) });
+export function useAudit(page = 1) {
+  return useQuery({
+    queryKey: adminKeys.audit(page),
+    queryFn: ({ signal }) => getAudit(page, signal),
+    placeholderData: keepPreviousData,
+  });
 }
 
 export function useSettings() {
   return useQuery({ queryKey: adminKeys.settings, queryFn: ({ signal }) => getSettings(signal) });
 }
 
-export function useAdminStats(params: AdminStatsParams = { days: 7 }) {
-  return useQuery({ queryKey: adminKeys.stats(params), queryFn: ({ signal }) => getAdminStats(params, signal) });
+export function useAdminStats(params: AdminStatsParams = { days: 7 }, enabled = true) {
+  return useQuery({
+    queryKey: adminKeys.stats(params),
+    queryFn: ({ signal }) => getAdminStats(params, signal),
+    enabled,
+  });
 }
 
 export function useAdminActions() {
@@ -56,4 +68,5 @@ export function useAdminActions() {
   };
 }
 
+export type AdminActions = ReturnType<typeof useAdminActions>;
 export type { AdminSettingsDto };

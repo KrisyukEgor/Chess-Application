@@ -1,5 +1,2923 @@
 # Changes
 
+## 2026-12-22 — Админка: сверка с `functionality.md`, состояния и визуальный проход impeccable
+
+Приведены действия над учётками (с защитой себя и других админов), поиск/фильтр/пагинация, период сводки, пустые/ошибочные/загрузочные состояния, доступность и адаптив; модуль разбит по FSD-папкам, добавлены ru/en-строки и мок-данные, устранены находки detect и контраста в обеих темах.
+
+### `apps/client/src/entities/admin/api/admin.ts` — изменён
+
+```diff
+@@ -50,6 +50,8 @@ export function forceLogout(id: string, reason: string): Promise<void> {
+   });
+ }
+ 
++export const AUDIT_PAGE_SIZE = 20;
++
+ export function getAudit(page = 1, signal?: AbortSignal): Promise<AuditLogDto[]> {
+   return apiRequest<AuditLogDto[]>(`/admin/audit?page=${page}`, { signal });
+ }
+```
+
+### `apps/client/src/entities/admin/model/query-keys.ts` — изменён
+
+```diff
+@@ -3,7 +3,7 @@ import type { AdminListParams, AdminStatsParams } from '@/entities/admin/api/adm
+ export const adminKeys = {
+   all: ['admin'] as const,
+   users: (params: AdminListParams) => ['admin', 'users', params] as const,
+-  audit: ['admin', 'audit'] as const,
++  audit: (page: number) => ['admin', 'audit', page] as const,
+   settings: ['admin', 'settings'] as const,
+   stats: (params: AdminStatsParams) => ['admin', 'stats', params] as const,
+ } as const;
+```
+
+### `apps/client/src/features/admin/model/use-admin-period.ts` — изменён
+
+```diff
+@@ -16,19 +16,19 @@ function buildStatsParams(period: Period, from: string, to: string): AdminStatsP
+   return { days: days as 7 | 30 | 90 };
+ }
+ 
+-function formatPeriodName(period: Period, from: string, to: string) {
+-  if (period === 'custom') {
+-    if (from && to) return `${from} — ${to}`;
+-    return ru.admin.periodDays(7);
+-  }
+-  return ru.admin.periodDays(Number(period));
+-}
+-
+ export function useAdminPeriod() {
+   const [period, setPeriod] = useState<Period>('7');
+   const [from, setFrom] = useState('');
+   const [to, setTo] = useState('');
+ 
++  const custom = period === 'custom';
++  const customIncomplete = custom && (!from || !to);
++  const customOutOfOrder = custom && Boolean(from && to) && from > to;
++  const statsEnabled = !custom || (!customIncomplete && !customOutOfOrder);
++  let hint: string | null = null;
++  if (customOutOfOrder) hint = ru.admin.periodOrderError;
++  else if (customIncomplete) hint = ru.admin.periodHint;
++
+   return {
+     period,
+     setPeriod,
+@@ -36,9 +36,9 @@ export function useAdminPeriod() {
+     setFrom,
+     to,
+     setTo,
+-    customIncomplete: period === 'custom' && (!from || !to),
++    statsEnabled,
++    hint,
+     statsParams: buildStatsParams(period, from, to),
+-    periodName: formatPeriodName(period, from, to),
+   };
+ }
+ 
+```
+
+### `apps/client/src/features/admin/model/use-admin.ts` — изменён
+
+```diff
+@@ -1,5 +1,5 @@
+ import type { AdminSettingsDto } from '@chess/shared';
+-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
++import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+ 
+ import {
+   adminKeys,
+@@ -16,19 +16,31 @@ import {
+ } from '@/entities/admin';
+ 
+ export function useAdminUsers(params: AdminListParams) {
+-  return useQuery({ queryKey: adminKeys.users(params), queryFn: ({ signal }) => listAdminUsers(params, signal) });
++  return useQuery({
++    queryKey: adminKeys.users(params),
++    queryFn: ({ signal }) => listAdminUsers(params, signal),
++    placeholderData: keepPreviousData,
++  });
+ }
+ 
+-export function useAudit() {
+-  return useQuery({ queryKey: adminKeys.audit, queryFn: ({ signal }) => getAudit(1, signal) });
++export function useAudit(page = 1) {
++  return useQuery({
++    queryKey: adminKeys.audit(page),
++    queryFn: ({ signal }) => getAudit(page, signal),
++    placeholderData: keepPreviousData,
++  });
+ }
+ 
+ export function useSettings() {
+   return useQuery({ queryKey: adminKeys.settings, queryFn: ({ signal }) => getSettings(signal) });
+ }
+ 
+-export function useAdminStats(params: AdminStatsParams = { days: 7 }) {
+-  return useQuery({ queryKey: adminKeys.stats(params), queryFn: ({ signal }) => getAdminStats(params, signal) });
++export function useAdminStats(params: AdminStatsParams = { days: 7 }, enabled = true) {
++  return useQuery({
++    queryKey: adminKeys.stats(params),
++    queryFn: ({ signal }) => getAdminStats(params, signal),
++    enabled,
++  });
+ }
+ 
+ export function useAdminActions() {
+@@ -56,4 +68,5 @@ export function useAdminActions() {
+   };
+ }
+ 
++export type AdminActions = ReturnType<typeof useAdminActions>;
+ export type { AdminSettingsDto };
+```
+
+### `apps/client/src/features/admin/ui/AdminAuditTab.tsx` — удалён
+
+```diff
+@@ -1,57 +0,0 @@
+-import { useAudit } from '@/features/admin/model/use-admin';
+-import type { AdminPeriodState } from '@/features/admin/model/use-admin-period';
+-import { ru } from '@/shared/i18n';
+-
+-import styles from './AdminPanel.module.css';
+-import { EmptyJournal, SkeletonRows, ZoneError } from './AdminStates';
+-
+-const AUDIT_ACTIONS: Record<string, string> = {
+-  block: ru.admin.block,
+-  unblock: ru.admin.unblock,
+-  logout: ru.admin.logout,
+-};
+-
+-export function AdminAuditTab({
+-  active,
+-  period,
+-}: {
+-  active: boolean;
+-  period: AdminPeriodState;
+-}) {
+-  const audit = useAudit();
+-
+-  if (!active) return null;
+-
+-  return (
+-    <div className={styles.table} id="admin-panel-audit" role="tabpanel" aria-labelledby="admin-tab-audit">
+-      <div className={`${styles.headRow} ${styles.auditRow}`}>
+-        <span>{ru.admin.date}</span>
+-        <span>{ru.admin.actionLabel}</span>
+-        <span>{ru.admin.details}</span>
+-      </div>
+-      {audit.isLoading && <SkeletonRows />}
+-      {audit.error && (
+-        <ZoneError message={ru.admin.auditError} onRetry={() => void audit.refetch()} />
+-      )}
+-      {audit.data?.length === 0 && (
+-        <EmptyJournal
+-          message={ru.admin.emptyFor(period.periodName)}
+-          canExtendPeriod={period.period !== '30'}
+-          onExtendPeriod={() => period.setPeriod('30')}
+-        />
+-      )}
+-      {audit.data?.map((entry) => (
+-        <div className={`${styles.row} ${styles.auditRow}`} key={entry.id}>
+-          <time className={`${styles.date} tnum`}>
+-            {entry.createdAt.slice(0, 16).replace('T', ' ')}
+-          </time>
+-          <span>{AUDIT_ACTIONS[entry.action] ?? entry.action}</span>
+-          <span className={styles.details}>
+-            {entry.actorId} → {entry.targetId ?? '—'}
+-            {entry.reason ? ` · ${ru.admin.reason}: ${entry.reason}` : ''}
+-          </span>
+-        </div>
+-      ))}
+-    </div>
+-  );
+-}
+```
+
+### `apps/client/src/features/admin/ui/AdminKpiRow.tsx` — удалён
+
+```diff
+@@ -1,105 +0,0 @@
+-import type { ReactNode } from 'react';
+-
+-import { useAdminStats } from '@/features/admin/model/use-admin';
+-import type { AdminPeriodState, Period } from '@/features/admin/model/use-admin-period';
+-import { ru } from '@/shared/i18n';
+-
+-import styles from './AdminPanel.module.css';
+-import { ZoneError } from './AdminStates';
+-
+-function KpiCard({
+-  label,
+-  value,
+-  isDanger,
+-  loading,
+-  incomplete,
+-}: {
+-  label: string;
+-  value: number | undefined;
+-  isDanger: boolean;
+-  loading: boolean;
+-  incomplete: boolean;
+-}) {
+-  let content: ReactNode = value;
+-  if (loading) content = <span className={styles.skeleton} aria-hidden="true" />;
+-  else if (incomplete || value === undefined) content = '—';
+-
+-  const danger = isDanger && (value ?? 0) > 0;
+-  return (
+-    <div className={styles.kpiCard}>
+-      <span className={styles.kpiLabel}>{label}</span>
+-      <strong className={`${styles.kpiValue}${danger ? ` ${styles.kpiValueDanger}` : ''}`}>
+-        {content}
+-      </strong>
+-    </div>
+-  );
+-}
+-
+-export function AdminKpiRow({ period }: { period: AdminPeriodState }) {
+-  const stats = useAdminStats(period.statsParams);
+-
+-  return (
+-    <>
+-      <section className={styles.kpiGrid} aria-label={ru.admin.stats}>
+-        <div className={styles.kpiCard}>
+-          <span className={styles.kpiLabel}>{ru.admin.period}</span>
+-          <select
+-            className="field__input"
+-            aria-label={ru.admin.period}
+-            value={period.period}
+-            onChange={(event) => period.setPeriod(event.target.value as Period)}
+-          >
+-            <option value="7">{ru.admin.periodDays(7)}</option>
+-            <option value="30">{ru.admin.periodDays(30)}</option>
+-            <option value="90">{ru.admin.periodDays(90)}</option>
+-            <option value="custom">{ru.admin.customPeriod}</option>
+-          </select>
+-          {period.period === 'custom' && (
+-            <div className={styles.dates}>
+-              <input
+-                className="field__input"
+-                type="date"
+-                aria-label={ru.admin.from}
+-                value={period.from}
+-                onChange={(event) => period.setFrom(event.target.value)}
+-              />
+-              <span aria-hidden="true">—</span>
+-              <input
+-                className="field__input"
+-                type="date"
+-                aria-label={ru.admin.to}
+-                value={period.to}
+-                onChange={(event) => period.setTo(event.target.value)}
+-              />
+-            </div>
+-          )}
+-        </div>
+-        <KpiCard
+-          label={ru.admin.registrations}
+-          value={stats.data?.registrations}
+-          isDanger={false}
+-          loading={stats.isLoading}
+-          incomplete={period.customIncomplete}
+-        />
+-        <KpiCard
+-          label={ru.profile.games}
+-          value={stats.data?.games}
+-          isDanger={false}
+-          loading={stats.isLoading}
+-          incomplete={period.customIncomplete}
+-        />
+-        <KpiCard
+-          label={ru.admin.blocked}
+-          value={stats.data?.blocked}
+-          isDanger
+-          loading={stats.isLoading}
+-          incomplete={period.customIncomplete}
+-        />
+-      </section>
+-      {period.customIncomplete && <p className="room-hint">{ru.admin.periodHint}</p>}
+-      {stats.error && (
+-        <ZoneError message={ru.admin.statsError} onRetry={() => void stats.refetch()} />
+-      )}
+-    </>
+-  );
+-}
+```
+
+### `apps/client/src/features/admin/ui/AdminPanel.module.css` — изменён
+
+```diff
+@@ -2,43 +2,127 @@
+   display: flex;
+   flex-direction: column;
+   gap: 20px;
++  min-width: 0;
+ }
+ 
+-.kpiGrid {
+-  display: grid;
+-  grid-template-columns: repeat(4, minmax(0, 1fr));
+-  gap: 14px;
++.srOnly {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  white-space: nowrap;
++  border: 0;
+ }
+ 
+-.kpiCard {
++.summary,
++.card {
+   background: var(--surface);
+   border: 1px solid var(--border);
+-  border-radius: 12px;
+-  padding: 16px;
++  border-radius: 16px;
++  min-width: 0;
++}
++
++.summary {
++  display: grid;
++  gap: 16px;
++  padding: 20px 24px;
++}
++
++.summaryHead {
+   display: flex;
+-  flex-direction: column;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px 16px;
++}
++
++.panelTitle {
++  font-size: 1.15rem;
++  font-weight: 600;
++  line-height: 1.3;
++}
++
++.panelHint {
++  font-size: 1rem;
++  color: var(--muted);
++}
++
++.periodControls {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
+   gap: 8px;
+ }
+ 
+-.kpiLabel {
+-  font-size: 0.82rem;
++.periodSelect {
++  width: auto;
++  min-width: 136px;
++}
++
++.dates {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 6px;
++}
++
++.dateInput {
++  width: auto;
++  min-width: 132px;
++}
++
++.periodHint {
++  font-size: 1rem;
+   color: var(--muted);
+ }
+ 
+-.kpiValue {
++.metrics {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  border-top: 1px solid var(--border);
++}
++
++.metric {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  min-width: 0;
++  padding: 16px 16px 0;
++}
++
++.metric:first-child {
++  padding-left: 0;
++}
++
++.metric + .metric {
++  border-left: 1px solid var(--border);
++}
++
++.metricLabel {
++  font-size: 1rem;
++  color: var(--muted);
++}
++
++.metricValue {
+   font-size: 1.6rem;
++  font-weight: 700;
+   line-height: 1.2;
+   font-variant-numeric: tabular-nums;
+ }
+ 
+-.kpiValueDanger {
++.metricValueDanger {
+   color: var(--danger);
+ }
+ 
+-.dates {
+-  display: flex;
+-  align-items: center;
+-  gap: 6px;
++.skeletonValue {
++  display: inline-block;
++  width: 56px;
++  height: 1.2em;
++  border-radius: 6px;
++  background: var(--surface-alt);
+ }
+ 
+ .mainGrid {
+@@ -49,214 +133,516 @@
+ }
+ 
+ .card {
+-  background: var(--surface);
+-  border: 1px solid var(--border);
+-  border-radius: 12px;
+-  padding: 18px;
+   display: flex;
+   flex-direction: column;
+-  gap: 14px;
++  gap: 16px;
++  padding: 20px 24px;
++}
++
++.cardHead {
++  display: grid;
++  gap: 4px;
+ }
+ 
+ .tabs {
+-  display: inline-flex;
+-  gap: 6px;
+-  padding: 4px;
+-  background: var(--surface-alt);
+-  border-radius: 10px;
+-  align-self: flex-start;
++  display: flex;
++  gap: 20px;
++  margin: 0 -4px;
++  border-bottom: 1px solid var(--border);
++}
++
++.tabPanel {
++  min-width: 0;
++  display: grid;
++  gap: 16px;
+ }
+ 
+ .tab {
+-  border: 0;
+-  background: transparent;
++  position: relative;
++  min-height: 44px;
++  padding: 8px 4px;
++  font: inherit;
++  font-size: 1rem;
++  font-weight: 600;
+   color: var(--muted);
+-  padding: 6px 14px;
+-  border-radius: 8px;
++  background: transparent;
++  border: 0;
++  border-radius: 0;
+   cursor: pointer;
+-  font-weight: 500;
++}
++
++.tab:hover {
++  color: var(--text);
+ }
+ 
+ .tabActive {
+-  background: var(--surface);
+   color: var(--text);
+ }
+ 
++.tabActive::after {
++  content: '';
++  position: absolute;
++  right: 0;
++  bottom: -1px;
++  left: 0;
++  height: 2px;
++  background: var(--primary);
++}
++
+ .filters {
+   display: grid;
+-  grid-template-columns: minmax(0, 1fr) 180px;
++  grid-template-columns: minmax(0, 1fr) 190px;
+   gap: 10px;
+ }
+ 
++.control {
++  min-height: 44px;
++}
++
+ .confirmBanner {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  gap: 10px;
+-  padding: 12px;
++  display: grid;
++  gap: 12px;
++  padding: 14px 16px;
++  background: var(--accent-soft);
++  border: 1px solid var(--accent);
++  border-radius: 12px;
++}
++
++.confirmBlock {
+   background: var(--danger-bg);
+-  border: 1px solid var(--danger);
+-  border-radius: 10px;
++  border-color: var(--danger);
++}
++
++.confirmUnblock {
++  background: var(--success-bg);
++  border-color: var(--success);
+ }
+ 
+-.confirmLabel {
++.confirmLogout {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.confirmHead {
++  display: grid;
++  gap: 4px;
++}
++
++.confirmTitle {
++  font-size: 1.15rem;
+   font-weight: 600;
+-  font-size: 0.92rem;
++  line-height: 1.3;
+ }
+ 
+-.confirmInput {
+-  flex: 1 1 200px;
++.confirmHint {
++  font-size: 1rem;
++  color: var(--text);
+ }
+ 
+-.table {
++.confirmReason {
++  display: grid;
++  gap: 6px;
++}
++
++.reasonInput {
++  min-height: 64px;
++  resize: vertical;
++}
++
++.reasonMeta {
+   display: flex;
+-  flex-direction: column;
++  flex-wrap: wrap;
++  justify-content: space-between;
++  gap: 4px 12px;
++  font-size: 1rem;
++  color: var(--text);
++}
++
++.confirmActions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
+ }
+ 
+-.headRow,
+-.row {
++.tableWrap {
+   display: grid;
+-  grid-template-columns: minmax(0, 1.3fr) 130px auto;
+   gap: 12px;
+-  align-items: center;
+-  padding: 10px 8px;
+-  border-bottom: 1px solid var(--border);
++  min-width: 0;
+ }
+ 
+-.headRow {
+-  font-size: 0.82rem;
+-  color: var(--muted);
++.table {
++  width: 100%;
++  border-collapse: collapse;
++  font-variant-numeric: tabular-nums;
++}
++
++.table th {
++  padding: 8px 10px;
++  font-size: 1rem;
+   font-weight: 600;
++  color: var(--muted);
++  text-align: left;
++  border-bottom: 1px solid var(--border);
+ }
+ 
+-.auditRow {
+-  grid-template-columns: 150px 120px minmax(0, 1fr);
++.table td {
++  padding: 12px 10px;
++  vertical-align: top;
++  border-bottom: 1px solid var(--border);
+ }
+ 
+-.actions {
++.table tbody tr:last-child td {
++  border-bottom: 0;
++}
++
++.table tbody tr:hover td {
++  background: var(--surface-alt);
++}
++
++.thEnd,
++.tdActions {
++  text-align: right;
++  white-space: nowrap;
++}
++
++.playerCell {
+   display: flex;
+-  gap: 6px;
+-  justify-content: flex-end;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 8px;
+ }
+ 
+-.status {
++.username {
++  font-weight: 600;
++  overflow-wrap: anywhere;
++}
++
++.roleBadge {
+   display: inline-flex;
+   align-items: center;
+-  width: fit-content;
+   padding: 2px 8px;
++  font-size: 1rem;
++  color: var(--text);
++  background: var(--accent-soft);
++  border: 1px solid var(--border);
+   border-radius: 999px;
+-  font-size: 0.8rem;
+-  background: var(--success-bg);
++}
++
++.statusCell {
++  display: grid;
++  gap: 4px;
++  justify-items: start;
++}
++
++.status {
++  display: inline-flex;
++  align-items: center;
++  padding: 2px 8px;
++  font-size: 1rem;
++  font-weight: 500;
+   color: var(--success);
++  background: var(--success-bg);
++  border-radius: 999px;
+ }
+ 
+ .statusBlocked {
+-  background: var(--danger-bg);
+   color: var(--danger);
++  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+ }
+ 
+-.pager {
++.blockedReason {
++  display: -webkit-box;
++  max-width: 100%;
++  overflow: hidden;
++  font-size: 1rem;
++  color: var(--muted);
++  overflow-wrap: anywhere;
++  -webkit-box-orient: vertical;
++  -webkit-line-clamp: 2;
++}
++
++.actions {
++  display: flex;
++  flex-wrap: nowrap;
++  justify-content: flex-end;
++  gap: 6px;
++}
++
++.actions .dangerAction {
++  color: var(--danger);
++  border-color: var(--danger);
++}
++
++.protectedNote {
++  display: inline-block;
++  padding: 10px 0;
++  font-size: 1rem;
++  color: var(--muted);
++}
++
++.error {
+   display: flex;
++  flex-wrap: wrap;
+   align-items: center;
+   justify-content: space-between;
+-  padding-top: 8px;
++  gap: 10px;
++  padding: 12px;
++  font-size: 1rem;
++  color: var(--text);
++  background: var(--danger-bg);
++  border: 1px solid var(--danger);
++  border-radius: 10px;
+ }
+ 
+-.skeleton {
+-  display: inline-block;
+-  width: 40px;
+-  height: 1em;
+-  border-radius: 6px;
+-  background: var(--surface-alt);
++.empty {
++  display: grid;
++  gap: 6px;
++  justify-items: start;
++  padding: 12px 0;
++}
++
++.emptyTitle {
++  font-size: 1rem;
++  font-weight: 600;
++  color: var(--text);
++}
++
++.emptyHint {
++  font-size: 1rem;
++  color: var(--muted);
+ }
+ 
+-.skeletonRow {
++.skeletonRow td {
++  padding: 14px 10px;
++}
++
++.skeletonCells {
+   display: grid;
+-  grid-template-columns: minmax(0, 1fr) 130px minmax(0, auto);
++  grid-template-columns: minmax(0, 1.3fr) 130px minmax(0, 1fr);
++  gap: 12px;
+   align-items: center;
+-  gap: 16px;
+-  min-height: 48px;
+-  padding: 10px 8px;
+-  border-bottom: 1px solid var(--border);
+ }
+ 
+-.skeletonRow > span {
++.skeletonCells span {
+   display: block;
+   height: 12px;
+-  border-radius: 6px;
+   background: var(--surface-alt);
++  border-radius: 6px;
+ }
+ 
+-.skeletonRow > span:nth-child(2) {
++.skeletonCells span:nth-child(2) {
+   width: 60%;
+ }
+ 
+-.skeletonRow > span:nth-child(3) {
++.skeletonCells span:nth-child(3) {
+   width: 80%;
+ }
+ 
+-.date,
+-.details {
++.pager {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px 12px;
++  padding-top: 4px;
++}
++
++.pagerInfo {
++  font-size: 1rem;
++  color: var(--muted);
++  font-variant-numeric: tabular-nums;
++}
++
++.pagerActions {
++  display: flex;
++  gap: 8px;
++}
++
++.dateCell {
++  font-size: 1rem;
+   color: var(--muted);
+-  font-size: 0.875rem;
++  white-space: nowrap;
+ }
+ 
+-.details {
+-  min-width: 0;
++.auditAction {
++  font-weight: 600;
++}
++
++.auditPair {
++  display: block;
++  font-size: 1rem;
++  color: var(--muted);
+   overflow-wrap: anywhere;
+ }
+ 
+-.empty,
+-.error {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
++.auditReason {
++  display: block;
++  margin-top: 4px;
++  overflow-wrap: anywhere;
++}
++
++.settingsSkeleton {
++  display: grid;
+   gap: 12px;
+-  padding: 16px 8px;
++}
++
++.settingsSkeleton span {
++  display: block;
++  height: 44px;
++  background: var(--surface-alt);
++  border-radius: 10px;
++}
++
++.settingsForm {
++  display: grid;
++  gap: 14px;
++}
++
++.settingHint {
++  font-size: 1rem;
+   color: var(--muted);
+-  border-bottom: 1px solid var(--border);
+ }
+ 
+-.error {
+-  color: var(--danger);
++.saveButton {
++  width: 100%;
++}
++
++:global([data-theme='light']) .saveButton {
++  color: var(--surface);
++  background: var(--success);
++  border-color: var(--success);
+ }
+ 
+ @media (max-width: 960px) {
+-  .kpiGrid {
+-    grid-template-columns: repeat(2, minmax(0, 1fr));
++  .mainGrid {
++    grid-template-columns: minmax(0, 1fr);
+   }
++}
+ 
+-  .mainGrid {
++@media (max-width: 640px) {
++  .summary,
++  .card {
++    padding: 16px;
++  }
++
++  .metrics {
+     grid-template-columns: 1fr;
+   }
+-}
+ 
+-@media (max-width: 600px) {
+-  .kpiGrid,
++  .metric {
++    flex-direction: row;
++    align-items: baseline;
++    justify-content: space-between;
++    gap: 12px;
++    padding: 12px 0;
++  }
++
++  .metric:first-child {
++    padding-top: 12px;
++  }
++
++  .metric + .metric {
++    border-top: 1px solid var(--border);
++    border-left: 0;
++  }
++
++  .metricValue {
++    font-size: 1.6rem;
++  }
++
+   .filters {
+-    grid-template-columns: 1fr;
++    grid-template-columns: minmax(0, 1fr);
+   }
+ 
+-  .headRow,
+-  .row,
+-  .auditRow {
+-    grid-template-columns: 1fr;
++  .table,
++  .table tbody,
++  .table tr,
++  .table td {
++    display: block;
++    width: 100%;
++  }
++
++  .table thead {
++    position: absolute;
++    width: 1px;
++    height: 1px;
++    overflow: hidden;
++    clip: rect(0, 0, 0, 0);
++  }
++
++  .table tr {
++    padding: 10px 0;
++    border-bottom: 1px solid var(--border);
++  }
++
++  .table tbody tr:last-child {
++    border-bottom: 0;
++  }
++
++  .table td {
++    display: grid;
++    grid-template-columns: 92px minmax(0, 1fr);
++    gap: 8px;
++    align-items: start;
++    padding: 4px 0;
++    border-bottom: 0;
++  }
++
++  .table td::before {
++    content: attr(data-label);
++    padding-top: 2px;
++    font-size: 1rem;
++    color: var(--muted);
++  }
++
++  .table td[colspan] {
++    display: block;
++  }
++
++  .table td[colspan]::before,
++  .skeletonRow td::before {
++    content: none;
++  }
++
++  .table tbody tr:hover td {
++    background: transparent;
++  }
++
++  .tdActions {
++    text-align: left;
++  }
++
++  .tdActions {
++    white-space: normal;
+   }
+ 
+   .actions {
++    flex-wrap: wrap;
+     justify-content: flex-start;
+   }
+-}
+ 
+-@media (max-width: 560px) {
+-  .skeletonRow {
+-    grid-template-columns: minmax(0, 1fr);
+-    gap: 4px;
++  .protectedNote {
++    padding: 8px 0;
+   }
+ 
+-  .empty,
+-  .error {
+-    flex-wrap: wrap;
++  .dateCell {
++    white-space: normal;
++  }
++
++  .dates {
++    width: 100%;
++  }
++
++  .dateInput {
++    flex: 1 1 132px;
+   }
+-}
+ 
++  .skeletonRow td {
++    padding: 4px 0;
++  }
++
++  .skeletonCells {
++    grid-template-columns: 1fr;
++    gap: 6px;
++  }
++}
+```
+
+### `apps/client/src/features/admin/ui/AdminPanel.tsx` — изменён
+
+```diff
+@@ -1,19 +1,26 @@
+-import { useState } from 'react';
++import { type KeyboardEvent,useState } from 'react';
+ 
+ import { useSession } from '@/entities/user';
+ import { useAdminActions } from '@/features/admin/model/use-admin';
+ import { useAdminPeriod } from '@/features/admin/model/use-admin-period';
+ import { ru } from '@/shared/i18n';
+ 
+-import { AdminAuditTab } from './AdminAuditTab';
+-import { AdminKpiRow } from './AdminKpiRow';
+ import styles from './AdminPanel.module.css';
+-import { AdminSettingsCard } from './AdminSettingsCard';
+-import { AdminUsersTab } from './AdminUsersTab';
++import { AdminAuditTab } from './audit';
++import { AdminSettingsCard } from './settings';
++import { AdminSummary } from './summary';
++import { AdminUsersTab } from './users';
++
++type Tab = 'users' | 'audit';
++
++const TABS: Array<{ id: Tab; label: string; panelId: string }> = [
++  { id: 'users', label: ru.admin.users, panelId: 'admin-panel-users' },
++  { id: 'audit', label: ru.admin.audit, panelId: 'admin-panel-audit' },
++];
+ 
+ export function AdminPanel() {
+   const { data: user } = useSession();
+-  const [tab, setTab] = useState<'users' | 'audit'>('users');
++  const [tab, setTab] = useState<Tab>('users');
+   const period = useAdminPeriod();
+   const actions = useAdminActions();
+ 
+@@ -21,40 +28,51 @@ export function AdminPanel() {
+     return <p className="alert alert--error">{ru.admin.forbidden}</p>;
+   }
+ 
++  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
++    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
++    event.preventDefault();
++    const offset = event.key === 'ArrowRight' ? 1 : TABS.length - 1;
++    const next = TABS[(index + offset) % TABS.length];
++    setTab(next.id);
++    document.getElementById(`admin-tab-${next.id}`)?.focus();
++  };
++
+   return (
+     <div className={styles.root}>
+-      <AdminKpiRow period={period} />
++      <AdminSummary period={period} />
+       <div className={styles.mainGrid}>
+-        <section className={styles.card}>
+-          <div className={styles.tabs} role="tablist" aria-label={ru.admin.journal}>
+-            <button
+-              className={`${styles.tab}${tab === 'users' ? ` ${styles.tabActive}` : ''}`}
+-              id="admin-tab-users"
+-              type="button"
+-              role="tab"
+-              aria-selected={tab === 'users'}
+-              aria-controls="admin-panel-users"
+-              onClick={() => setTab('users')}
+-            >
+-              {ru.admin.users}
+-            </button>
+-            <button
+-              className={`${styles.tab}${tab === 'audit' ? ` ${styles.tabActive}` : ''}`}
+-              id="admin-tab-audit"
+-              type="button"
+-              role="tab"
+-              aria-selected={tab === 'audit'}
+-              aria-controls="admin-panel-audit"
+-              onClick={() => setTab('audit')}
+-            >
+-              {ru.admin.audit}
+-            </button>
++        <section className={styles.card} aria-label={tab === 'users' ? ru.admin.users : ru.admin.audit}>
++          <div className={styles.tabs} role="tablist" aria-label={ru.admin.tabsLabel}>
++            {TABS.map((item, index) => (
++              <button
++                key={item.id}
++                id={`admin-tab-${item.id}`}
++                className={`${styles.tab}${tab === item.id ? ` ${styles.tabActive}` : ''}`}
++                type="button"
++                role="tab"
++                aria-selected={tab === item.id}
++                aria-controls={item.panelId}
++                tabIndex={tab === item.id ? 0 : -1}
++                onClick={() => setTab(item.id)}
++                onKeyDown={(event) => onTabKeyDown(event, index)}
++              >
++                {item.label}
++              </button>
++            ))}
++          </div>
++          <div
++            className={styles.tabPanel}
++            id={`admin-panel-${tab}`}
++            role="tabpanel"
++            aria-labelledby={`admin-tab-${tab}`}
++          >
++            {tab === 'users' ? (
++              <AdminUsersTab actions={actions} currentUserId={user.id} />
++            ) : (
++              <AdminAuditTab />
++            )}
+           </div>
+-
+-          <AdminUsersTab active={tab === 'users'} period={period} actions={actions} />
+-          <AdminAuditTab active={tab === 'audit'} period={period} />
+         </section>
+-
+         <AdminSettingsCard actions={actions} />
+       </div>
+     </div>
+```
+
+### `apps/client/src/features/admin/ui/AdminSettingsCard.tsx` — удалён
+
+```diff
+@@ -1,72 +0,0 @@
+-import { useEffect } from 'react';
+-import { useForm } from 'react-hook-form';
+-
+-import { useAdminActions, useSettings } from '@/features/admin/model/use-admin';
+-import { ru } from '@/shared/i18n';
+-
+-import styles from './AdminPanel.module.css';
+-import { ZoneError } from './AdminStates';
+-
+-type SettingsForm = {
+-  maxObservers: number;
+-  roomTtlMinutes: number;
+-  notificationRetentionDays: number;
+-  mailDailyLimit: number;
+-};
+-
+-export function AdminSettingsCard({
+-  actions,
+-}: {
+-  actions: ReturnType<typeof useAdminActions>;
+-}) {
+-  const settings = useSettings();
+-  const { register, handleSubmit, reset } = useForm<SettingsForm>();
+-
+-  useEffect(() => {
+-    if (settings.data) reset(settings.data);
+-  }, [settings.data, reset]);
+-
+-  const saveSettings = handleSubmit((values) => actions.settings.mutate(values));
+-
+-  return (
+-    <section className={styles.card}>
+-      <h2 className="panel__title">{ru.admin.settings}</h2>
+-      {settings.isLoading && (
+-        <div className={styles.skeletonRow} aria-hidden="true">
+-          <span />
+-          <span />
+-          <span />
+-        </div>
+-      )}
+-      {settings.error && (
+-        <ZoneError message={ru.admin.settingsLoadError} onRetry={() => void settings.refetch()} />
+-      )}
+-      {settings.data && (
+-        <form className="form" onSubmit={saveSettings}>
+-          {(
+-            [
+-              'maxObservers',
+-              'roomTtlMinutes',
+-              'notificationRetentionDays',
+-              'mailDailyLimit',
+-            ] as const
+-          ).map((key) => (
+-            <label className="field" key={key}>
+-              <span className="field__label">{ru.admin.settingKeys[key]}</span>
+-              <input className="field__input" type="number" {...register(key, { valueAsNumber: true })} />
+-            </label>
+-          ))}
+-          <button className="button" type="submit" disabled={actions.settings.isPending}>
+-            {ru.profile.save}
+-          </button>
+-        </form>
+-      )}
+-      {actions.settings.isSuccess && (
+-        <p className="alert alert--success">{ru.profile.saved}</p>
+-      )}
+-      {actions.settings.error && (
+-        <ZoneError message={ru.admin.settingsError} onRetry={() => void saveSettings()} />
+-      )}
+-    </section>
+-  );
+-}
+```
+
+### `apps/client/src/features/admin/ui/AdminStates.tsx` — удалён
+
+```diff
+@@ -1,53 +0,0 @@
+-import { ru } from '@/shared/i18n';
+-
+-import styles from './AdminPanel.module.css';
+-
+-export function ZoneError({ message, onRetry }: { message: string; onRetry: () => void }) {
+-  return (
+-    <div className={styles.error} role="alert">
+-      <span>{message}</span>
+-      <button className="button button--ghost button--small" type="button" onClick={onRetry}>
+-        {ru.admin.retry}
+-      </button>
+-    </div>
+-  );
+-}
+-
+-export function SkeletonRows() {
+-  return (
+-    <>
+-      {[0, 1, 2].map((row) => (
+-        <div className={styles.skeletonRow} aria-hidden="true" key={row}>
+-          <span />
+-          <span />
+-          <span />
+-        </div>
+-      ))}
+-    </>
+-  );
+-}
+-
+-export function EmptyJournal({
+-  message,
+-  canExtendPeriod,
+-  onExtendPeriod,
+-}: {
+-  message: string;
+-  canExtendPeriod: boolean;
+-  onExtendPeriod: () => void;
+-}) {
+-  return (
+-    <div className={styles.empty}>
+-      <p>{message}</p>
+-      {canExtendPeriod && (
+-        <button
+-          className="button button--ghost button--small"
+-          type="button"
+-          onClick={onExtendPeriod}
+-        >
+-          {ru.admin.periodDays(30)}
+-        </button>
+-      )}
+-    </div>
+-  );
+-}
+```
+
+### `apps/client/src/features/admin/ui/AdminUsersTab.tsx` — удалён
+
+```diff
+@@ -1,101 +0,0 @@
+-import { useState } from 'react';
+-
+-import { useAdminActions, useAdminUsers } from '@/features/admin/model/use-admin';
+-import type { AdminPeriodState } from '@/features/admin/model/use-admin-period';
+-import { ru } from '@/shared/i18n';
+-
+-import styles from './AdminPanel.module.css';
+-import { ConfirmBanner, type Pending } from './ConfirmBanner';
+-import { UsersTable } from './UsersTable';
+-
+-type Actions = ReturnType<typeof useAdminActions>;
+-
+-export function AdminUsersTab({
+-  active,
+-  period,
+-  actions,
+-}: {
+-  active: boolean;
+-  period: AdminPeriodState;
+-  actions: Actions;
+-}) {
+-  const [reason, setReason] = useState('');
+-  const [page, setPage] = useState(1);
+-  const [query, setQuery] = useState('');
+-  const [blockedFilter, setBlockedFilter] = useState<'all' | 'active' | 'blocked'>('all');
+-  const [confirm, setConfirm] = useState<Pending | null>(null);
+-
+-  const users = useAdminUsers({
+-    page,
+-    query: query.trim() || undefined,
+-    blocked: blockedFilter === 'all' ? undefined : blockedFilter === 'blocked',
+-  });
+-
+-  const needsReason = confirm?.action === 'block' || confirm?.action === 'unblock';
+-  const actionPending =
+-    actions.block.isPending || actions.unblock.isPending || actions.logout.isPending;
+-  const actionError = actions.block.error || actions.unblock.error || actions.logout.error;
+-
+-  const runAction = (target: Pending) => {
+-    const input = { id: target.id, reason: target.action === 'logout' ? '' : reason.trim() };
+-    const done = { onSuccess: () => setConfirm(null) };
+-    if (target.action === 'block') actions.block.mutate(input, done);
+-    else if (target.action === 'unblock') actions.unblock.mutate(input, done);
+-    else actions.logout.mutate(input, done);
+-  };
+-
+-  return (
+-    <>
+-      {active && (
+-        <div className={styles.filters}>
+-          <input
+-            className="field__input"
+-            type="search"
+-            aria-label={ru.admin.player}
+-            placeholder={ru.admin.player}
+-            value={query}
+-            onChange={(event) => {
+-              setQuery(event.target.value);
+-              setPage(1);
+-            }}
+-          />
+-          <select
+-            className="field__input"
+-            aria-label={ru.admin.status}
+-            value={blockedFilter}
+-            onChange={(event) => {
+-              setBlockedFilter(event.target.value as 'all' | 'active' | 'blocked');
+-              setPage(1);
+-            }}
+-          >
+-            <option value="all">{ru.admin.status}: —</option>
+-            <option value="active">{ru.admin.active}</option>
+-            <option value="blocked">{ru.admin.blocked}</option>
+-          </select>
+-        </div>
+-      )}
+-      {confirm && (
+-        <ConfirmBanner
+-          confirm={confirm}
+-          reason={reason}
+-          setReason={setReason}
+-          needsReason={needsReason}
+-          pending={actionPending}
+-          error={Boolean(actionError)}
+-          onRun={() => runAction(confirm)}
+-          onCancel={() => setConfirm(null)}
+-        />
+-      )}
+-      {active && (
+-        <UsersTable
+-          users={users}
+-          page={page}
+-          setPage={setPage}
+-          onConfirm={setConfirm}
+-          onClearConfirm={() => setConfirm(null)}
+-          period={period}
+-        />
+-      )}
+-    </>
+-  );
+-}
+```
+
+### `apps/client/src/features/admin/ui/ConfirmBanner.tsx` — удалён
+
+```diff
+@@ -1,80 +0,0 @@
+-import { ru } from '@/shared/i18n';
+-
+-import styles from './AdminPanel.module.css';
+-
+-export type PendingAction = 'block' | 'unblock' | 'logout';
+-export type Pending = { id: string; username: string; action: PendingAction };
+-
+-const AUDIT_ACTIONS: Record<string, string> = {
+-  block: ru.admin.block,
+-  unblock: ru.admin.unblock,
+-  logout: ru.admin.logout,
+-};
+-
+-export function ConfirmBanner({
+-  confirm,
+-  reason,
+-  setReason,
+-  needsReason,
+-  pending,
+-  error,
+-  onRun,
+-  onCancel,
+-}: {
+-  confirm: Pending;
+-  reason: string;
+-  setReason: (value: string) => void;
+-  needsReason: boolean;
+-  pending: boolean;
+-  error: boolean;
+-  onRun: () => void;
+-  onCancel: () => void;
+-}) {
+-  return (
+-    <div className={styles.confirmBanner}>
+-      <span className={styles.confirmLabel}>
+-        {error ? (
+-          <span>
+-            {ru.admin.actionError}{' '}
+-            <button
+-              className="button button--ghost button--small"
+-              type="button"
+-              disabled={pending}
+-              onClick={onRun}
+-            >
+-              {ru.admin.retry}
+-            </button>
+-          </span>
+-        ) : (
+-          `${AUDIT_ACTIONS[confirm.action]}: ${confirm.username}`
+-        )}
+-      </span>
+-      {needsReason && (
+-        <input
+-          className={`field__input ${styles.confirmInput}`}
+-          aria-label={ru.admin.reason}
+-          placeholder={ru.admin.reason}
+-          value={reason}
+-          onChange={(event) => setReason(event.target.value)}
+-          maxLength={500}
+-        />
+-      )}
+-      <button
+-        className="button button--danger button--small"
+-        type="button"
+-        disabled={pending || (needsReason && !reason.trim())}
+-        onClick={onRun}
+-      >
+-        {ru.game.confirm}
+-      </button>
+-      <button
+-        className="button button--ghost button--small"
+-        type="button"
+-        disabled={pending}
+-        onClick={onCancel}
+-      >
+-        {ru.friends.cancel}
+-      </button>
+-    </div>
+-  );
+-}
+```
+
+### `apps/client/src/features/admin/ui/UsersTable.tsx` — удалён
+
+```diff
+@@ -1,105 +0,0 @@
+-import type { Dispatch, SetStateAction } from 'react';
+-
+-import { useAdminUsers } from '@/features/admin/model/use-admin';
+-import type { AdminPeriodState } from '@/features/admin/model/use-admin-period';
+-import { ru } from '@/shared/i18n';
+-
+-import styles from './AdminPanel.module.css';
+-import { EmptyJournal, SkeletonRows, ZoneError } from './AdminStates';
+-import type { Pending } from './ConfirmBanner';
+-
+-type UsersQuery = ReturnType<typeof useAdminUsers>;
+-
+-export function UsersTable({
+-  users,
+-  page,
+-  setPage,
+-  onConfirm,
+-  onClearConfirm,
+-  period,
+-}: {
+-  users: UsersQuery;
+-  page: number;
+-  setPage: Dispatch<SetStateAction<number>>;
+-  onConfirm: (pending: Pending) => void;
+-  onClearConfirm: () => void;
+-  period: AdminPeriodState;
+-}) {
+-  return (
+-    <div className={styles.table} id="admin-panel-users" role="tabpanel" aria-labelledby="admin-tab-users">
+-      <div className={styles.headRow}>
+-        <span>{ru.admin.player}</span>
+-        <span>{ru.admin.status}</span>
+-        <span>{ru.admin.actionLabel}</span>
+-      </div>
+-      {users.isLoading && <SkeletonRows />}
+-      {users.error && (
+-        <ZoneError message={ru.admin.usersError} onRetry={() => void users.refetch()} />
+-      )}
+-      {users.data?.items.length === 0 && (
+-        <EmptyJournal
+-          message={ru.admin.emptyFor(period.periodName)}
+-          canExtendPeriod={period.period !== '30'}
+-          onExtendPeriod={() => period.setPeriod('30')}
+-        />
+-      )}
+-      {users.data?.items.map((item) => (
+-        <div className={styles.row} key={item.id}>
+-          <span>{item.username}</span>
+-          <span className={`${styles.status}${item.active ? '' : ` ${styles.statusBlocked}`}`}>
+-            {item.active ? ru.admin.active : ru.admin.blocked}
+-          </span>
+-          <span className={styles.actions}>
+-            <button
+-              className="button button--ghost button--small"
+-              type="button"
+-              onClick={() =>
+-                onConfirm({
+-                  id: item.id,
+-                  username: item.username,
+-                  action: item.active ? 'block' : 'unblock',
+-                })
+-              }
+-            >
+-              {item.active ? ru.admin.block : ru.admin.unblock}
+-            </button>
+-            <button
+-              className="button button--ghost button--small"
+-              type="button"
+-              onClick={() => onConfirm({ id: item.id, username: item.username, action: 'logout' })}
+-            >
+-              {ru.admin.logout}
+-            </button>
+-          </span>
+-        </div>
+-      ))}
+-      <div className={styles.pager}>
+-        <button
+-          className="button button--ghost button--small"
+-          type="button"
+-          disabled={page <= 1}
+-          onClick={() => {
+-            setPage((value) => value - 1);
+-            onClearConfirm();
+-          }}
+-        >
+-          {ru.history.prev}
+-        </button>
+-        <span className="tnum">
+-          {page} / {users.data?.pages ?? page} · {users.data?.total ?? 0}
+-        </span>
+-        <button
+-          className="button button--ghost button--small"
+-          type="button"
+-          disabled={!users.data || page >= users.data.pages}
+-          onClick={() => {
+-            setPage((value) => value + 1);
+-            onClearConfirm();
+-          }}
+-        >
+-          {ru.history.next}
+-        </button>
+-      </div>
+-    </div>
+-  );
+-}
+```
+
+### `apps/client/src/pages/admin/ui/AdminPage.tsx` — изменён
+
+```diff
+@@ -1,8 +1,15 @@
+ import { AdminPanel } from '@/features/admin';
++import { ru } from '@/shared/i18n';
+ 
+ export function AdminPage() {
+   return (
+     <div className="page page--wide">
++      <header className="hub-heading">
++        <div>
++          <h1 className="page-title">{ru.admin.title}</h1>
++          <p className="room-hint">{ru.admin.subtitle}</p>
++        </div>
++      </header>
+       <AdminPanel />
+     </div>
+   );
+```
+
+### `apps/client/src/shared/api/mock.ts` — изменён
+
+```diff
+@@ -1,4 +1,13 @@
+-import type { AuthResponseDto, GameStateDto, RoomDto } from '@chess/shared';
++import type {
++  AdminSettingsDto,
++  AdminStatsDto,
++  AdminUserDto,
++  AdminUserPageDto,
++  AuditLogDto,
++  AuthResponseDto,
++  GameStateDto,
++  RoomDto,
++} from '@chess/shared';
+ 
+ const MOCK_USER = {
+   id: 'mock-user-1',
+@@ -57,6 +66,101 @@ export const MOCK_GAME_STATE: GameStateDto = {
+   serverTime: new Date().toISOString(),
+ };
+ 
++const MOCK_ADMIN_USERS: AdminUserDto[] = [
++  { id: MOCK_USER.id, username: MOCK_USER.username, role: 'admin', active: true },
++  { id: 'mock-user-2', username: 'Anna_K', role: 'player', active: true },
++  {
++    id: 'mock-user-3',
++    username: 'ChessMaster',
++    role: 'player',
++    active: false,
++    blockedReason: 'Нарушение правил чата: спам приглашениями.',
++  },
++  { id: 'mock-user-4', username: 'PawnStorm', role: 'player', active: true },
++  {
++    id: 'mock-user-5',
++    username: 'rook_and_roll',
++    role: 'player',
++    active: false,
++    blockedReason: 'Многократные оскорбления соперников во время партии.',
++  },
++  { id: 'mock-user-6', username: 'club_admin', role: 'admin', active: true },
++];
++
++const MOCK_ADMIN_AUDIT: AuditLogDto[] = [
++  {
++    id: 'audit-1',
++    actorId: MOCK_USER.id,
++    action: 'block',
++    targetId: 'mock-user-3',
++    reason: 'Нарушение правил чата: спам приглашениями.',
++    createdAt: '2026-12-20T18:24:00.000Z',
++  },
++  {
++    id: 'audit-2',
++    actorId: MOCK_USER.id,
++    action: 'logout',
++    targetId: 'mock-user-4',
++    createdAt: '2026-12-20T15:02:00.000Z',
++  },
++  {
++    id: 'audit-3',
++    actorId: MOCK_USER.id,
++    action: 'block',
++    targetId: 'mock-user-5',
++    reason: 'Многократные оскорбления соперников во время партии.',
++    createdAt: '2026-12-19T21:40:00.000Z',
++  },
++  {
++    id: 'audit-4',
++    actorId: MOCK_USER.id,
++    action: 'unblock',
++    targetId: 'mock-user-2',
++    reason: 'Проверка завершена, нарушений нет.',
++    createdAt: '2026-12-18T10:15:00.000Z',
++  },
++];
++
++const MOCK_ADMIN_SETTINGS: AdminSettingsDto = {
++  maxObservers: 20,
++  roomTtlMinutes: 30,
++  notificationRetentionDays: 30,
++  mailDailyLimit: 300,
++};
++
++const MOCK_ADMIN_STATS: AdminStatsDto = { registrations: 48, games: 132, blocked: 2 };
++
++function mockAdminUsers(path: string): AdminUserPageDto {
++  const queryString = path.includes('?') ? path.slice(path.indexOf('?') + 1) : '';
++  const params = new URLSearchParams(queryString);
++  const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
++  const search = (params.get('query') ?? '').trim().toLowerCase();
++  const blocked = params.get('blocked');
++  const filtered = MOCK_ADMIN_USERS.filter((item) => {
++    if (search && !item.username.toLowerCase().includes(search)) return false;
++    if (blocked === 'true' && item.active) return false;
++    if (blocked === 'false' && !item.active) return false;
++    return true;
++  });
++  const limit = 20;
++  const start = (page - 1) * limit;
++  return {
++    items: filtered.slice(start, start + limit),
++    total: filtered.length,
++    page,
++    pages: Math.max(1, Math.ceil(filtered.length / limit)),
++  };
++}
++
++function mockAdminAudit(path: string): AuditLogDto[] {
++  const queryString = path.includes('?') ? path.slice(path.indexOf('?') + 1) : '';
++  const params = new URLSearchParams(queryString);
++  const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
++  const limit = 20;
++  const start = (page - 1) * limit;
++  return MOCK_ADMIN_AUDIT.slice(start, start + limit);
++}
++
+ export function mockRefresh(): AuthResponseDto {
+   return { accessToken: 'mock-access-token', user: MOCK_USER };
+ }
+@@ -113,13 +217,9 @@ export function mockRequest<T>(path: string): T {
+     return [] as T;
+   }
+   if (path.startsWith('/friends')) return { friends: [] } as T;
+-  if (path.startsWith('/admin/users')) return { items: [], total: 0, page: 1, limit: 20 } as T;
+-  if (path.startsWith('/admin/audit')) return [] as T;
+-  if (path.startsWith('/admin/settings')) {
+-    return { registrationEnabled: true, maintenanceMode: false } as T;
+-  }
+-  if (path.startsWith('/admin/stats')) {
+-    return { totalUsers: 42, activeGames: 3, gamesPlayed: 128, series: [] } as T;
+-  }
++  if (path.startsWith('/admin/users')) return mockAdminUsers(path) as T;
++  if (path.startsWith('/admin/audit')) return mockAdminAudit(path) as T;
++  if (path.startsWith('/admin/settings')) return MOCK_ADMIN_SETTINGS as T;
++  if (path.startsWith('/admin/stats')) return MOCK_ADMIN_STATS as T;
+   return {} as T;
+ }
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -339,47 +339,76 @@ export const en = {
+   },
+   admin: {
+     title: 'Administration',
++    subtitle: 'Accounts, audit log and system settings',
+     forbidden: 'Administrator role required',
++    summary: 'Summary for the period',
+     users: 'Users',
+-    reason: 'Reason',
++    audit: 'Audit log',
++    tabsLabel: 'Administration sections',
++    player: 'Player',
++    status: 'Status',
++    actionLabel: 'Action',
++    date: 'Date',
++    details: 'Details',
++    searchPlaceholder: 'Search by username',
++    statusAll: 'All statuses',
+     active: 'Active',
+     blocked: 'Blocked',
++    blockedCount: 'Blocked',
+     block: 'Block',
+     unblock: 'Unblock',
+     logout: 'Revoke sessions',
++    reason: 'Reason',
++    reasonHint: 'A reason is required and will be written to the audit log',
++    reasonCounter: (length: number) => `${length} / 500`,
++    confirmBlock: (username: string) => `Block player ${username}?`,
++    confirmUnblock: (username: string) => `Unblock player ${username}?`,
++    confirmLogout: (username: string) => `Revoke sessions for ${username}?`,
++    hintBlock: 'Sessions end, active games and rooms close, the profile is hidden.',
++    hintUnblock: 'The player can sign in and play again.',
++    hintLogout: 'Sessions end; the block status stays unchanged.',
++    protectedAccount: 'Actions are unavailable for administrators and your own account',
++    protectedShort: 'Unavailable',
+     settings: 'System settings',
++    settingsHint: 'Apply to new operations within 60 seconds',
+     settingKeys: {
+       maxObservers: 'Max observers',
+       roomTtlMinutes: 'Room TTL, min',
+       notificationRetentionDays: 'Notification retention, days',
+       mailDailyLimit: 'Mails per day',
+     },
+-    stats: 'Statistics',
++    settingHints: {
++      maxObservers: '0 to 50',
++      roomTtlMinutes: '5 to 240 minutes',
++      notificationRetentionDays: '30 to 365 days',
++      mailDailyLimit: '10 to 1000 emails',
++    },
++    settingInvalid: (min: number, max: number) => `Enter an integer from ${min} to ${max}`,
++    saving: 'Saving…',
+     registrations: 'Registrations',
+-    audit: 'Audit log',
+     period: 'Period',
+     periodDays: (days: number) => `${days} days`,
+     customPeriod: 'Custom',
+     from: 'From',
+     to: 'To',
+-    empty: 'No records',
+-    periodHint: 'Provide both dates or choose a preset period',
+-    reasonHint: 'A reason is required and will be written to the audit log',
+-    journal: 'Journal',
+-    player: 'Player',
+-    status: 'Status',
+-    actionLabel: 'Action',
+-    date: 'Date',
+-    details: 'Details',
+-    confirmHint: 'Choose an action in the journal',
++    periodHint: 'Provide both dates to see the summary for a custom period',
++    periodOrderError: 'The start date must be before the end date',
++    usersEmpty: 'No accounts found',
++    usersEmptyFiltered: 'Nothing matches the selected filters',
++    resetFilters: 'Reset filters',
++    auditEmpty: 'The audit log is empty',
++    auditEmptyHint: 'Blocks, unblocks and forced logouts will appear here.',
++    pageOf: (page: number, pages: number) => `Page ${page} of ${pages}`,
++    pageNumber: (page: number) => `Page ${page}`,
++    totalUsers: (total: number) => `Accounts: ${total}`,
+     retry: 'Retry',
+-    emptyFor: (period: string) => `No records for ${period}`,
+     statsError: 'Could not load the summary',
+     usersError: 'Could not load users',
+     auditError: 'Could not load the action log',
+     settingsLoadError: 'Could not load settings',
+     settingsError: 'Could not save settings',
+     actionError: 'Action failed',
++    actionDone: 'Action completed',
+   },
+   notifications: {
+     title: 'Notifications',
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -337,47 +337,76 @@ export const ru = {
+   },
+   admin: {
+     title: 'Администрирование',
++    subtitle: 'Учётные записи, журнал аудита и системные настройки',
+     forbidden: 'Раздел доступен только администратору',
++    summary: 'Сводка за период',
+     users: 'Учётные записи',
+-    reason: 'Причина',
++    audit: 'Журнал аудита',
++    tabsLabel: 'Разделы администрирования',
++    player: 'Игрок',
++    status: 'Статус',
++    actionLabel: 'Действие',
++    date: 'Дата',
++    details: 'Подробности',
++    searchPlaceholder: 'Поиск по имени',
++    statusAll: 'Все статусы',
+     active: 'Активна',
+     blocked: 'Заблокирована',
++    blockedCount: 'Заблокировано',
+     block: 'Заблокировать',
+     unblock: 'Разблокировать',
+     logout: 'Завершить сессии',
++    reason: 'Причина',
++    reasonHint: 'Причина обязательна и попадёт в журнал аудита',
++    reasonCounter: (length: number) => `${length} / 500`,
++    confirmBlock: (username: string) => `Заблокировать игрока ${username}?`,
++    confirmUnblock: (username: string) => `Разблокировать игрока ${username}?`,
++    confirmLogout: (username: string) => `Завершить сессии игрока ${username}?`,
++    hintBlock: 'Сессии завершатся, активные партии и комнаты закроются, профиль скроется.',
++    hintUnblock: 'Игрок снова сможет входить в учётную запись и играть.',
++    hintLogout: 'Сессии завершатся, блокировка не изменится.',
++    protectedAccount: 'Для администраторов и собственной учётной записи действия недоступны',
++    protectedShort: 'Недоступно',
+     settings: 'Системные настройки',
++    settingsHint: 'Применяются к новым операциям в течение 60 секунд',
+     settingKeys: {
+       maxObservers: 'Максимум наблюдателей',
+       roomTtlMinutes: 'Срок комнаты, мин',
+       notificationRetentionDays: 'Хранение уведомлений, сут',
+       mailDailyLimit: 'Писем в сутки',
+     },
+-    stats: 'Статистика',
++    settingHints: {
++      maxObservers: 'От 0 до 50',
++      roomTtlMinutes: 'От 5 до 240 минут',
++      notificationRetentionDays: 'От 30 до 365 суток',
++      mailDailyLimit: 'От 10 до 1000 писем',
++    },
++    settingInvalid: (min: number, max: number) => `Введите целое число от ${min} до ${max}`,
++    saving: 'Сохранение…',
+     registrations: 'Регистраций',
+-    audit: 'Журнал аудита',
+     period: 'Период',
+     periodDays: (days: number) => `${days} дней`,
+     customPeriod: 'Произвольный',
+     from: 'С',
+     to: 'По',
+-    empty: 'Записей нет',
+-    periodHint: 'Укажите обе даты или выберите готовый период',
+-    reasonHint: 'Причина обязательна и попадёт в журнал аудита',
+-    journal: 'Журнал',
+-    player: 'Игрок',
+-    status: 'Статус',
+-    actionLabel: 'Действие',
+-    date: 'Дата',
+-    details: 'Подробности',
+-    confirmHint: 'Выберите действие в журнале',
++    periodHint: 'Укажите обе даты, чтобы увидеть сводку за произвольный период',
++    periodOrderError: 'Дата начала должна быть раньше даты окончания',
++    usersEmpty: 'Учётные записи не найдены',
++    usersEmptyFiltered: 'По выбранным фильтрам ничего не найдено',
++    resetFilters: 'Сбросить фильтры',
++    auditEmpty: 'Журнал пока пуст',
++    auditEmptyHint: 'Здесь появятся блокировки, разблокировки и принудительные выходы.',
++    pageOf: (page: number, pages: number) => `Страница ${page} из ${pages}`,
++    pageNumber: (page: number) => `Страница ${page}`,
++    totalUsers: (total: number) => `Всего учёток: ${total}`,
+     retry: 'Повторить',
+-    emptyFor: (period: string) => `Нет записей за ${period}`,
+     statsError: 'Не удалось загрузить сводку',
+     usersError: 'Не удалось загрузить учётные записи',
+     auditError: 'Не удалось загрузить журнал действий',
+     settingsLoadError: 'Не удалось загрузить настройки',
+     settingsError: 'Не удалось сохранить настройки',
+     actionError: 'Действие не выполнено',
++    actionDone: 'Действие выполнено',
+   },
+   notifications: {
+     title: 'Уведомления',
+```
+
+### `apps/client/src/features/admin/model/labels.ts` — новый файл
+
+```diff
+@@ -0,0 +1,22 @@
++import { ru } from '@/shared/i18n';
++
++import type { PendingAction } from './types';
++
++export function adminActionLabel(action: string): string {
++  if (action === 'block') return ru.admin.block;
++  if (action === 'unblock') return ru.admin.unblock;
++  if (action === 'logout') return ru.admin.logout;
++  return action;
++}
++
++export function adminConfirmTitle(action: PendingAction, username: string): string {
++  if (action === 'block') return ru.admin.confirmBlock(username);
++  if (action === 'unblock') return ru.admin.confirmUnblock(username);
++  return ru.admin.confirmLogout(username);
++}
++
++export function adminActionHint(action: PendingAction): string {
++  if (action === 'block') return ru.admin.hintBlock;
++  if (action === 'unblock') return ru.admin.hintUnblock;
++  return ru.admin.hintLogout;
++}
+```
+
+### `apps/client/src/features/admin/model/types.ts` — новый файл
+
+```diff
+@@ -0,0 +1,7 @@
++export type PendingAction = 'block' | 'unblock' | 'logout';
++
++export type Pending = {
++  id: string;
++  username: string;
++  action: PendingAction;
++};
+```
+
+### `apps/client/src/features/admin/ui/audit/AdminAuditTab.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,105 @@
++import { useState } from 'react';
++
++import { AUDIT_PAGE_SIZE } from '@/entities/admin';
++import { adminActionLabel } from '@/features/admin/model/labels';
++import { useAudit } from '@/features/admin/model/use-admin';
++import styles from '@/features/admin/ui/AdminPanel.module.css';
++import { EmptyState, SkeletonRows, ZoneError } from '@/features/admin/ui/shared';
++import { getLocale, ru } from '@/shared/i18n';
++
++function formatDateTime(value: string, locale: string): string {
++  const date = new Date(value);
++  if (Number.isNaN(date.getTime())) return value;
++  return new Intl.DateTimeFormat(locale, {
++    day: '2-digit',
++    month: '2-digit',
++    year: 'numeric',
++    hour: '2-digit',
++    minute: '2-digit',
++  }).format(date);
++}
++
++export function AdminAuditTab() {
++  const [page, setPage] = useState(1);
++  const audit = useAudit(page);
++  const locale = getLocale();
++  const entries = audit.data ?? [];
++  const hasNext = entries.length >= AUDIT_PAGE_SIZE;
++
++  return (
++    <div className={styles.tableWrap}>
++      <table className={styles.table}>
++        <caption className={styles.srOnly}>{ru.admin.audit}</caption>
++        <thead>
++          <tr>
++            <th scope="col">{ru.admin.date}</th>
++            <th scope="col">{ru.admin.actionLabel}</th>
++            <th scope="col">{ru.admin.details}</th>
++          </tr>
++        </thead>
++        <tbody>
++          {audit.isLoading && <SkeletonRows />}
++          {audit.error ? (
++            <tr>
++              <td colSpan={3}>
++                <ZoneError message={ru.admin.auditError} onRetry={() => void audit.refetch()} />
++              </td>
++            </tr>
++          ) : null}
++          {!audit.isLoading && !audit.error && entries.length === 0 && (
++            <tr>
++              <td colSpan={3}>
++                <EmptyState title={ru.admin.auditEmpty} hint={ru.admin.auditEmptyHint} />
++              </td>
++            </tr>
++          )}
++          {entries.map((entry) => (
++            <tr key={entry.id}>
++              <td data-label={ru.admin.date} className={styles.dateCell}>
++                <time dateTime={entry.createdAt} className="tnum">
++                  {formatDateTime(entry.createdAt, locale)}
++                </time>
++              </td>
++              <td data-label={ru.admin.actionLabel}>
++                <span className={styles.auditAction}>{adminActionLabel(entry.action)}</span>
++              </td>
++              <td data-label={ru.admin.details}>
++                <span className={styles.auditPair}>
++                  {entry.actorId} → {entry.targetId ?? '—'}
++                </span>
++                {entry.reason && (
++                  <span className={styles.auditReason}>
++                    {ru.admin.reason}: {entry.reason}
++                  </span>
++                )}
++              </td>
++            </tr>
++          ))}
++        </tbody>
++      </table>
++      {audit.data && (page > 1 || hasNext) && (
++        <div className={styles.pager}>
++          <span className={styles.pagerInfo}>{ru.admin.pageNumber(page)}</span>
++          <div className={styles.pagerActions}>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={page <= 1}
++              onClick={() => setPage((value) => value - 1)}
++            >
++              {ru.history.prev}
++            </button>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={!hasNext}
++              onClick={() => setPage((value) => value + 1)}
++            >
++              {ru.history.next}
++            </button>
++          </div>
++        </div>
++      )}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/audit/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './AdminAuditTab';
+```
+
+### `apps/client/src/features/admin/ui/settings/AdminSettingsCard.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,123 @@
++import { useEffect } from 'react';
++import { useForm } from 'react-hook-form';
++
++import type { AdminActions } from '@/features/admin/model/use-admin';
++import { useSettings } from '@/features/admin/model/use-admin';
++import styles from '@/features/admin/ui/AdminPanel.module.css';
++import { ZoneError } from '@/features/admin/ui/shared';
++import { ru } from '@/shared/i18n';
++
++type SettingsForm = {
++  maxObservers: number;
++  roomTtlMinutes: number;
++  notificationRetentionDays: number;
++  mailDailyLimit: number;
++};
++
++const SETTING_KEYS = [
++  'maxObservers',
++  'roomTtlMinutes',
++  'notificationRetentionDays',
++  'mailDailyLimit',
++] as const;
++
++const SETTING_LIMITS: Record<keyof SettingsForm, [number, number]> = {
++  maxObservers: [0, 50],
++  roomTtlMinutes: [5, 240],
++  notificationRetentionDays: [30, 365],
++  mailDailyLimit: [10, 1000],
++};
++
++export function AdminSettingsCard({ actions }: { actions: AdminActions }) {
++  const settings = useSettings();
++  const {
++    register,
++    handleSubmit,
++    reset,
++    formState: { errors, isDirty },
++  } = useForm<SettingsForm>();
++
++  useEffect(() => {
++    if (settings.data) reset(settings.data);
++  }, [settings.data, reset]);
++
++  const saveSettings = handleSubmit((values) => actions.settings.mutate(values));
++
++  return (
++    <section className={styles.card} aria-labelledby="admin-settings-title">
++      <div className={styles.cardHead}>
++        <h2 className={styles.panelTitle} id="admin-settings-title">
++          {ru.admin.settings}
++        </h2>
++        <p className={styles.panelHint}>{ru.admin.settingsHint}</p>
++      </div>
++      {settings.isLoading && (
++        <div className={styles.settingsSkeleton} aria-hidden="true">
++          <span />
++          <span />
++          <span />
++          <span />
++        </div>
++      )}
++      {settings.error && (
++        <ZoneError message={ru.admin.settingsLoadError} onRetry={() => void settings.refetch()} />
++      )}
++      {settings.data && (
++        <form className={styles.settingsForm} onSubmit={saveSettings} noValidate>
++          {SETTING_KEYS.map((key) => {
++            const [min, max] = SETTING_LIMITS[key];
++            const error = errors[key];
++            const hintId = `admin-setting-${key}-hint`;
++            const errorId = `admin-setting-${key}-error`;
++            return (
++              <label className="field" key={key}>
++                <span className="field__label">{ru.admin.settingKeys[key]}</span>
++                <input
++                  className={`field__input${error ? ' field__input--invalid' : ''}`}
++                  type="number"
++                  inputMode="numeric"
++                  step={1}
++                  min={min}
++                  max={max}
++                  aria-invalid={Boolean(error)}
++                  aria-describedby={error ? `${hintId} ${errorId}` : hintId}
++                  {...register(key, {
++                    valueAsNumber: true,
++                    validate: (value) =>
++                      (Number.isInteger(value) && value >= min && value <= max) ||
++                      ru.admin.settingInvalid(min, max),
++                  })}
++                />
++                <span className={styles.settingHint} id={hintId}>
++                  {ru.admin.settingHints[key]}
++                </span>
++                {error && (
++                  <span className="field__error" id={errorId} role="alert">
++                    {error.message}
++                  </span>
++                )}
++              </label>
++            );
++          })}
++          <button
++            className={`button ${styles.saveButton}`}
++            type="submit"
++            disabled={actions.settings.isPending}
++          >
++            {actions.settings.isPending ? ru.admin.saving : ru.profile.save}
++          </button>
++        </form>
++      )}
++      {actions.settings.isSuccess && !isDirty && (
++        <p className="alert alert--success" role="status">
++          {ru.profile.saved}
++        </p>
++      )}
++      {actions.settings.error && (
++        <p className="alert alert--error" role="alert">
++          {ru.admin.settingsError}
++        </p>
++      )}
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/settings/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './AdminSettingsCard';
+```
+
+### `apps/client/src/features/admin/ui/shared/AdminStates.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,55 @@
++import styles from '@/features/admin/ui/AdminPanel.module.css';
++import { ru } from '@/shared/i18n';
++
++export function ZoneError({ message, onRetry }: { message: string; onRetry: () => void }) {
++  return (
++    <div className={styles.error} role="alert">
++      <span>{message}</span>
++      <button className="button button--ghost button--small" type="button" onClick={onRetry}>
++        {ru.admin.retry}
++      </button>
++    </div>
++  );
++}
++
++export function EmptyState({
++  title,
++  hint,
++  actionLabel,
++  onAction,
++}: {
++  title: string;
++  hint?: string;
++  actionLabel?: string;
++  onAction?: () => void;
++}) {
++  return (
++    <div className={styles.empty}>
++      <p className={styles.emptyTitle}>{title}</p>
++      {hint && <p className={styles.emptyHint}>{hint}</p>}
++      {actionLabel && onAction && (
++        <button className="button button--ghost button--small" type="button" onClick={onAction}>
++          {actionLabel}
++        </button>
++      )}
++    </div>
++  );
++}
++
++export function SkeletonRows({ rows = 3, columns = 3 }: { rows?: number; columns?: number }) {
++  return (
++    <>
++      {Array.from({ length: rows }, (_, row) => (
++        <tr className={styles.skeletonRow} aria-hidden="true" key={row}>
++          <td colSpan={columns}>
++            <div className={styles.skeletonCells}>
++              <span />
++              <span />
++              <span />
++            </div>
++          </td>
++        </tr>
++      ))}
++    </>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/shared/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './AdminStates';
+```
+
+### `apps/client/src/features/admin/ui/summary/AdminSummary.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,101 @@
++import type { ReactNode } from 'react';
++
++import { useAdminStats } from '@/features/admin/model/use-admin';
++import type { AdminPeriodState, Period } from '@/features/admin/model/use-admin-period';
++import styles from '@/features/admin/ui/AdminPanel.module.css';
++import { ZoneError } from '@/features/admin/ui/shared';
++import { ru } from '@/shared/i18n';
++
++function Metric({
++  label,
++  value,
++  loading,
++  danger = false,
++}: {
++  label: string;
++  value: number | undefined;
++  loading: boolean;
++  danger?: boolean;
++}) {
++  let content: ReactNode = '—';
++  if (loading) content = <span className={styles.skeletonValue} aria-hidden="true" />;
++  else if (value !== undefined) content = value;
++
++  const showDanger = danger && (value ?? 0) > 0;
++  return (
++    <div className={styles.metric}>
++      <span className={styles.metricLabel}>{label}</span>
++      <strong className={`${styles.metricValue}${showDanger ? ` ${styles.metricValueDanger}` : ''}`}>
++        {content}
++      </strong>
++    </div>
++  );
++}
++
++export function AdminSummary({ period }: { period: AdminPeriodState }) {
++  const stats = useAdminStats(period.statsParams, period.statsEnabled);
++  const enabled = period.statsEnabled;
++  const loading = stats.isLoading && enabled;
++
++  return (
++    <section className={styles.summary} aria-label={ru.admin.summary}>
++      <div className={styles.summaryHead}>
++        <h2 className={styles.panelTitle}>{ru.admin.summary}</h2>
++        <div className={styles.periodControls}>
++          <select
++            className={`field__input ${styles.periodSelect}`}
++            aria-label={ru.admin.period}
++            value={period.period}
++            onChange={(event) => period.setPeriod(event.target.value as Period)}
++          >
++            <option value="7">{ru.admin.periodDays(7)}</option>
++            <option value="30">{ru.admin.periodDays(30)}</option>
++            <option value="90">{ru.admin.periodDays(90)}</option>
++            <option value="custom">{ru.admin.customPeriod}</option>
++          </select>
++          {period.period === 'custom' && (
++            <div className={styles.dates}>
++              <input
++                className={`field__input ${styles.dateInput}`}
++                type="date"
++                aria-label={ru.admin.from}
++                value={period.from}
++                onChange={(event) => period.setFrom(event.target.value)}
++              />
++              <span aria-hidden="true">—</span>
++              <input
++                className={`field__input ${styles.dateInput}`}
++                type="date"
++                aria-label={ru.admin.to}
++                value={period.to}
++                onChange={(event) => period.setTo(event.target.value)}
++              />
++            </div>
++          )}
++        </div>
++      </div>
++      {period.hint && <p className={styles.periodHint}>{period.hint}</p>}
++      <div className={styles.metrics}>
++        <Metric
++          label={ru.admin.registrations}
++          value={enabled ? stats.data?.registrations : undefined}
++          loading={loading}
++        />
++        <Metric
++          label={ru.profile.games}
++          value={enabled ? stats.data?.games : undefined}
++          loading={loading}
++        />
++        <Metric
++          label={ru.admin.blockedCount}
++          value={enabled ? stats.data?.blocked : undefined}
++          loading={loading}
++          danger
++        />
++      </div>
++      {enabled && stats.error && (
++        <ZoneError message={ru.admin.statsError} onRetry={() => void stats.refetch()} />
++      )}
++    </section>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/summary/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1 @@
++export * from './AdminSummary';
+```
+
+### `apps/client/src/features/admin/ui/users/AdminUsersTab.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,143 @@
++import { useEffect, useRef, useState } from 'react';
++
++import type { Pending } from '@/features/admin/model/types';
++import type { AdminActions } from '@/features/admin/model/use-admin';
++import { useAdminUsers } from '@/features/admin/model/use-admin';
++import styles from '@/features/admin/ui/AdminPanel.module.css';
++import { ru } from '@/shared/i18n';
++import { useDebounce } from '@/shared/lib';
++
++import { ConfirmBanner } from './ConfirmBanner';
++import { UsersTable } from './UsersTable';
++
++type StatusFilter = 'all' | 'active' | 'blocked';
++
++export function AdminUsersTab({
++  actions,
++  currentUserId,
++}: {
++  actions: AdminActions;
++  currentUserId: string;
++}) {
++  const [reason, setReason] = useState('');
++  const [page, setPage] = useState(1);
++  const [query, setQuery] = useState('');
++  const [blockedFilter, setBlockedFilter] = useState<StatusFilter>('all');
++  const [confirm, setConfirm] = useState<Pending | null>(null);
++  const [done, setDone] = useState(false);
++  const triggerRef = useRef<HTMLButtonElement | null>(null);
++  const debouncedQuery = useDebounce(query.trim(), 250);
++
++  const users = useAdminUsers({
++    page,
++    query: debouncedQuery || undefined,
++    blocked: blockedFilter === 'all' ? undefined : blockedFilter === 'blocked',
++  });
++
++  useEffect(() => {
++    if (users.data && page > users.data.pages) setPage(users.data.pages);
++  }, [users.data, page]);
++
++  const needsReason = confirm !== null && confirm.action !== 'logout';
++  const actionPending =
++    actions.block.isPending || actions.unblock.isPending || actions.logout.isPending;
++  const actionError = actions.block.error || actions.unblock.error || actions.logout.error;
++  const filtersActive = Boolean(query.trim()) || blockedFilter !== 'all';
++
++  const focusTrigger = () => {
++    if (triggerRef.current?.isConnected) triggerRef.current.focus();
++  };
++
++  const openConfirm = (target: Pending, trigger: HTMLButtonElement) => {
++    triggerRef.current = trigger;
++    actions.block.reset();
++    actions.unblock.reset();
++    actions.logout.reset();
++    setReason('');
++    setDone(false);
++    setConfirm(target);
++  };
++
++  const closeConfirm = () => {
++    setConfirm(null);
++    setReason('');
++    focusTrigger();
++  };
++
++  const runAction = (target: Pending) => {
++    const input = { id: target.id, reason: target.action === 'logout' ? '' : reason.trim() };
++    const doneHandlers = {
++      onSuccess: () => {
++        setConfirm(null);
++        setReason('');
++        setDone(true);
++        focusTrigger();
++      },
++    };
++    if (target.action === 'block') actions.block.mutate(input, doneHandlers);
++    else if (target.action === 'unblock') actions.unblock.mutate(input, doneHandlers);
++    else actions.logout.mutate(input, doneHandlers);
++  };
++
++  const resetFilters = () => {
++    setQuery('');
++    setBlockedFilter('all');
++    setPage(1);
++  };
++
++  return (
++    <>
++      <div className={styles.filters}>
++        <input
++          className={`field__input ${styles.control}`}
++          type="search"
++          aria-label={ru.admin.searchPlaceholder}
++          placeholder={ru.admin.searchPlaceholder}
++          value={query}
++          onChange={(event) => {
++            setQuery(event.target.value);
++            setPage(1);
++          }}
++        />
++        <select
++          className={`field__input ${styles.control}`}
++          aria-label={ru.admin.status}
++          value={blockedFilter}
++          onChange={(event) => {
++            setBlockedFilter(event.target.value as StatusFilter);
++            setPage(1);
++          }}
++        >
++          <option value="all">{ru.admin.statusAll}</option>
++          <option value="active">{ru.admin.active}</option>
++          <option value="blocked">{ru.admin.blocked}</option>
++        </select>
++      </div>
++      {confirm && (
++        <ConfirmBanner
++          confirm={confirm}
++          reason={reason}
++          setReason={setReason}
++          needsReason={needsReason}
++          pending={actionPending}
++          error={Boolean(actionError)}
++          onRun={() => runAction(confirm)}
++          onCancel={closeConfirm}
++        />
++      )}
++      <p className={styles.srOnly} role="status" aria-live="polite">
++        {done ? ru.admin.actionDone : ''}
++      </p>
++      <UsersTable
++        users={users}
++        page={page}
++        setPage={setPage}
++        currentUserId={currentUserId}
++        filtersActive={filtersActive}
++        onResetFilters={resetFilters}
++        onConfirm={openConfirm}
++        onClearConfirm={() => setConfirm(null)}
++      />
++    </>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/users/ConfirmBanner.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,104 @@
++import { useEffect, useRef } from 'react';
++
++import { adminActionHint, adminConfirmTitle } from '@/features/admin/model/labels';
++import type { Pending } from '@/features/admin/model/types';
++import styles from '@/features/admin/ui/AdminPanel.module.css';
++import { ru } from '@/shared/i18n';
++
++export function ConfirmBanner({
++  confirm,
++  reason,
++  setReason,
++  needsReason,
++  pending,
++  error,
++  onRun,
++  onCancel,
++}: {
++  confirm: Pending;
++  reason: string;
++  setReason: (value: string) => void;
++  needsReason: boolean;
++  pending: boolean;
++  error: boolean;
++  onRun: () => void;
++  onCancel: () => void;
++}) {
++  const reasonRef = useRef<HTMLTextAreaElement>(null);
++  const confirmRef = useRef<HTMLButtonElement>(null);
++  const title = adminConfirmTitle(confirm.action, confirm.username);
++
++  useEffect(() => {
++    const target = needsReason ? reasonRef.current : confirmRef.current;
++    target?.focus();
++  }, [confirm.id, confirm.action, needsReason]);
++
++  useEffect(() => {
++    const onKeyDown = (event: KeyboardEvent) => {
++      if (event.key === 'Escape') onCancel();
++    };
++    window.addEventListener('keydown', onKeyDown);
++    return () => window.removeEventListener('keydown', onKeyDown);
++  }, [onCancel]);
++
++  const variant =
++    confirm.action === 'block'
++      ? styles.confirmBlock
++      : confirm.action === 'unblock'
++        ? styles.confirmUnblock
++        : styles.confirmLogout;
++  const confirmButton = `button button--small${confirm.action === 'block' ? ' button--danger' : ''}`;
++
++  return (
++    <div className={`${styles.confirmBanner} ${variant}`} role="group" aria-label={title}>
++      <div className={styles.confirmHead}>
++        <p className={styles.confirmTitle}>{title}</p>
++        <p className={styles.confirmHint}>{adminActionHint(confirm.action)}</p>
++      </div>
++      {needsReason && (
++        <div className={styles.confirmReason}>
++          <label className="field">
++            <span className="field__label">{ru.admin.reason}</span>
++            <textarea
++              ref={reasonRef}
++              className={`field__input ${styles.reasonInput}`}
++              aria-describedby="admin-confirm-reason-hint"
++              value={reason}
++              onChange={(event) => setReason(event.target.value)}
++              maxLength={500}
++              rows={2}
++            />
++          </label>
++          <div className={styles.reasonMeta} id="admin-confirm-reason-hint">
++            <span>{ru.admin.reasonHint}</span>
++            <span className="tnum">{ru.admin.reasonCounter(reason.length)}</span>
++          </div>
++        </div>
++      )}
++      {error && (
++        <p className="alert alert--error" role="alert">
++          {ru.admin.actionError}
++        </p>
++      )}
++      <div className={styles.confirmActions}>
++        <button
++          ref={confirmRef}
++          className={confirmButton}
++          type="button"
++          disabled={pending || (needsReason && !reason.trim())}
++          onClick={onRun}
++        >
++          {pending ? ru.admin.saving : ru.game.confirm}
++        </button>
++        <button
++          className="button button--ghost button--small"
++          type="button"
++          disabled={pending}
++          onClick={onCancel}
++        >
++          {ru.friends.cancel}
++        </button>
++      </div>
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/users/UsersTable.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,179 @@
++import type { AdminUserDto } from '@chess/shared';
++import type { Dispatch, SetStateAction } from 'react';
++
++import type { Pending } from '@/features/admin/model/types';
++import styles from '@/features/admin/ui/AdminPanel.module.css';
++import { EmptyState, SkeletonRows, ZoneError } from '@/features/admin/ui/shared';
++import { ru } from '@/shared/i18n';
++
++type UsersQuery = {
++  data?: { items: AdminUserDto[]; total: number; page: number; pages: number };
++  isLoading: boolean;
++  error: unknown;
++  refetch: () => unknown;
++};
++
++export function UsersTable({
++  users,
++  page,
++  setPage,
++  currentUserId,
++  filtersActive,
++  onResetFilters,
++  onConfirm,
++  onClearConfirm,
++}: {
++  users: UsersQuery;
++  page: number;
++  setPage: Dispatch<SetStateAction<number>>;
++  currentUserId: string;
++  filtersActive: boolean;
++  onResetFilters: () => void;
++  onConfirm: (pending: Pending, trigger: HTMLButtonElement) => void;
++  onClearConfirm: () => void;
++}) {
++  const items = users.data?.items ?? [];
++  const pages = users.data?.pages ?? 1;
++
++  return (
++    <div className={styles.tableWrap}>
++      <table className={styles.table}>
++        <caption className={styles.srOnly}>{ru.admin.users}</caption>
++        <thead>
++          <tr>
++            <th scope="col">{ru.admin.player}</th>
++            <th scope="col">{ru.admin.status}</th>
++            <th scope="col" className={styles.thEnd}>
++              {ru.admin.actionLabel}
++            </th>
++          </tr>
++        </thead>
++        <tbody>
++          {users.isLoading && <SkeletonRows />}
++          {users.error ? (
++            <tr>
++              <td colSpan={3}>
++                <ZoneError message={ru.admin.usersError} onRetry={() => void users.refetch()} />
++              </td>
++            </tr>
++          ) : null}
++          {!users.isLoading && !users.error && items.length === 0 && (
++            <tr>
++              <td colSpan={3}>
++                <EmptyState
++                  title={filtersActive ? ru.admin.usersEmptyFiltered : ru.admin.usersEmpty}
++                  actionLabel={filtersActive ? ru.admin.resetFilters : undefined}
++                  onAction={filtersActive ? onResetFilters : undefined}
++                />
++              </td>
++            </tr>
++          )}
++          {items.map((item) => {
++            const isProtected = item.role === 'admin' || item.id === currentUserId;
++            return (
++              <tr key={item.id}>
++                <td data-label={ru.admin.player}>
++                  <span className={styles.playerCell}>
++                    <span className={styles.username}>{item.username}</span>
++                    {item.role === 'admin' && (
++                      <span className={styles.roleBadge}>{ru.home.roleAdmin}</span>
++                    )}
++                  </span>
++                </td>
++                <td data-label={ru.admin.status}>
++                  <span className={styles.statusCell}>
++                    <span
++                      className={`${styles.status}${item.active ? '' : ` ${styles.statusBlocked}`}`}
++                    >
++                      {item.active ? ru.admin.active : ru.admin.blocked}
++                    </span>
++                    {!item.active && item.blockedReason && (
++                      <span className={styles.blockedReason} title={item.blockedReason}>
++                        {item.blockedReason}
++                      </span>
++                    )}
++                  </span>
++                </td>
++                <td data-label={ru.admin.actionLabel} className={styles.tdActions}>
++                  {isProtected ? (
++                    <span
++                      className={styles.protectedNote}
++                      title={ru.admin.protectedAccount}
++                      aria-label={ru.admin.protectedAccount}
++                    >
++                      {ru.admin.protectedShort}
++                    </span>
++                  ) : (
++                    <span className={styles.actions}>
++                      <button
++                        className={`button button--ghost button--small${item.active ? ` ${styles.dangerAction}` : ''}`}
++                        type="button"
++                        onClick={(event) =>
++                          onConfirm(
++                            {
++                              id: item.id,
++                              username: item.username,
++                              action: item.active ? 'block' : 'unblock',
++                            },
++                            event.currentTarget,
++                          )
++                        }
++                      >
++                        {item.active ? ru.admin.block : ru.admin.unblock}
++                      </button>
++                      <button
++                        className="button button--ghost button--small"
++                        type="button"
++                        onClick={(event) =>
++                          onConfirm(
++                            { id: item.id, username: item.username, action: 'logout' },
++                            event.currentTarget,
++                          )
++                        }
++                      >
++                        {ru.admin.logout}
++                      </button>
++                    </span>
++                  )}
++                </td>
++              </tr>
++            );
++          })}
++        </tbody>
++      </table>
++      {users.data && (
++        <div className={styles.pager}>
++          <span className={styles.pagerInfo}>
++            {ru.admin.pageOf(page, pages)}
++            <span aria-hidden="true"> · </span>
++            {ru.admin.totalUsers(users.data.total)}
++          </span>
++          <div className={styles.pagerActions}>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={page <= 1}
++              onClick={() => {
++                setPage((value) => value - 1);
++                onClearConfirm();
++              }}
++            >
++              {ru.history.prev}
++            </button>
++            <button
++              className="button button--ghost button--small"
++              type="button"
++              disabled={!users.data || page >= pages}
++              onClick={() => {
++                setPage((value) => value + 1);
++                onClearConfirm();
++              }}
++            >
++              {ru.history.next}
++            </button>
++          </div>
++        </div>
++      )}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/admin/ui/users/index.ts` — новый файл
+
+```diff
+@@ -0,0 +1,2 @@
++export * from './AdminUsersTab';
++export * from './ConfirmBanner';
+```
+
+Граф кода обновлён командой `graphify update .` (изменены артефакты `graphify-out/`, в diff не дублируются).
+
 ## 2026-12-21 — Аудит контекста и оптимизация инструкций/скиллов OpenCode
 
 Сжаты `AGENTS.md` (88 → 30 строк) и описания 21 → 18 скиллов (≤250 символов), детали `changes-log` вынесены в `references/`, удалены `ponytail-audit`, `subagent-driven-development` и `dispatching-parallel-agents`, добавлен `.ignore`; 60 старых разделов журнала (2026-11 и 2026-12-01…09) перенесены в `docs/archive/` (3,2 МБ → ~0,3 МБ).

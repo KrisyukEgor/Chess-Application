@@ -16,18 +16,18 @@ function buildStatsParams(period: Period, from: string, to: string): AdminStatsP
   return { days: days as 7 | 30 | 90 };
 }
 
-function formatPeriodName(period: Period, from: string, to: string) {
-  if (period === 'custom') {
-    if (from && to) return `${from} — ${to}`;
-    return ru.admin.periodDays(7);
-  }
-  return ru.admin.periodDays(Number(period));
-}
-
 export function useAdminPeriod() {
   const [period, setPeriod] = useState<Period>('7');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+
+  const custom = period === 'custom';
+  const customIncomplete = custom && (!from || !to);
+  const customOutOfOrder = custom && Boolean(from && to) && from > to;
+  const statsEnabled = !custom || (!customIncomplete && !customOutOfOrder);
+  let hint: string | null = null;
+  if (customOutOfOrder) hint = ru.admin.periodOrderError;
+  else if (customIncomplete) hint = ru.admin.periodHint;
 
   return {
     period,
@@ -36,9 +36,9 @@ export function useAdminPeriod() {
     setFrom,
     to,
     setTo,
-    customIncomplete: period === 'custom' && (!from || !to),
+    statsEnabled,
+    hint,
     statsParams: buildStatsParams(period, from, to),
-    periodName: formatPeriodName(period, from, to),
   };
 }
 
