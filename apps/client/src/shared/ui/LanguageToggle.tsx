@@ -1,5 +1,7 @@
 import { availableLocales, getLocale, ru, setLocale } from '@/shared/i18n';
 
+import styles from './ToggleButton.module.css';
+
 export function LanguageToggle() {
   const current = getLocale();
   const next =
@@ -8,7 +10,7 @@ export function LanguageToggle() {
   return (
     <button
       type="button"
-      className="theme-toggle"
+      className={styles.toggle}
       title={ru.language.toggle}
       aria-label={ru.language.toggle}
       onClick={() => setLocale(next)}

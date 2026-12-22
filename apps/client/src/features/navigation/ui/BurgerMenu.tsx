@@ -1,22 +1,32 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 
 import { useSession } from '@/entities/user';
 import { type NavItem, privateNavItems, publicNavItems } from '@/features/navigation/model/nav-items';
 import { ru } from '@/shared/i18n';
 
-export function BurgerMenu() {
+import styles from './BurgerMenu.module.css';
+
+interface BurgerMenuProps {
+  accountActions?: ReactNode;
+}
+
+export function BurgerMenu({ accountActions }: BurgerMenuProps) {
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
   const { data: user } = useSession();
   const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => setOpen(false), [pathname]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape') {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
     };
     const onPointerDown = (event: PointerEvent) => {
       if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
@@ -34,7 +44,7 @@ export function BurgerMenu() {
       <NavLink
         key={item.to}
         to={item.to}
-        className={({ isActive }) => `burger__link${isActive ? ' burger__link--active' : ''}`}
+        className={({ isActive }) => `${styles.link}${isActive ? ` ${styles.linkActive}` : ''}`}
         onClick={() => setOpen(false)}
       >
         {item.label}
@@ -42,24 +52,27 @@ export function BurgerMenu() {
     ));
 
   return (
-    <div className="burger" ref={containerRef}>
+    <div className={styles.burger} ref={containerRef}>
       <button
-        className="burger__button"
+        ref={buttonRef}
+        className={styles.button}
         type="button"
         aria-label={open ? ru.nav.close : ru.nav.menu}
         aria-expanded={open}
+        aria-controls="burger-menu-panel"
         onClick={() => setOpen((value) => !value)}
       >
-        <span />
-        <span />
-        <span />
+        <span className={styles.bar} />
+        <span className={styles.bar} />
+        <span className={styles.bar} />
       </button>
       {open && (
-        <nav className="burger__panel" aria-label={ru.nav.title}>
-          <p className="field__label">{ru.nav.sections}</p>
+        <nav id="burger-menu-panel" className={styles.panel} aria-label={ru.nav.title}>
+          <p className={styles.label}>{ru.nav.sections}</p>
           {links(privateNavItems(user?.role === 'admin'))}
-          <p className="field__label">{ru.nav.public}</p>
+          <p className={styles.label}>{ru.nav.public}</p>
           {links(publicNavItems())}
+          {accountActions}
         </nav>
       )}
     </div>

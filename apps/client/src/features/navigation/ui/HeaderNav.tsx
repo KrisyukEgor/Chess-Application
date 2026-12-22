@@ -3,15 +3,21 @@ import { NavLink } from 'react-router-dom';
 import { headerNavItems } from '@/features/navigation/model/nav-items';
 import { ru } from '@/shared/i18n';
 
-export function HeaderNav() {
+import styles from './HeaderNav.module.css';
+
+interface HeaderNavProps {
+  isAdmin?: boolean;
+}
+
+export function HeaderNav({ isAdmin = false }: HeaderNavProps) {
   return (
-    <nav className="header__nav" aria-label={ru.nav.title}>
-      {headerNavItems().map((item) => (
+    <nav className={styles.nav} aria-label={ru.nav.title}>
+      {headerNavItems(isAdmin).map((item) => (
         <NavLink
           key={item.to}
           to={item.to}
           className={({ isActive }) =>
-            `header__link${isActive ? ' header__link--active' : ''}`
+            `${styles.link}${isActive ? ` ${styles.linkActive}` : ''}`
           }
         >
           {item.label}

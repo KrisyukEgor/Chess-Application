@@ -1,0 +1,291 @@
+.header {
+  width: 100%;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  max-width: 1120px;
+  min-height: 64px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.header :global(.brand) {
+  min-height: 44px;
+}
+
+.header :global(.brand)::before {
+  background: transparent;
+  border-color: transparent;
+}
+
+.brandText {
+  min-width: 0;
+}
+
+.account {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-left: 2px;
+}
+
+.profile {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: 999px;
+}
+
+.profile:hover {
+  background: var(--surface-alt);
+  text-decoration: none;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text);
+  background: var(--surface-alt);
+  border-radius: 999px;
+}
+
+.username {
+  max-width: 140px;
+  overflow: hidden;
+  font-size: 1rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menuTrigger {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.menuTrigger:hover {
+  color: var(--text);
+  background: var(--surface-alt);
+}
+
+.icon {
+  width: 18px;
+  height: 18px;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 8px;
+  min-width: 200px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.menu :global(.button),
+.burgerAccount :global(.button) {
+  width: 100%;
+  min-height: 44px;
+  font-size: 1rem;
+  text-align: left;
+}
+
+.menuLabel {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.burgerAccount {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.guestNav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 4px;
+}
+
+.guestGhost,
+.guestPrimary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+
+.guestGhost {
+  color: var(--text);
+  background: transparent;
+  border-color: var(--border);
+}
+
+.guestGhost:hover {
+  background: var(--surface-alt);
+  text-decoration: none;
+}
+
+.guestGhostActive {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.guestPrimary {
+  color: var(--primary-text);
+  background: var(--brand);
+  border-color: var(--brand);
+}
+
+.guestPrimary:hover {
+  filter: brightness(1.08);
+  text-decoration: none;
+}
+
+.guestPrimaryActive {
+  filter: brightness(0.94);
+}
+
+.guestPrimaryActive:hover {
+  filter: brightness(0.94);
+}
+
+@media (max-width: 640px) {
+  .inner {
+    min-height: 56px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .right {
+    gap: 2px;
+  }
+
+  .menuTrigger,
+  .menu {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .brandText {
+    display: none;
+  }
+
+  .header :global(.brand) {
+    justify-content: center;
+    gap: 0;
+    min-width: 44px;
+    padding: 0;
+  }
+
+  .left {
+    gap: 0;
+  }
+
+  .username {
+    display: none;
+  }
+
+  .profile {
+    justify-content: center;
+    width: 44px;
+    padding: 0;
+  }
+
+  .avatar {
+    width: 28px;
+    height: 28px;
+  }
+
+  .account {
+    margin-left: 0;
+  }
+
+  .guestNav {
+    gap: 6px;
+    margin-left: 2px;
+  }
+
+  .guestGhost,
+  .guestPrimary {
+    padding: 0 10px;
+  }
+}
+
+@media (max-width: 380px) {
+  .inner {
+    padding: 0 10px;
+    gap: 4px;
+  }
+
+  .right {
+    gap: 0;
+  }
+
+  .guestNav {
+    gap: 4px;
+    margin-left: 0;
+  }
+
+  .guestGhost,
+  .guestPrimary {
+    padding: 0 8px;
+  }
+}

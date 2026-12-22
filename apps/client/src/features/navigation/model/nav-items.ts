@@ -5,21 +5,21 @@ export interface NavItem {
   label: string;
 }
 
-export function headerNavItems(): NavItem[] {
+export function headerNavItems(isAdmin = false): NavItem[] {
   return [
     { to: '/room', label: ru.nav.play },
     { to: '/history', label: ru.nav.history },
     { to: '/friends', label: ru.nav.friends },
+    ...(isAdmin ? [{ to: '/admin', label: ru.nav.admin }] : []),
   ];
 }
 
 export function privateNavItems(isAdmin: boolean): NavItem[] {
   return [
     { to: '/', label: ru.nav.home },
-    ...headerNavItems(),
+    ...headerNavItems(isAdmin),
     { to: '/profile', label: ru.nav.profile },
     { to: '/notifications', label: ru.nav.notifications },
-    ...(isAdmin ? [{ to: '/admin', label: ru.nav.admin }] : []),
   ];
 }
 

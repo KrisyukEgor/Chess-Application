@@ -59,7 +59,7 @@ export const ru = {
   register: {
     title: 'Регистрация',
     subtitle: 'Подтверждение почты обязательно',
-    tagline: 'Почта подтверждается письмом: без неё вход недоступен.',
+    tagline: 'Почта подтверждается письмом: без неё вход недоступен.',
     step: 'Шаг',
     continue: 'Продолжить',
     back: 'Назад',
@@ -116,6 +116,8 @@ export const ru = {
     profile: 'Профиль',
     notifications: 'Уведомления',
     admin: 'Админка',
+    accountMenu: 'Меню профиля',
+    account: 'Аккаунт',
     youAreHere: 'Вы здесь',
     login: 'Вход',
     register: 'Регистрация',

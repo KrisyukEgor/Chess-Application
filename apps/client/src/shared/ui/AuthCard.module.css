@@ -1,0 +1,26 @@
+.card :global(.button:not(.button--ghost):not(.button--danger)) {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+
+.card :global(.auth-links a),
+.card :global(.auth-card__note-links a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--brand);
+}
+
+.card :global(.auth-card__note-links) {
+  align-items: center;
+}
+
+.card :global(.field__toggle) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.route {
+  text-wrap: pretty;
+}

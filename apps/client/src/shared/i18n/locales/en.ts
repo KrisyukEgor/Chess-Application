@@ -118,6 +118,8 @@ export const en = {
     profile: 'Profile',
     notifications: 'Notifications',
     admin: 'Administration',
+    accountMenu: 'Account menu',
+    account: 'Account',
     youAreHere: 'You are here',
     login: 'Sign in',
     register: 'Sign up',

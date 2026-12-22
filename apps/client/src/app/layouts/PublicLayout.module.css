@@ -1,21 +1,19 @@
 .layout {
-  position: relative;
   min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.content {
+  flex: 1;
   display: grid;
   place-items: center;
+  width: 100%;
+  min-width: 0;
   padding: 32px 16px;
 }
 
-.landingLayout {
-  place-items: start center;
+.contentLanding {
+  display: block;
   padding: 0;
-}
-
-.theme {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }

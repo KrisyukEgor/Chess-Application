@@ -19,9 +19,12 @@ export function NotificationBell() {
     previous.current = count;
   }, [count]);
 
+  const label =
+    count > 0 ? `${ru.notifications.title}. ${ru.notifications.newCount(count)}` : ru.notifications.title;
+
   return (
-    <Link className="notification-bell" to="/notifications" aria-label={ru.notifications.title}>
-      <svg className="notification-bell__icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <Link className={styles.bell} to="/notifications" aria-label={label}>
+      <svg className={styles.icon} viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path
           d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"
           stroke="currentColor"
@@ -30,8 +33,11 @@ export function NotificationBell() {
           strokeLinejoin="round"
         />
       </svg>
-      <span className="notification-bell__label">{ru.notifications.title}</span>
-      {count > 0 && <span className={`badge ${styles.badge}`}>{count}</span>}
+      {count > 0 && (
+        <span className={styles.badge} aria-hidden="true">
+          {count}
+        </span>
+      )}
     </Link>
   );
 }

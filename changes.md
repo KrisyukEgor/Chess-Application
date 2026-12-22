@@ -1,5 +1,1331 @@
 # Changes
 
+## 2026-12-22 — Header: единая шапка private/public, правая зона без pill-рамок, адаптив 390px
+
+Шапка вынесена в общий `Header` с вариантами `private`/`public`: навигация с админкой и активным состоянием, чистые иконки уведомлений/языка/темы и профиль без лишних обводок, бургер с действиями аккаунта, адаптив от 360px; публичные страницы получили ту же шапку, исправлены контраст и цели auth-форм, устранены straggler-находки.
+
+### `apps/client/src/app/layouts/Header.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,164 @@
++import { useEffect, useRef, useState } from 'react';
++import { Link, NavLink, useLocation } from 'react-router-dom';
++
++import { useSession } from '@/entities/user';
++import { LogoutAllButton, LogoutButton } from '@/features/logout';
++import { BurgerMenu, HeaderNav } from '@/features/navigation';
++import { NotificationBell } from '@/features/notifications';
++import { ru } from '@/shared/i18n';
++import { ROUTES } from '@/shared/lib';
++import { LanguageToggle, ThemeToggle } from '@/shared/ui';
++
++import styles from './Header.module.css';
++
++interface HeaderProps {
++  variant: 'private' | 'public';
++}
++
++function Brand() {
++  return (
++    <Link className="brand" to={ROUTES.home} aria-label={ru.appName}>
++      <span className={styles.brandText}>{ru.appName}</span>
++    </Link>
++  );
++}
++
++function ChevronIcon() {
++  return (
++    <svg className={styles.icon} viewBox="0 0 24 24" fill="none" aria-hidden="true">
++      <path
++        d="m6 9 6 6 6-6"
++        stroke="currentColor"
++        strokeWidth="2"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      />
++    </svg>
++  );
++}
++
++function PrivateHeader() {
++  const { data: user } = useSession();
++  const [accountOpen, setAccountOpen] = useState(false);
++  const accountRef = useRef<HTMLDivElement>(null);
++  const menuButtonRef = useRef<HTMLButtonElement>(null);
++  const { pathname } = useLocation();
++
++  useEffect(() => setAccountOpen(false), [pathname]);
++
++  useEffect(() => {
++    if (!accountOpen) return;
++    const onKeyDown = (event: KeyboardEvent) => {
++      if (event.key === 'Escape') {
++        setAccountOpen(false);
++        menuButtonRef.current?.focus();
++      }
++    };
++    const onPointerDown = (event: PointerEvent) => {
++      if (!accountRef.current?.contains(event.target as Node)) {
++        setAccountOpen(false);
++      }
++    };
++    window.addEventListener('keydown', onKeyDown);
++    window.addEventListener('pointerdown', onPointerDown);
++    return () => {
++      window.removeEventListener('keydown', onKeyDown);
++      window.removeEventListener('pointerdown', onPointerDown);
++    };
++  }, [accountOpen]);
++
++  const username = user?.username ?? ru.nav.menu;
++  const initial = username.slice(0, 1).toUpperCase();
++  const isAdmin = user?.role === 'admin';
++  const accountActions = (
++    <div className={styles.burgerAccount}>
++      <p className={styles.menuLabel}>{ru.nav.account}</p>
++      <LogoutButton />
++      <LogoutAllButton />
++    </div>
++  );
++
++  return (
++    <header className={styles.header}>
++      <div className={styles.inner}>
++        <div className={styles.left}>
++          <Brand />
++          <HeaderNav isAdmin={isAdmin} />
++        </div>
++        <div className={styles.right}>
++          <NotificationBell />
++          <LanguageToggle />
++          <ThemeToggle />
++          <div className={styles.account} ref={accountRef}>
++            <Link
++              className={styles.profile}
++              to={ROUTES.profile}
++              aria-label={`${ru.nav.profile}: ${username}`}
++              title={username}
++            >
++              <span className={styles.avatar} aria-hidden="true">
++                {initial}
++              </span>
++              <span className={styles.username}>{username}</span>
++            </Link>
++            <button
++              ref={menuButtonRef}
++              type="button"
++              className={styles.menuTrigger}
++              aria-label={ru.nav.accountMenu}
++              aria-haspopup="true"
++              aria-expanded={accountOpen}
++              aria-controls="header-account-menu"
++              onClick={() => setAccountOpen((open) => !open)}
++            >
++              <ChevronIcon />
++            </button>
++            {accountOpen && (
++              <div id="header-account-menu" className={styles.menu}>
++                <LogoutButton />
++                <LogoutAllButton />
++              </div>
++            )}
++          </div>
++          <BurgerMenu accountActions={accountActions} />
++        </div>
++      </div>
++    </header>
++  );
++}
++
++function PublicHeader() {
++  return (
++    <header className={styles.header}>
++      <div className={styles.inner}>
++        <Brand />
++        <div className={styles.right}>
++          <LanguageToggle />
++          <ThemeToggle />
++          <nav className={styles.guestNav} aria-label={ru.landing.navLabel}>
++            <NavLink
++              to={ROUTES.login}
++              className={({ isActive }) =>
++                `${styles.guestGhost}${isActive ? ` ${styles.guestGhostActive}` : ''}`
++              }
++            >
++              {ru.landing.login}
++            </NavLink>
++            <NavLink
++              to={ROUTES.register}
++              className={({ isActive }) =>
++                `${styles.guestPrimary}${isActive ? ` ${styles.guestPrimaryActive}` : ''}`
++              }
++            >
++              {ru.landing.register}
++            </NavLink>
++          </nav>
++        </div>
++      </div>
++    </header>
++  );
++}
++
++export function Header({ variant }: HeaderProps) {
++  return variant === 'private' ? <PrivateHeader /> : <PublicHeader />;
++}
+```
+
+### `apps/client/src/app/layouts/Header.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,291 @@
++.header {
++  width: 100%;
++  background: var(--surface);
++  border-bottom: 1px solid var(--border);
++}
++
++.inner {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 16px;
++  width: 100%;
++  max-width: 1120px;
++  min-height: 64px;
++  margin: 0 auto;
++  padding: 0 20px;
++}
++
++.left {
++  display: flex;
++  align-items: center;
++  gap: 16px;
++  min-width: 0;
++}
++
++.right {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++}
++
++.header :global(.brand) {
++  min-height: 44px;
++}
++
++.header :global(.brand)::before {
++  background: transparent;
++  border-color: transparent;
++}
++
++.brandText {
++  min-width: 0;
++}
++
++.account {
++  position: relative;
++  display: flex;
++  align-items: center;
++  margin-left: 2px;
++}
++
++.profile {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  min-width: 44px;
++  min-height: 44px;
++  padding: 0 8px;
++  color: var(--text);
++  text-decoration: none;
++  border-radius: 999px;
++}
++
++.profile:hover {
++  background: var(--surface-alt);
++  text-decoration: none;
++}
++
++.avatar {
++  display: grid;
++  place-items: center;
++  flex: none;
++  width: 30px;
++  height: 30px;
++  font-size: 1rem;
++  font-weight: 600;
++  line-height: 1;
++  color: var(--text);
++  background: var(--surface-alt);
++  border-radius: 999px;
++}
++
++.username {
++  max-width: 140px;
++  overflow: hidden;
++  font-size: 1rem;
++  font-weight: 500;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.menuTrigger {
++  display: inline-grid;
++  place-items: center;
++  width: 44px;
++  height: 44px;
++  padding: 0;
++  color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-radius: 999px;
++  cursor: pointer;
++}
++
++.menuTrigger:hover {
++  color: var(--text);
++  background: var(--surface-alt);
++}
++
++.icon {
++  width: 18px;
++  height: 18px;
++}
++
++.menu {
++  position: absolute;
++  top: calc(100% + 8px);
++  right: 0;
++  z-index: 20;
++  display: grid;
++  gap: 8px;
++  min-width: 200px;
++  padding: 12px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 12px;
++  box-shadow: var(--shadow);
++}
++
++.menu :global(.button),
++.burgerAccount :global(.button) {
++  width: 100%;
++  min-height: 44px;
++  font-size: 1rem;
++  text-align: left;
++}
++
++.menuLabel {
++  font-size: 1rem;
++  font-weight: 600;
++  color: var(--muted);
++}
++
++.burgerAccount {
++  display: grid;
++  gap: 8px;
++  margin-top: 8px;
++  padding-top: 12px;
++  border-top: 1px solid var(--border);
++}
++
++.guestNav {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  margin-left: 4px;
++}
++
++.guestGhost,
++.guestPrimary {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 44px;
++  padding: 0 16px;
++  font-size: 1rem;
++  font-weight: 600;
++  white-space: nowrap;
++  text-decoration: none;
++  border: 1px solid transparent;
++  border-radius: 10px;
++}
++
++.guestGhost {
++  color: var(--text);
++  background: transparent;
++  border-color: var(--border);
++}
++
++.guestGhost:hover {
++  background: var(--surface-alt);
++  text-decoration: none;
++}
++
++.guestGhostActive {
++  background: var(--surface-alt);
++  color: var(--text);
++}
++
++.guestPrimary {
++  color: var(--primary-text);
++  background: var(--brand);
++  border-color: var(--brand);
++}
++
++.guestPrimary:hover {
++  filter: brightness(1.08);
++  text-decoration: none;
++}
++
++.guestPrimaryActive {
++  filter: brightness(0.94);
++}
++
++.guestPrimaryActive:hover {
++  filter: brightness(0.94);
++}
++
++@media (max-width: 640px) {
++  .inner {
++    min-height: 56px;
++    padding: 0 12px;
++    gap: 8px;
++  }
++
++  .right {
++    gap: 2px;
++  }
++
++  .menuTrigger,
++  .menu {
++    display: none;
++  }
++}
++
++@media (max-width: 520px) {
++  .brandText {
++    display: none;
++  }
++
++  .header :global(.brand) {
++    justify-content: center;
++    gap: 0;
++    min-width: 44px;
++    padding: 0;
++  }
++
++  .left {
++    gap: 0;
++  }
++
++  .username {
++    display: none;
++  }
++
++  .profile {
++    justify-content: center;
++    width: 44px;
++    padding: 0;
++  }
++
++  .avatar {
++    width: 28px;
++    height: 28px;
++  }
++
++  .account {
++    margin-left: 0;
++  }
++
++  .guestNav {
++    gap: 6px;
++    margin-left: 2px;
++  }
++
++  .guestGhost,
++  .guestPrimary {
++    padding: 0 10px;
++  }
++}
++
++@media (max-width: 380px) {
++  .inner {
++    padding: 0 10px;
++    gap: 4px;
++  }
++
++  .right {
++    gap: 0;
++  }
++
++  .guestNav {
++    gap: 4px;
++    margin-left: 0;
++  }
++
++  .guestGhost,
++  .guestPrimary {
++    padding: 0 8px;
++  }
++}
+```
+
+### `apps/client/src/app/layouts/PrivateLayout.tsx` — изменён
+
+```diff
+@@ -1,80 +1,11 @@
+-import { useEffect, useRef, useState } from 'react';
+-import { Link, Outlet, useLocation } from 'react-router-dom';
++import { Outlet } from 'react-router-dom';
+
+-import { useSession } from '@/entities/user';
+-import { LogoutAllButton, LogoutButton } from '@/features/logout';
+-import { BurgerMenu, HeaderNav } from '@/features/navigation';
+-import { NotificationBell } from '@/features/notifications';
+-import { ru } from '@/shared/i18n';
+-import { LanguageToggle, ThemeToggle } from '@/shared/ui';
+-
+-import styles from './PrivateLayout.module.css';
++import { Header } from './Header';
+
+ export function PrivateLayout() {
+-  const { data: user } = useSession();
+-  const [accountOpen, setAccountOpen] = useState(false);
+-  const accountRef = useRef<HTMLDivElement>(null);
+-  const { pathname } = useLocation();
+-
+-  useEffect(() => setAccountOpen(false), [pathname]);
+-
+-  useEffect(() => {
+-    if (!accountOpen) return;
+-    const onKeyDown = (event: KeyboardEvent) => {
+-      if (event.key === 'Escape') setAccountOpen(false);
+-    };
+-    const onPointerDown = (event: PointerEvent) => {
+-      if (!accountRef.current?.contains(event.target as Node)) setAccountOpen(false);
+-    };
+-    window.addEventListener('keydown', onKeyDown);
+-    window.addEventListener('pointerdown', onPointerDown);
+-    return () => {
+-      window.removeEventListener('keydown', onKeyDown);
+-      window.removeEventListener('pointerdown', onPointerDown);
+-    };
+-  }, [accountOpen]);
+-
+   return (
+     <div className="private-layout">
+-      <header className={`header ${styles.header}`}>
+-        <div className="header__left">
+-          <Link className="brand" to="/">
+-            {ru.appName}
+-          </Link>
+-          <HeaderNav />
+-        </div>
+-        <div className="header__side">
+-          <div className="header__account" ref={accountRef}>
+-            <button
+-              type="button"
+-              className="header__user"
+-              aria-expanded={accountOpen}
+-              aria-haspopup="menu"
+-              onClick={() => setAccountOpen((open) => !open)}
+-            >
+-              {user?.username ?? ru.nav.menu}
+-            </button>
+-            {accountOpen && (
+-              <div className="header__account-menu" role="menu">
+-                <Link
+-                  className="header__account-link"
+-                  to="/profile"
+-                  role="menuitem"
+-                  onClick={() => setAccountOpen(false)}
+-                >
+-                  {ru.nav.profile}
+-                </Link>
+-                <LogoutButton />
+-                <LogoutAllButton />
+-              </div>
+-            )}
+-          </div>
+-          <NotificationBell />
+-          <LanguageToggle />
+-          <ThemeToggle />
+-          <BurgerMenu />
+-        </div>
+-      </header>
++      <Header variant="private" />
+       <main>
+         <Outlet />
+       </main>
+```
+
+### `apps/client/src/app/layouts/PrivateLayout.module.css` — удалён
+
+```diff
+@@ -1,3 +0,0 @@
+-.header :global(.brand) {
+-  min-height: 44px;
+-}
+```
+
+### `apps/client/src/app/layouts/PublicLayout.tsx` — изменён
+
+```diff
+@@ -1,8 +1,8 @@
+ import { Outlet, useLocation } from 'react-router-dom';
+
+ import { ROUTES } from '@/shared/lib';
+-import { LanguageToggle, ThemeToggle } from '@/shared/ui';
+
++import { Header } from './Header';
+ import styles from './PublicLayout.module.css';
+
+ export function PublicLayout() {
+@@ -10,14 +10,11 @@ export function PublicLayout() {
+   const isLanding = pathname === ROUTES.home;
+
+   return (
+-    <div className={`${styles.layout}${isLanding ? ` ${styles.landingLayout}` : ''}`}>
+-      {!isLanding && (
+-        <div className={styles.theme}>
+-          <LanguageToggle />
+-          <ThemeToggle />
+-        </div>
+-      )}
+-      <Outlet />
++    <div className={styles.layout}>
++      <Header variant="public" />
++      <main className={`${styles.content}${isLanding ? ` ${styles.contentLanding}` : ''}`}>
++        <Outlet />
++      </main>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/app/layouts/PublicLayout.module.css` — изменён
+
+```diff
+@@ -1,21 +1,19 @@
+ .layout {
+-  position: relative;
+   min-height: 100vh;
++  display: flex;
++  flex-direction: column;
++}
++
++.content {
++  flex: 1;
+   display: grid;
+   place-items: center;
++  width: 100%;
++  min-width: 0;
+   padding: 32px 16px;
+ }
+
+-.landingLayout {
+-  place-items: start center;
++.contentLanding {
++  display: block;
+   padding: 0;
+ }
+-
+-.theme {
+-  position: absolute;
+-  top: 16px;
+-  right: 16px;
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-}
+```
+
+### `apps/client/src/features/navigation/model/nav-items.ts` — изменён
+
+```diff
+@@ -5,21 +5,21 @@ export interface NavItem {
+   label: string;
+ }
+
+-export function headerNavItems(): NavItem[] {
++export function headerNavItems(isAdmin = false): NavItem[] {
+   return [
+     { to: '/room', label: ru.nav.play },
+     { to: '/history', label: ru.nav.history },
+     { to: '/friends', label: ru.nav.friends },
++    ...(isAdmin ? [{ to: '/admin', label: ru.nav.admin }] : []),
+   ];
+ }
+
+ export function privateNavItems(isAdmin: boolean): NavItem[] {
+   return [
+     { to: '/', label: ru.nav.home },
+-    ...headerNavItems(),
++    ...headerNavItems(isAdmin),
+     { to: '/profile', label: ru.nav.profile },
+     { to: '/notifications', label: ru.nav.notifications },
+-    ...(isAdmin ? [{ to: '/admin', label: ru.nav.admin }] : []),
+   ];
+ }
+
+```
+
+### `apps/client/src/features/navigation/ui/HeaderNav.tsx` — изменён
+
+```diff
+@@ -3,15 +3,21 @@ import { NavLink } from 'react-router-dom';
+ import { headerNavItems } from '@/features/navigation/model/nav-items';
+ import { ru } from '@/shared/i18n';
+
+-export function HeaderNav() {
++import styles from './HeaderNav.module.css';
++
++interface HeaderNavProps {
++  isAdmin?: boolean;
++}
++
++export function HeaderNav({ isAdmin = false }: HeaderNavProps) {
+   return (
+-    <nav className="header__nav" aria-label={ru.nav.title}>
+-      {headerNavItems().map((item) => (
++    <nav className={styles.nav} aria-label={ru.nav.title}>
++      {headerNavItems(isAdmin).map((item) => (
+         <NavLink
+           key={item.to}
+           to={item.to}
+           className={({ isActive }) =>
+-            `header__link${isActive ? ' header__link--active' : ''}`
++            `${styles.link}${isActive ? ` ${styles.linkActive}` : ''}`
+           }
+         >
+           {item.label}
+```
+
+### `apps/client/src/features/navigation/ui/HeaderNav.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,46 @@
++.nav {
++  display: flex;
++  align-items: center;
++  gap: 2px;
++}
++
++.link {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  min-height: 44px;
++  padding: 0 12px;
++  font-size: 1rem;
++  font-weight: 500;
++  color: var(--muted);
++  text-decoration: none;
++  border-radius: 10px;
++}
++
++.link:hover {
++  color: var(--text);
++  text-decoration: none;
++  background: var(--surface-alt);
++}
++
++.linkActive {
++  font-weight: 600;
++  color: var(--text);
++}
++
++.linkActive::after {
++  content: '';
++  position: absolute;
++  right: 12px;
++  bottom: 4px;
++  left: 12px;
++  height: 2px;
++  background: var(--primary);
++  border-radius: 999px;
++}
++
++@media (max-width: 900px) {
++  .nav {
++    display: none;
++  }
++}
+```
+
+### `apps/client/src/features/navigation/ui/BurgerMenu.tsx` — изменён
+
+```diff
+@@ -1,22 +1,32 @@
+-import { useEffect, useRef, useState } from 'react';
++import { type ReactNode, useEffect, useRef, useState } from 'react';
+ import { NavLink, useLocation } from 'react-router-dom';
+
+ import { useSession } from '@/entities/user';
+ import { type NavItem, privateNavItems, publicNavItems } from '@/features/navigation/model/nav-items';
+ import { ru } from '@/shared/i18n';
+
+-export function BurgerMenu() {
++import styles from './BurgerMenu.module.css';
++
++interface BurgerMenuProps {
++  accountActions?: ReactNode;
++}
++
++export function BurgerMenu({ accountActions }: BurgerMenuProps) {
+   const [open, setOpen] = useState(false);
+   const { pathname } = useLocation();
+   const { data: user } = useSession();
+   const containerRef = useRef<HTMLDivElement>(null);
++  const buttonRef = useRef<HTMLButtonElement>(null);
+
+   useEffect(() => setOpen(false), [pathname]);
+
+   useEffect(() => {
+     if (!open) return;
+     const onKeyDown = (event: KeyboardEvent) => {
+-      if (event.key === 'Escape') setOpen(false);
++      if (event.key === 'Escape') {
++        setOpen(false);
++        buttonRef.current?.focus();
++      }
+     };
+     const onPointerDown = (event: PointerEvent) => {
+       if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+@@ -34,7 +44,7 @@ export function BurgerMenu() {
+       <NavLink
+         key={item.to}
+         to={item.to}
+-        className={({ isActive }) => `burger__link${isActive ? ' burger__link--active' : ''}`}
++        className={({ isActive }) => `${styles.link}${isActive ? ` ${styles.linkActive}` : ''}`}
+         onClick={() => setOpen(false)}
+       >
+         {item.label}
+@@ -42,24 +52,27 @@ export function BurgerMenu() {
+     ));
+
+   return (
+-    <div className="burger" ref={containerRef}>
++    <div className={styles.burger} ref={containerRef}>
+       <button
+-        className="burger__button"
++        ref={buttonRef}
++        className={styles.button}
+         type="button"
+         aria-label={open ? ru.nav.close : ru.nav.menu}
+         aria-expanded={open}
++        aria-controls="burger-menu-panel"
+         onClick={() => setOpen((value) => !value)}
+       >
+-        <span />
+-        <span />
+-        <span />
++        <span className={styles.bar} />
++        <span className={styles.bar} />
++        <span className={styles.bar} />
+       </button>
+       {open && (
+-        <nav className="burger__panel" aria-label={ru.nav.title}>
+-          <p className="field__label">{ru.nav.sections}</p>
++        <nav id="burger-menu-panel" className={styles.panel} aria-label={ru.nav.title}>
++          <p className={styles.label}>{ru.nav.sections}</p>
+           {links(privateNavItems(user?.role === 'admin'))}
+-          <p className="field__label">{ru.nav.public}</p>
++          <p className={styles.label}>{ru.nav.public}</p>
+           {links(publicNavItems())}
++          {accountActions}
+         </nav>
+       )}
+     </div>
+```
+
+### `apps/client/src/features/navigation/ui/BurgerMenu.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,77 @@
++.burger {
++  position: relative;
++}
++
++.button {
++  display: grid;
++  gap: 4px;
++  width: 44px;
++  height: 44px;
++  padding: 14px 11px;
++  background: transparent;
++  border: 0;
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.button:hover {
++  background: var(--surface-alt);
++}
++
++.bar {
++  display: block;
++  height: 2px;
++  background: var(--text);
++  border-radius: 999px;
++}
++
++.panel {
++  position: absolute;
++  top: calc(100% + 8px);
++  right: 0;
++  z-index: 20;
++  display: grid;
++  gap: 2px;
++  width: min(260px, calc(100vw - 32px));
++  max-height: 70vh;
++  overflow-y: auto;
++  padding: 12px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 12px;
++  box-shadow: var(--shadow);
++}
++
++.label {
++  margin-top: 8px;
++  font-size: 1rem;
++  font-weight: 600;
++  color: var(--muted);
++}
++
++.link {
++  display: flex;
++  align-items: center;
++  min-height: 44px;
++  padding: 0 10px;
++  font-size: 1rem;
++  color: var(--text);
++  text-decoration: none;
++  border-radius: 10px;
++}
++
++.link:hover,
++.linkActive {
++  background: var(--surface-alt);
++  text-decoration: none;
++}
++
++.linkActive {
++  font-weight: 600;
++}
++
++@media (min-width: 901px) {
++  .burger {
++    display: none;
++  }
++}
+```
+
+### `apps/client/src/features/notifications/ui/NotificationBell.tsx` — изменён
+
+```diff
+@@ -19,9 +19,12 @@ export function NotificationBell() {
+     previous.current = count;
+   }, [count]);
+
++  const label =
++    count > 0 ? `${ru.notifications.title}. ${ru.notifications.newCount(count)}` : ru.notifications.title;
++
+   return (
+-    <Link className="notification-bell" to="/notifications" aria-label={ru.notifications.title}>
+-      <svg className="notification-bell__icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
++    <Link className={styles.bell} to="/notifications" aria-label={label}>
++      <svg className={styles.icon} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+         <path
+           d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"
+           stroke="currentColor"
+@@ -30,8 +33,11 @@ export function NotificationBell() {
+           strokeLinejoin="round"
+         />
+       </svg>
+-      <span className="notification-bell__label">{ru.notifications.title}</span>
+-      {count > 0 && <span className={`badge ${styles.badge}`}>{count}</span>}
++      {count > 0 && (
++        <span className={styles.badge} aria-hidden="true">
++          {count}
++        </span>
++      )}
+     </Link>
+   );
+ }
+```
+
+### `apps/client/src/features/notifications/ui/NotificationBell.module.css` — изменён
+
+```diff
+@@ -1,3 +1,45 @@
++.bell {
++  position: relative;
++  display: inline-grid;
++  place-items: center;
++  width: 44px;
++  height: 44px;
++  color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-radius: 999px;
++}
++
++.bell:hover {
++  color: var(--text);
++  background: var(--surface-alt);
++  text-decoration: none;
++}
++
++.icon {
++  width: 20px;
++  height: 20px;
++}
++
++.badge {
++  position: absolute;
++  top: 4px;
++  right: 2px;
++  display: grid;
++  place-items: center;
++  min-width: 20px;
++  height: 20px;
++  padding: 0 4px;
++  font-size: 1rem;
++  font-weight: 600;
++  line-height: 1;
++  font-variant-numeric: tabular-nums;
++  color: var(--surface);
++  background: var(--accent);
++  border: 1px solid var(--surface);
++  border-radius: 999px;
++}
++
+ :global(:root[data-theme='light']) .badge {
+   color: var(--text);
+ }
+```
+
+### `apps/client/src/shared/ui/LanguageToggle.tsx` — изменён
+
+```diff
+@@ -1,5 +1,7 @@
+ import { availableLocales, getLocale, ru, setLocale } from '@/shared/i18n';
+
++import styles from './ToggleButton.module.css';
++
+ export function LanguageToggle() {
+   const current = getLocale();
+   const next =
+@@ -8,7 +10,7 @@ export function LanguageToggle() {
+   return (
+     <button
+       type="button"
+-      className="theme-toggle"
++      className={styles.toggle}
+       title={ru.language.toggle}
+       aria-label={ru.language.toggle}
+       onClick={() => setLocale(next)}
+```
+
+### `apps/client/src/shared/ui/ThemeToggle.tsx` — изменён
+
+```diff
+@@ -3,6 +3,36 @@ import { useEffect, useState } from 'react';
+ import { ru } from '@/shared/i18n';
+ import { applyTheme, getInitialTheme, saveTheme, Theme } from '@/shared/lib';
+
++import styles from './ToggleButton.module.css';
++
++function SunIcon() {
++  return (
++    <svg className={styles.icon} viewBox="0 0 24 24" fill="none" aria-hidden="true">
++      <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="2" />
++      <path
++        d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"
++        stroke="currentColor"
++        strokeWidth="2"
++        strokeLinecap="round"
++      />
++    </svg>
++  );
++}
++
++function MoonIcon() {
++  return (
++    <svg className={styles.icon} viewBox="0 0 24 24" fill="none" aria-hidden="true">
++      <path
++        d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a7 7 0 1 0 11 11Z"
++        stroke="currentColor"
++        strokeWidth="2"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      />
++    </svg>
++  );
++}
++
+ export function ThemeToggle() {
+   const [theme, setTheme] = useState<Theme>(getInitialTheme);
+
+@@ -14,12 +44,12 @@ export function ThemeToggle() {
+   return (
+     <button
+       type="button"
+-      className="theme-toggle"
++      className={styles.toggle}
+       title={ru.theme.toggle}
+       aria-label={ru.theme.toggle}
+       onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+     >
+-      {theme === 'dark' ? '☀' : '☾'}
++      {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+     </button>
+   );
+ }
+```
+
+### `apps/client/src/shared/ui/ToggleButton.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,26 @@
++.toggle {
++  display: inline-grid;
++  place-items: center;
++  width: 44px;
++  height: 44px;
++  padding: 0;
++  font: inherit;
++  font-size: 1rem;
++  font-weight: 600;
++  line-height: 1;
++  color: var(--muted);
++  background: transparent;
++  border: 0;
++  border-radius: 999px;
++  cursor: pointer;
++}
++
++.toggle:hover {
++  color: var(--text);
++  background: var(--surface-alt);
++}
++
++.icon {
++  width: 20px;
++  height: 20px;
++}
+```
+
+### `apps/client/src/shared/ui/AuthCard.tsx` — изменён
+
+```diff
+@@ -1,7 +1,6 @@
+ import type { ReactNode } from 'react';
+-import { Link } from 'react-router-dom';
+
+-import { ru } from '@/shared/i18n';
++import styles from './AuthCard.module.css';
+
+ interface AuthCardProps {
+   title: string;
+@@ -20,10 +19,7 @@ export function AuthCard({
+   children,
+ }: AuthCardProps) {
+   return (
+-    <section className="auth-card">
+-      <Link className="brand" to="/">
+-        {ru.appName}
+-      </Link>
++    <section className={`auth-card ${styles.card}`}>
+       <div className="auth-card__head">
+         <h1 className="auth-card__title">{title}</h1>
+         {subtitle && <p className="auth-card__subtitle">{subtitle}</p>}
+@@ -31,7 +27,7 @@ export function AuthCard({
+       {children}
+       {(note || noteLinks) && (
+         <footer className="auth-card__footer">
+-          {note && <p className="auth-card__route">{note}</p>}
++          {note && <p className={`auth-card__route ${styles.route}`}>{note}</p>}
+           {noteLinks && <div className="auth-card__note-links">{noteLinks}</div>}
+         </footer>
+       )}
+```
+
+### `apps/client/src/shared/ui/AuthCard.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,26 @@
++.card :global(.button:not(.button--ghost):not(.button--danger)) {
++  background: var(--brand);
++  border-color: var(--brand);
++}
++
++.card :global(.auth-links a),
++.card :global(.auth-card__note-links a) {
++  display: inline-flex;
++  align-items: center;
++  min-height: 44px;
++  color: var(--brand);
++}
++
++.card :global(.auth-card__note-links) {
++  align-items: center;
++}
++
++.card :global(.field__toggle) {
++  display: inline-flex;
++  align-items: center;
++  min-height: 44px;
++}
++
++.route {
++  text-wrap: pretty;
++}
+```
+
+### `apps/client/src/pages/landing/ui/LandingPage.tsx` — изменён
+
+```diff
+@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
+
+ import { ru } from '@/shared/i18n';
+ import { ROUTES } from '@/shared/lib';
+-import { LanguageToggle, Piece, ThemeToggle } from '@/shared/ui';
++import { Piece } from '@/shared/ui';
+
+ import styles from './LandingPage.module.css';
+
+@@ -67,26 +67,6 @@ function BoardPreview() {
+ export function LandingPage() {
+   return (
+     <div className={styles.landing}>
+-      <header className={styles.header}>
+-        <Link className="brand" to={ROUTES.home}>
+-          {ru.appName}
+-        </Link>
+-        <div className={styles.headerSide}>
+-          <div className={styles.toggles}>
+-            <LanguageToggle />
+-            <ThemeToggle />
+-          </div>
+-          <nav className={styles.nav} aria-label={ru.landing.navLabel}>
+-            <Link className="button button--ghost" to={ROUTES.login}>
+-              {ru.landing.login}
+-            </Link>
+-            <Link className={`button ${styles.primaryCta}`} to={ROUTES.register}>
+-              {ru.landing.register}
+-            </Link>
+-          </nav>
+-        </div>
+-      </header>
+-
+       <main className={styles.main}>
+         <section className={styles.hero}>
+           <div className={styles.copy}>
+```
+
+### `apps/client/src/pages/landing/ui/LandingPage.module.css` — изменён
+
+```diff
+@@ -9,40 +9,6 @@
+   min-width: 0;
+ }
+
+-.header {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  justify-content: space-between;
+-  gap: 12px 16px;
+-  min-height: 44px;
+-}
+-
+-.header :global(.brand) {
+-  min-height: 44px;
+-}
+-
+-.headerSide {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  justify-content: flex-end;
+-  gap: 8px 12px;
+-}
+-
+-.toggles {
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-}
+-
+-.nav {
+-  display: flex;
+-  flex-wrap: wrap;
+-  align-items: center;
+-  gap: 8px;
+-}
+-
+ .main {
+   display: flex;
+   flex-direction: column;
+@@ -183,6 +149,7 @@
+   font-size: 1rem;
+   line-height: 1.5;
+   color: var(--muted);
++  text-wrap: pretty;
+ }
+
+ .footer {
+@@ -256,7 +223,4 @@
+     gap: 20px;
+   }
+
+-  .headerSide {
+-    justify-content: flex-start;
+-  }
+ }
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -59,7 +59,7 @@ export const ru = {
+   register: {
+     title: 'Регистрация',
+     subtitle: 'Подтверждение почты обязательно',
+-    tagline: 'Почта подтверждается письмом: без неё вход недоступен.',
++    tagline: 'Почта подтверждается письмом: без неё вход недоступен.',
+     step: 'Шаг',
+     continue: 'Продолжить',
+     back: 'Назад',
+@@ -116,6 +116,8 @@ export const ru = {
+     profile: 'Профиль',
+     notifications: 'Уведомления',
+     admin: 'Админка',
++    accountMenu: 'Меню профиля',
++    account: 'Аккаунт',
+     youAreHere: 'Вы здесь',
+     login: 'Вход',
+     register: 'Регистрация',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -118,6 +118,8 @@ export const en = {
+     profile: 'Profile',
+     notifications: 'Notifications',
+     admin: 'Administration',
++    accountMenu: 'Account menu',
++    account: 'Account',
+     youAreHere: 'You are here',
+     login: 'Sign in',
+     register: 'Sign up',
+```
+
 ## 2026-12-22 — Главная: сверка с `functionality.md`, FSD-стили, i18n и визуальный проход impeccable
 
 Гостевой лендинг и кабинет авторизованного приведены к текущей дизайн-системе: убраны захардкоженные строки, исправлен ru/en-словарь (отсутствовал default-экспорт `en`), добавлены состояния сессий, адаптив, контраст AA и цели ≥44px в обеих темах.

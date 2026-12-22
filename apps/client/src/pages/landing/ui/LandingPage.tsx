@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { ru } from '@/shared/i18n';
 import { ROUTES } from '@/shared/lib';
-import { LanguageToggle, Piece, ThemeToggle } from '@/shared/ui';
+import { Piece } from '@/shared/ui';
 
 import styles from './LandingPage.module.css';
 
@@ -67,26 +67,6 @@ function BoardPreview() {
 export function LandingPage() {
   return (
     <div className={styles.landing}>
-      <header className={styles.header}>
-        <Link className="brand" to={ROUTES.home}>
-          {ru.appName}
-        </Link>
-        <div className={styles.headerSide}>
-          <div className={styles.toggles}>
-            <LanguageToggle />
-            <ThemeToggle />
-          </div>
-          <nav className={styles.nav} aria-label={ru.landing.navLabel}>
-            <Link className="button button--ghost" to={ROUTES.login}>
-              {ru.landing.login}
-            </Link>
-            <Link className={`button ${styles.primaryCta}`} to={ROUTES.register}>
-              {ru.landing.register}
-            </Link>
-          </nav>
-        </div>
-      </header>
-
       <main className={styles.main}>
         <section className={styles.hero}>
           <div className={styles.copy}>

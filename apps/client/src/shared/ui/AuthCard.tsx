@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 
-import { ru } from '@/shared/i18n';
+import styles from './AuthCard.module.css';
 
 interface AuthCardProps {
   title: string;
@@ -20,10 +19,7 @@ export function AuthCard({
   children,
 }: AuthCardProps) {
   return (
-    <section className="auth-card">
-      <Link className="brand" to="/">
-        {ru.appName}
-      </Link>
+    <section className={`auth-card ${styles.card}`}>
       <div className="auth-card__head">
         <h1 className="auth-card__title">{title}</h1>
         {subtitle && <p className="auth-card__subtitle">{subtitle}</p>}
@@ -31,7 +27,7 @@ export function AuthCard({
       {children}
       {(note || noteLinks) && (
         <footer className="auth-card__footer">
-          {note && <p className="auth-card__route">{note}</p>}
+          {note && <p className={`auth-card__route ${styles.route}`}>{note}</p>}
           {noteLinks && <div className="auth-card__note-links">{noteLinks}</div>}
         </footer>
       )}
