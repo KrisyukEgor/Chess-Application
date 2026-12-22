@@ -1,99 +1,132 @@
+import type { Color, PieceType } from '@chess/shared';
 import { Link } from 'react-router-dom';
 
-import { getLocale, ru } from '@/shared/i18n';
+import { ru } from '@/shared/i18n';
+import { ROUTES } from '@/shared/lib';
+import { LanguageToggle, Piece, ThemeToggle } from '@/shared/ui';
 
-const PREVIEW_SQUARES = Array.from({ length: 16 }, (_, idx) => {
-  const row = Math.floor(idx / 4);
-  const col = idx % 4;
-  return (row + col) % 2 === 1;
-});
+import styles from './LandingPage.module.css';
+
+const PREVIEW_ROWS = [
+  'r.bqk.nr',
+  'pppp.ppp',
+  '..n.....',
+  '..b.p...',
+  '..B.P...',
+  '.....N..',
+  'PPPP.PPP',
+  'RN.QKB.R',
+];
+
+const PREVIEW_LAST_MOVE = new Set(['f8', 'c5']);
+const FILES = 'abcdefgh';
+const PIECE_TYPES: Record<string, PieceType> = {
+  p: 'p',
+  n: 'n',
+  b: 'b',
+  r: 'r',
+  q: 'q',
+  k: 'k',
+};
+
+const FEATURES = [
+  { index: '01', ...ru.landing.features.rooms },
+  { index: '02', ...ru.landing.features.clocks },
+  { index: '03', ...ru.landing.features.archive },
+];
+
+function BoardPreview() {
+  return (
+    <div className={styles.board} aria-hidden="true">
+      {PREVIEW_ROWS.flatMap((row, rowIndex) =>
+        Array.from(row).map((cell, colIndex) => {
+          const square = `${FILES[colIndex]}${8 - rowIndex}`;
+          const dark = (rowIndex + colIndex) % 2 === 1;
+          const isPiece = cell !== '.';
+          const pieceType = isPiece ? PIECE_TYPES[cell.toLowerCase()] : null;
+          const pieceColor: Color = cell === cell.toUpperCase() ? 'w' : 'b';
+          const classes = [
+            styles.square,
+            dark ? styles.squareDark : styles.squareLight,
+            PREVIEW_LAST_MOVE.has(square) ? styles.squareLast : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
+          return (
+            <span key={square} className={classes}>
+              {pieceType && <Piece type={pieceType} color={pieceColor} className={styles.piece} />}
+            </span>
+          );
+        }),
+      )}
+    </div>
+  );
+}
 
 export function LandingPage() {
-  const isRu = getLocale() === 'ru';
-
   return (
-    <div className="landing">
-      <header className="landing__header">
-        <span className="brand">{ru.appName}</span>
-        <nav className="landing__nav" aria-label="Auth">
-          <Link className="button button--ghost" to="/login">
-            {isRu ? 'Войти' : 'Sign in'}
-          </Link>
-          <Link className="button" to="/register">
-            {isRu ? 'Регистрация' : 'Sign up'}
-          </Link>
-        </nav>
+    <div className={styles.landing}>
+      <header className={styles.header}>
+        <Link className="brand" to={ROUTES.home}>
+          {ru.appName}
+        </Link>
+        <div className={styles.headerSide}>
+          <div className={styles.toggles}>
+            <LanguageToggle />
+            <ThemeToggle />
+          </div>
+          <nav className={styles.nav} aria-label={ru.landing.navLabel}>
+            <Link className="button button--ghost" to={ROUTES.login}>
+              {ru.landing.login}
+            </Link>
+            <Link className={`button ${styles.primaryCta}`} to={ROUTES.register}>
+              {ru.landing.register}
+            </Link>
+          </nav>
+        </div>
       </header>
 
-      <main className="landing__hero">
-        <div className="landing__copy">
-          <span className="landing__eyebrow">
-            {isRu ? 'Онлайн-шахматы без лишнего шума' : 'Online chess without the clutter'}
-          </span>
-          <h1 className="landing__title">
-            {isRu
-              ? 'Играйте в классику и блиц в чистом интерфейсе'
-              : 'Play classical and blitz in a clean interface'}
-          </h1>
-          <p className="landing__subtitle">
-            {isRu
-              ? 'Создавайте комнаты по коду, следите за временем с точностью до миллисекунд и разбирайте историю партий.'
-              : 'Create rooms by code, track clocks with millisecond precision, and review your game history.'}
-          </p>
-          <div className="landing__actions">
-            <Link className="button button--large" to="/register">
-              {isRu ? 'Начать играть' : 'Start playing'}
-            </Link>
-            <Link className="button button--ghost button--large" to="/login">
-              {isRu ? 'Войти' : 'Sign in'}
-            </Link>
+      <main className={styles.main}>
+        <section className={styles.hero}>
+          <div className={styles.copy}>
+            <p className={styles.eyebrow}>{ru.landing.eyebrow}</p>
+            <h1 className={styles.title}>{ru.landing.title}</h1>
+            <p className={styles.subtitle}>{ru.landing.subtitle}</p>
+            <div className={styles.actions}>
+              <Link className={`button button--large ${styles.primaryCta}`} to={ROUTES.register}>
+                {ru.landing.start}
+              </Link>
+              <Link className="button button--ghost button--large" to={ROUTES.login}>
+                {ru.landing.login}
+              </Link>
+            </div>
           </div>
-        </div>
+          <div className={styles.visual}>
+            <BoardPreview />
+          </div>
+        </section>
 
-        <div className="landing__visual" aria-hidden="true">
-          <div className="landing-board">
-            {PREVIEW_SQUARES.map((dark, i) => (
-              <span
-                key={i}
-                className={`landing-board__sq ${dark ? 'landing-board__sq--dark' : 'landing-board__sq--light'}`}
-              />
-            ))}
-          </div>
-        </div>
+        <section className={styles.features} aria-labelledby="landing-features-title">
+          <h2 className={styles.srOnly} id="landing-features-title">
+            {ru.landing.featuresLabel}
+          </h2>
+          {FEATURES.map((feature) => (
+            <article className={styles.feature} key={feature.index}>
+              <span className={styles.featureIndex}>{feature.index}</span>
+              <h3 className={styles.featureTitle}>{feature.title}</h3>
+              <p className={styles.featureText}>{feature.text}</p>
+            </article>
+          ))}
+        </section>
       </main>
 
-      <section className="landing__features">
-        <article className="landing-feature">
-          <h2 className="landing-feature__title">
-            {isRu ? 'Комнаты по коду' : 'Room codes'}
-          </h2>
-          <p className="landing-feature__text">
-            {isRu
-              ? 'Мгновенное создание стола с нужным контролем времени и приглашением друга.'
-              : 'Instant table setup with custom time control and friend invites.'}
-          </p>
-        </article>
-        <article className="landing-feature">
-          <h2 className="landing-feature__title">
-            {isRu ? 'Живые часы и премувы' : 'Live clocks & premoves'}
-          </h2>
-          <p className="landing-feature__text">
-            {isRu
-              ? 'Синхронизация по серверу и плавный отклик доски в реальном времени.'
-              : 'Server-synced clocks and responsive real-time board.'}
-          </p>
-        </article>
-        <article className="landing-feature">
-          <h2 className="landing-feature__title">
-            {isRu ? 'Архив партий' : 'Game archive'}
-          </h2>
-          <p className="landing-feature__text">
-            {isRu
-              ? 'Полная история ходов в SAN и разбор завершённых игр.'
-              : 'Full SAN move history and review of completed games.'}
-          </p>
-        </article>
-      </section>
+      <footer className={styles.footer}>
+        <span>{ru.appName}</span>
+        <Link className={styles.footerLink} to={ROUTES.privacy}>
+          {ru.landing.privacy}
+        </Link>
+      </footer>
     </div>
   );
 }

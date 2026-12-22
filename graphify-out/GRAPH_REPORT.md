@@ -1,17 +1,17 @@
 # Graph Report - Chess-Application  (2026-12-22)
 
 ## Corpus Check
-- 507 files · ~633,940 words
+- 507 files · ~643,608 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 24 file(s) not represented in the graph (top: .css 12, (none) 8, .cmd 1)
+- Unclassified: 30 file(s) not represented in the graph (top: .css 18, (none) 8, .cmd 1)
 
 ## Summary
-- 6004 nodes · 12133 edges · 257 communities (225 shown, 32 thin omitted)
+- 6025 nodes · 12143 edges · 285 communities (243 shown, 42 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 594 edges (avg confidence: 0.88)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `586375c9`
+- Built from commit: `19cb69e9`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -20,14 +20,14 @@
 - user/index.ts
 - scripts
 - auth.constants.ts
-- auth.service.spec.ts
+- auth.service.ts
 - i18n/index.ts
 - Move
 - room.service.ts
-- auth.service.ts
+- test-users-seed.service.ts
 - User
 - Game
-- auth.service.spec.ts
+- SessionService
 - live-browser.js
 - compilerOptions
 - GameId
@@ -48,12 +48,12 @@
 - 20261112120000_auth_sessions/migration.sql
 - PrismaNotificationRepository
 - connectSSE
-- dependencies
+- react
 - shared/package.json
 - server/package.json
 - modern-screenshot.umd.js
 - el
-- AdminGuard
+- Руководство администратора
 - tasks
 - 20261130150000_spec_integrity/migration.sql
 - Game
@@ -68,11 +68,11 @@
 - actOnAgentTarget
 - HistoryService
 - notification.subscriber.ts
-- auth.constants.ts
+- auth.controller.ts
 - showToast
 - scripts
 - compilerOptions
-- react
+- use-admin.ts
 - room.events.ts
 - setLiveState
 - app.module.ts
@@ -100,7 +100,7 @@
 - AppModule
 - EmailTokenKind
 - GameId
-- PrismaFriendRepository
+- GameService
 - friend.controller.ts
 - CurrentUser
 - properties
@@ -123,22 +123,22 @@
 - 2026-11-30 — Вход и регистрация в жанре «приглашение»
 - main.tsx
 - FriendService
-- room.service.spec.ts
+- Player
 - AdminController
 - PrismaHistoryRepository
 - HistoryQueryDto
 - NotificationController
 - at
-- name
+- gameJoin
 - Room
 - doctor.md
-- .block
+- PrivateLayout.tsx
 - admin-create.mjs
 - AuthService
 - /game
-- dependencies
-- 2026-11-14 — application-слой партии
-- IUserRepository
+- auth.module.ts
+- FakeRepository
+- AdminPanel.tsx
 - 2026-11-30 — Главная в режиме «доска» и новый шелл
 - AppService
 - Extract Flow
@@ -149,7 +149,7 @@
 - Generate Report
 - GameId
 - gameMove
-- FakeRepository
+- ru
 - 2026-11-28 — Остаток этапа 3: массовый экспорт, частичный импорт, Swagger
 - 20261130140000_invitations/migration.sql
 - FriendSearchDto
@@ -185,7 +185,7 @@
 - DESIGN.md
 - @nestjs/common
 - Профиль и администрирование — kursach (backend)
-- Целостность БД по спецификации (доработка текущей схемы)
+- AdminAuditTab.tsx
 - 2026-11-27 — установка переносимых скиллов OpenCode
 - New visual work
 - optimize.md
@@ -199,7 +199,7 @@
 - Hardening Dimensions
 - Product
 - 2026-11-30 — Каркас «стол и бланк» на странице партии
-- main.ts
+- auth/index.ts
 - clarify.md
 - Nielsen's 10 Heuristics
 - polish.md
@@ -214,7 +214,7 @@
 - Shape
 - promotion
 - typeset.md
-- PrismaRoomRepository
+- mock.ts
 - room.controller.ts
 - AdminStatsPeriodConstraint
 - Changes log
@@ -239,10 +239,10 @@
 - Kursach — урезанная версия
 - Brainstorming
 - 2026-11-28 — Явная обратная связь о недоступном ходе
-- mock.ts
+- api/admin.ts
 - gameError
 - bolder.md
-- types/admin.ts
+- RawNotificationRepository
 - Ponytail
 - 20261130140000_invitations/migration.sql
 - messages
@@ -251,18 +251,45 @@
 - Scoring the report
 - ponytail-debt/SKILL.md
 - Receiving code review
-- ImportPgnDto
+- AdminUsersTab.tsx
 - Systematic debugging
 - TDD
 - Verification before completion
 - Writing for agents
 - Writing plans
+- raw-profile.repository.ts
 - Дизайн профиля: один лист
 - RawProfileRepository
 - HistoryRecord
+- ProfileController
+- FakeRepository
+- MakeMoveDto
+- profile.service.ts
+- user.entity.ts
 - asyncapi.yaml
+- HistoryQueryDto
+- PrismaProfileRepository
+- IRoomRepository
+- auth-acceptance.mjs
+- RawProfileRepository
+- admin-create.mjs
+- InMemoryUserRepository
+- 2026-11-27 — скиллы ponytail
+- План редизайна админ-панели (`/admin`, `AdminPanel`)
+- admin.events.ts
+- План редизайна фронтенда (`apps/client`)
+- endpoints
 - Дизайн публичных экранов: жанр «приглашение»
+- gamePong
+- gameState
+- Runbook — локальный запуск и приёмка
+- UpdateProfileDto
+- 2026-11-14 — упрощение application-слоя партии
+- default
+- Руководство пользователя
 - Дизайн уведомлений: журнал на столе
+- gameDrawOffer
+- gameResign
 
 ## God Nodes (most connected - your core abstractions)
 1. `Game` - 92 edges
@@ -291,11 +318,11 @@
 ## Import Cycles
 - None detected.
 
-## Communities (257 total, 32 thin omitted)
+## Communities (285 total, 42 thin omitted)
 
 ### Community 0 - "admin.service.ts"
-Cohesion: 0.08
-Nodes (12): SETTING_LIMITS, eventBus, FakeRepository, ADMIN_REPOSITORY, AdminStatsPeriod, AdminUserFilter, AuditRow, CountRow (+4 more)
+Cohesion: 0.13
+Nodes (10): SETTING_LIMITS, eventBus, ADMIN_REPOSITORY, AdminStatsPeriod, AdminUserFilter, AuditRow, CountRow, GameRow (+2 more)
 
 ### Community 1 - "user/index.ts"
 Cohesion: 0.03
@@ -306,40 +333,40 @@ Cohesion: 0.06
 Nodes (43): devDependencies, eslint@^9.21.0, eslint-config-prettier@^10.0.1, @eslint/js@^9.21.0, eslint-plugin-simple-import-sort@^12.1.1, globals@^17.14.0, prettier@^3.5.2, turbo@^2.4.4 (+35 more)
 
 ### Community 3 - "auth.constants.ts"
-Cohesion: 0.06
-Nodes (9): EmailMessage, EmailOutboxRecord, IEmailOutboxRepository, EmailQueueService, InMemoryEmailOutbox, StoredEmail, RecordingEmailQueue, PrismaEmailOutboxRepository (+1 more)
+Cohesion: 0.04
+Nodes (30): ACCESS_SESSION_CACHE_MS, EMAIL_BATCH_SIZE, EMAIL_MAX_ATTEMPTS, EMAIL_OUTBOX_REPOSITORY, EMAIL_POLL_INTERVAL_MS, EMAIL_RATE_PER_HOUR, EMAIL_RATE_PER_MINUTE, EMAIL_RATE_POSTPONE_MS (+22 more)
 
-### Community 4 - "auth.service.spec.ts"
-Cohesion: 0.06
-Nodes (18): @nestjs/jwt@^12.0.3, EMAIL_TOKEN_REPOSITORY, IMailer, RecordingMailer, ConsoleMailer, createMailer(), SmtpMailer, MailConfig (+10 more)
+### Community 4 - "auth.service.ts"
+Cohesion: 0.07
+Nodes (27): USER_REPOSITORY, AccessPayload, AuthResult, AuthTokens, RefreshPayload, RequestMeta, IEmailTokenRepository, IMailer (+19 more)
 
 ### Community 5 - "i18n/index.ts"
-Cohesion: 0.08
-Nodes (26): logout(), logoutAll(), sessionKey, sessionKeys, sessionsKey, clearSessionCache(), useLogout(), useLogoutAll() (+18 more)
+Cohesion: 0.06
+Nodes (40): fetchSession(), logout(), logoutAll(), fetchSessions(), revokeSession(), sessionKey, sessionKeys, sessionsKey (+32 more)
 
 ### Community 6 - "Move"
-Cohesion: 0.07
-Nodes (15): UseWsAuth(), GAME_ACCESS_CLIENT, GAME_REPOSITORY, GameSnapshot, MoveTiming, DrawOfferedEvent, GameFinishedEvent, MoveMadeEvent (+7 more)
+Cohesion: 0.09
+Nodes (12): GAME_ACCESS_CLIENT, GAME_REPOSITORY, IGameAccessClient, GameSnapshot, DrawOfferedEvent, GameFinishedEvent, TakebackRequestedEvent, MonolithGameAccessClient (+4 more)
 
 ### Community 7 - "room.service.ts"
-Cohesion: 0.18
-Nodes (7): GAME_CLIENT, ROOM_REPOSITORY, PlayerJoinedRoomEvent, RematchAcceptedEvent, RematchRequestedEvent, RoomCreatedEvent, RoomGameStartedEvent
+Cohesion: 0.15
+Nodes (10): GAME_CLIENT, ROOM_REPOSITORY, JoinRoomResult, PlayerJoinedRoomEvent, PlayerLeftRoomEvent, RematchAcceptedEvent, RematchRequestedEvent, RoomCreatedEvent (+2 more)
 
-### Community 8 - "auth.service.ts"
-Cohesion: 0.07
-Nodes (15): bcryptjs@^3.0.3, [email, username], normalized, now, password, prehash, prisma, BCRYPT_COST (+7 more)
+### Community 8 - "test-users-seed.service.ts"
+Cohesion: 0.15
+Nodes (4): BCRYPT_COST, BCRYPT_PREHASH, TEST_ACCOUNTS, TestUsersSeedService
 
 ### Community 9 - "User"
 Cohesion: 0.06
-Nodes (14): cookieFrom(), json(), main(), prisma, request(), suffix, waitForVerificationToken(), CleanupUserRepository (+6 more)
+Nodes (9): CleanupUserRepository, InMemoryUserRepository, makeUser(), prehash(), User, RawUserRepository, Профиль, 1. Каркас, на который встаёт остальное (+1 more)
 
 ### Community 10 - "Game"
 Cohesion: 0.04
 Nodes (54): 2026-11-29 — Функциональные дыры, присутствие и приёмка, `apps/client/src/entities/admin/api/admin.ts` — изменён, `apps/client/src/entities/user/api/auth.ts` — изменён, `apps/client/src/features/admin/model/use-admin.ts` — изменён, `apps/client/src/features/admin/ui/AdminPanel.tsx` — изменён, `apps/client/src/features/friends/ui/FriendsPanel.tsx` — изменён, `apps/client/src/features/notifications/ui/NotificationBell.tsx` — изменён, `apps/client/src/features/notifications/ui/NotificationsPanel.tsx` — изменён (+46 more)
 
-### Community 11 - "auth.service.spec.ts"
-Cohesion: 0.05
-Nodes (26): @nestjs/websockets@^11.0.11, AccessPayload, AuthResult, AuthTokens, RefreshPayload, RefreshResult, RequestMeta, SessionService (+18 more)
+### Community 11 - "SessionService"
+Cohesion: 0.09
+Nodes (13): RefreshResult, SessionService, 2026-11-13 — разделение AuthService, `apps/server/src/auth/application/auth.service.spec.ts` — изменён, `apps/server/src/auth/application/auth.service.ts` — изменён, `apps/server/src/auth/application/auth.types.ts` — изменён, `apps/server/src/auth/application/index.ts` — изменён, `apps/server/src/auth/application/session.service.ts` — новый файл (+5 more)
 
 ### Community 12 - "live-browser.js"
 Cohesion: 0.03
@@ -350,8 +377,8 @@ Cohesion: 0.07
 Nodes (26): compilerOptions, incremental, outDir, extends, include, compilerOptions, allowSyntheticDefaultImports, baseUrl (+18 more)
 
 ### Community 14 - "GameId"
-Cohesion: 0.06
-Nodes (15): ConcurrencyTrackingRepository, FakeGameRepository, setup(), started(), timeControl(), apply(), fenAfter(), move() (+7 more)
+Cohesion: 0.11
+Nodes (8): timeControl(), apply(), fenAfter(), move(), PrismaGameRepository, RawGameRepository, playE4(), Этап 5. Игра в реальном времени (4.2.6)
 
 ### Community 15 - "2026-11-29 — Проверка реального фронтенда и исправления UI/UX"
 Cohesion: 0.09
@@ -365,41 +392,37 @@ Nodes (24): 1. Accessibility (VoiceOver / TalkBack), 2. Performance, 3. Appearan
 Cohesion: 0.09
 Nodes (21): compilerOptions, allowImportingTsExtensions, baseUrl, isolatedModules, jsx, lib, module, moduleDetection (+13 more)
 
-### Community 18 - "FriendRequest"
-Cohesion: 0.07
-Nodes (5): befriend(), FakeRepository, RequestDirection, FriendRequest, FriendRequestProps
-
 ### Community 19 - "apiRequest"
-Cohesion: 0.12
-Nodes (27): RoomPage, acceptRematch(), cancelRoom(), createRoom(), getRoom(), getRoomByCode(), joinRoom(), JoinRoomResult (+19 more)
+Cohesion: 0.10
+Nodes (30): Direction contract, Game & room surfaces — apps/client, RoomPage, acceptRematch(), cancelRoom(), createRoom(), getRoom(), getRoomByCode() (+22 more)
 
 ### Community 20 - "compilerOptions"
 Cohesion: 0.09
 Nodes (20): compilerOptions, baseUrl, outDir, paths, rootDir, extends, include, compilerOptions (+12 more)
 
 ### Community 21 - "client/package.json"
-Cohesion: 0.07
-Nodes (31): chess.js@^1.4.0, @chess/shared@workspace:*, devDependencies, rimraf@^6.0.1, @types/node@^22.13.10, @types/react@^19.0.10, @types/react-dom@^19.0.4, typescript@^5.8.2 (+23 more)
+Cohesion: 0.06
+Nodes (40): dependencies, chess.js@^1.4.0, @chess/shared@workspace:*, react@^19.0.0, react-dom@^19.0.0, react-hook-form@^7.92.0, react-router-dom@^7.18.5, socket.io-client@^4.8.4 (+32 more)
 
 ### Community 22 - "Session"
-Cohesion: 0.05
-Nodes (6): InMemorySessionRepository, Session, SessionProps, ISessionRepository, PrismaSessionRepository, RawSessionRepository
+Cohesion: 0.06
+Nodes (4): InMemorySessionRepository, Session, PrismaSessionRepository, RawSessionRepository
 
 ### Community 23 - "react-router-dom"
-Cohesion: 0.07
-Nodes (34): react-hook-form@^7.92.0, fetchSession(), fetchSessions(), revokeSession(), useForgotPassword(), ForgotPasswordForm(), ForgotPasswordValues, useLogin() (+26 more)
+Cohesion: 0.08
+Nodes (28): ForgotPasswordForm(), ForgotPasswordValues, LoginForm(), LoginFormValues, RegisterForm(), RegisterFormValues, useResetPassword(), ResetPasswordForm() (+20 more)
 
 ### Community 25 - "use-game-board.ts"
-Cohesion: 0.11
-Nodes (32): Direction contract, Game & room surfaces — apps/client, isLegalMove(), lastMoveColor(), legalTargets(), pieceAt(), asTurn(), decidePremove() (+24 more)
+Cohesion: 0.19
+Nodes (21): isLegalMove(), legalTargets(), pieceAt(), asTurn(), decidePremove(), isPremovePlayable(), Premove, PremoveDecision (+13 more)
 
 ### Community 26 - "game.aggregate.ts"
 Cohesion: 0.04
 Nodes (51): 2026-11-29 — Приглашения друзьям и игровой UX, `apps/client/package.json` — изменён, `apps/client/src/entities/friend/api/friends.ts` — новый файл, `apps/client/src/entities/friend/index.ts` — новый файл, `apps/client/src/entities/game/model/notation.test.ts` — новый файл, `apps/client/src/entities/game/model/notation.ts` — новый файл, `apps/client/src/entities/game/model/premove.test.ts` — новый файл, `apps/client/src/entities/game/model/premove.ts` — новый файл (+43 more)
 
 ### Community 27 - "chess.ts"
-Cohesion: 0.14
-Nodes (19): HistoryViewerProps, ChessMoveDto, CreateRoomDto, DrawReason, GameErrorDto, GameStatus, JoinRoomDto, Piece (+11 more)
+Cohesion: 0.08
+Nodes (28): MonthGroup, HistoryViewerProps, Глобальные ограничения, Данные, Ошибки и проверки, План, Целостность БД по спецификации (доработка текущей схемы), Цель и архитектура (+20 more)
 
 ### Community 28 - "postgres"
 Cohesion: 0.05
@@ -409,25 +432,21 @@ Nodes (36): postgres, PGADMIN_DEFAULT_EMAIL, PGADMIN_DEFAULT_PASSWORD, POSTGRES_
 Cohesion: 0.04
 Nodes (46): 2026-11-29 — Kursach: frontend для всех backend-модулей, `apps/client/package.json` — изменён, `apps/client/src/app/router.tsx` — изменён, `apps/client/src/entities/admin/api/admin.ts` — новый файл, `apps/client/src/entities/admin/index.ts` — новый файл, `apps/client/src/entities/friend/api/friends.ts` — новый файл, `apps/client/src/entities/friend/index.ts` — новый файл, `apps/client/src/entities/game/index.ts` — изменён (+38 more)
 
-### Community 30 - "PrismaNotificationRepository"
-Cohesion: 0.09
-Nodes (3): NotificationRecord, PrismaNotificationRepository, RawNotificationRepository
-
 ### Community 31 - "connectSSE"
 Cohesion: 0.04
 Nodes (105): abortSvelteComponentInjection(), applyPlaceholderSizingStyles(), applySavedSessionMeta(), captureAndEmit(), checkpointPayload(), clampVariantIndex(), clearHandled(), closedClipPath() (+97 more)
 
-### Community 32 - "dependencies"
-Cohesion: 0.07
-Nodes (28): dependencies, chess.js@^1.0.0-beta.9, @chess/shared@workspace:*, cookie-parser@^1.4.7, @nestjs/common@^11.0.11, @nestjs/config@^12.0.1, @nestjs/core@^11.0.11, @nestjs/passport@^12.0.0 (+20 more)
+### Community 32 - "react"
+Cohesion: 0.09
+Nodes (15): lastMoveColor(), useGameSounds(), GameControls(), GameView(), CONFIRM, ConfirmAction, HELD_TONE_CLASS, HeldPanel() (+7 more)
 
 ### Community 33 - "shared/package.json"
 Cohesion: 0.15
 Nodes (14): devDependencies, rimraf@^6.0.1, typescript@^5.8.2, rimraf, typescript, main, name, private (+6 more)
 
 ### Community 34 - "server/package.json"
-Cohesion: 0.07
-Nodes (40): devDependencies, jest@^30.5.2, @nestjs/cli@^11.0.5, @nestjs/schematics@^11.0.2, nodemon@^3.1.14, prisma@^6.4.1, rimraf@^6.0.1, ts-jest@^29.4.15 (+32 more)
+Cohesion: 0.04
+Nodes (67): dependencies, bcryptjs@^3.0.3, chess.js@^1.0.0-beta.9, @chess/shared@workspace:*, class-transformer@^0.5.1, @nestjs/common@^11.0.11, @nestjs/config@^12.0.1, @nestjs/jwt@^12.0.3 (+59 more)
 
 ### Community 35 - "modern-screenshot.umd.js"
 Cohesion: 0.09
@@ -437,9 +456,9 @@ Nodes (53): ae(), be(), bt(), Ce(), Ct(), de(), dt(), _e() (+45 more)
 Cohesion: 0.06
 Nodes (65): actionLabel(), applyConfigureBarChrome(), barPaletteForTheme(), bindConfigureCountPillTooltip(), bindConfigureInlineControlHover(), bindConfigureModifierPillHover(), buildConfigureActionControl(), buildConfigureCountControl() (+57 more)
 
-### Community 37 - "AdminGuard"
-Cohesion: 0.11
-Nodes (14): Руководство администратора, Создание и отзыв прав, Типовые случаи, Экран `/admin`, 2. Запуск, 3. Проверки, 4. Типовые проблемы, 5. Администрирование (+6 more)
+### Community 37 - "Руководство администратора"
+Cohesion: 0.25
+Nodes (4): Руководство администратора, Создание и отзыв прав, Типовые случаи, Экран `/admin`
 
 ### Community 38 - "tasks"
 Cohesion: 0.12
@@ -450,32 +469,28 @@ Cohesion: 0.06
 Nodes (45): "games", "rooms", rooms_game_id_key, "users", users_email_key, users_username_key, "email_outbox", email_outbox_next_attempt_at_idx (+37 more)
 
 ### Community 40 - "Game"
-Cohesion: 0.07
-Nodes (11): GameService, agedGame(), staleGame(), Game, GameCreationOptions, MoveOutcome, started(), startedGame() (+3 more)
+Cohesion: 0.08
+Nodes (5): ConcurrencyTrackingRepository, FakeGameRepository, setup(), Game, Комнаты
 
 ### Community 41 - "SessionService"
 Cohesion: 0.05
 Nodes (44): 2026-11-29 — Kursach: профиль и администрирование на backend, `apps/server/package.json` — изменён, `apps/server/prisma/migrations/20261129140000_profile_admin/migration.sql` — новый файл, `apps/server/prisma/schema.prisma` — изменён, `apps/server/scripts/admin-create.mjs` — новый файл, `apps/server/scripts/admin-disable.mjs` — новый файл, `apps/server/src/admin/admin.module.ts` — новый файл, `apps/server/src/admin/application/admin.service.spec.ts` — новый файл (+36 more)
 
 ### Community 42 - "pgn.ts"
-Cohesion: 0.22
-Nodes (8): perft(), escapeTag(), formatClock(), PgnNames, resultTag(), TERMINATION, toPgn(), wrapMovetext()
-
-### Community 43 - "auth.controller.ts"
-Cohesion: 0.09
-Nodes (11): AuthController, AuthCookies, cookieOptions(), AuthPresenter, UseAuth(), DeleteAccountDto, ForgotPasswordDto, LoginDto (+3 more)
+Cohesion: 0.31
+Nodes (7): escapeTag(), formatClock(), PgnNames, resultTag(), TERMINATION, toPgn(), wrapMovetext()
 
 ### Community 44 - "board-view.ts"
 Cohesion: 0.11
 Nodes (26): CAPTURE_ORDER, capturedPieces(), ClockAnchor, COLOR_NAMES, EMPTY_SQUARE, formatClock(), kingSquare(), materialBalance() (+18 more)
 
 ### Community 45 - "friend.service.ts"
-Cohesion: 0.07
+Cohesion: 0.08
 Nodes (20): FRIEND_REPOSITORY, HISTORY_CLIENT, ROOM_CLIENT, USER_DIRECTORY, eventBus, history, rooms, users (+12 more)
 
 ### Community 46 - "notification.subscriber.ts"
 Cohesion: 0.10
-Nodes (7): AdminGameTerminatedEvent, UserBlockedEvent, UserUnblockedEvent, FriendRequestAcceptedEvent, FriendRequestSentEvent, NotificationService, NotificationEventSubscriber
+Nodes (5): FriendRequestAcceptedEvent, FriendRequestSentEvent, NOTIFICATION_REPOSITORY, NotificationService, NotificationEventSubscriber
 
 ### Community 47 - "initPageChat"
 Cohesion: 0.08
@@ -490,16 +505,16 @@ Cohesion: 0.18
 Nodes (23): actOnAgentTarget(), agentTargetBusyReason(), agentTargetOverlayGone(), agentTargetTaken(), buildPlaceholderResizeHandles(), claimAgentTarget(), claimAndActOnAgentTarget(), cursorForPlaceholderEdge() (+15 more)
 
 ### Community 50 - "HistoryService"
-Cohesion: 0.18
-Nodes (4): MonolithHistoryClient, HistoryService, HistoryFilters, Доступ
+Cohesion: 0.21
+Nodes (3): MonolithHistoryClient, HistoryService, HistoryFilters
 
 ### Community 51 - "notification.subscriber.ts"
-Cohesion: 0.14
-Nodes (13): 1. Концепция и дизайн-система, 2. Детальный разбор по страницам и компонентам, 3. Порядок реализации по этапам, Auth-страницы (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/confirm-email`, `/privacy`), Главная для авторизованных `/` (`HomePage`), Друзья и уведомления (`/friends`, `/notifications`), История партий (`/history`, `/history/:id`), Лобби и комната (`/room`, `/room/:id`) (+5 more)
+Cohesion: 0.15
+Nodes (12): HomePage(), 2. Детальный разбор по страницам и компонентам, Auth-страницы (`/login`, `/register`, `/forgot-password`, `/reset-password`, `/confirm-email`, `/privacy`), Главная для авторизованных `/` (`HomePage`), Друзья и уведомления (`/friends`, `/notifications`), История партий (`/history`, `/history/:id`), Лобби и комната (`/room`, `/room/:id`), Профиль и Админка (`/profile`, `/profiles/:id`, `/admin`) (+4 more)
 
-### Community 52 - "auth.constants.ts"
-Cohesion: 0.10
-Nodes (28): ACCESS_SESSION_CACHE_MS, EMAIL_BATCH_SIZE, EMAIL_MAX_ATTEMPTS, EMAIL_OUTBOX_REPOSITORY, EMAIL_POLL_INTERVAL_MS, EMAIL_RATE_PER_HOUR, EMAIL_RATE_PER_MINUTE, EMAIL_RATE_POSTPONE_MS (+20 more)
+### Community 52 - "auth.controller.ts"
+Cohesion: 0.12
+Nodes (9): AuthCookies, cookieOptions(), AuthPresenter, DeleteAccountDto, ForgotPasswordDto, LoginDto, RegisterDto, ResetPasswordDto (+1 more)
 
 ### Community 53 - "showToast"
 Cohesion: 0.08
@@ -513,9 +528,9 @@ Nodes (16): scripts, admin:create, admin:disable, build, check:auth, check:contr
 Cohesion: 0.18
 Nodes (10): compilerOptions, allowSyntheticDefaultImports, composite, module, moduleResolution, noEmit, skipLibCheck, strict (+2 more)
 
-### Community 56 - "react"
-Cohesion: 0.06
-Nodes (38): updateSettings(), adminActionHint(), adminActionLabel(), adminConfirmTitle(), Pending, PendingAction, AdminActions, AdminPeriodState (+30 more)
+### Community 56 - "use-admin.ts"
+Cohesion: 0.12
+Nodes (6): AdminActions, useSettings(), AdminSettingsCard(), SETTING_KEYS, SETTING_LIMITS, SettingsForm
 
 ### Community 57 - "room.events.ts"
 Cohesion: 0.05
@@ -526,12 +541,8 @@ Cohesion: 0.08
 Nodes (73): applyLiveBarPreference(), beginNewLiveConfiguration(), cancelEditing(), cancelEditingToPicking(), cancelInsertConfigure(), cleanup(), cleanupAcceptedSession(), clearAnnotations() (+65 more)
 
 ### Community 59 - "app.module.ts"
-Cohesion: 0.15
-Nodes (6): AdminModule, AppController, AppService, FriendsModule, HistoryModule, appConfig
-
-### Community 60 - "IProfileRepository"
-Cohesion: 0.07
-Nodes (6): PROFILE_REPOSITORY, ProfileService, IProfileRepository, UpdateProfileDto, ProfileController, ProfileModule
+Cohesion: 0.12
+Nodes (7): AdminModule, AppController, AppService, FriendsModule, HistoryModule, ProfileModule, appConfig
 
 ### Community 61 - "MakeMoveDto"
 Cohesion: 0.05
@@ -550,8 +561,8 @@ Cohesion: 0.22
 Nodes (8): allowBuilds, esbuild, @parcel/watcher, prisma, @prisma/client, @prisma/engines, @scarf/scarf, packages
 
 ### Community 65 - "notification.service.ts"
-Cohesion: 0.14
-Nodes (6): NOTIFICATION_REPOSITORY, NOTIFICATION_TYPES, NotificationSettingsMap, Row, NOTIFICATION_COLUMNS, Row
+Cohesion: 0.12
+Nodes (8): NOTIFICATION_TYPES, FakeRepository, INotificationRepository, NotificationRecord, NotificationSettingsMap, Row, NOTIFICATION_COLUMNS, Row
 
 ### Community 66 - "scheduleAcceptCleanup"
 Cohesion: 0.18
@@ -566,8 +577,8 @@ Cohesion: 0.19
 Nodes (17): createLiveBrowserSessionState(), clearHandled(), clearScrollY(), clearSession(), isHandled(), loadSession(), markHandled(), nextCheckpointRevision() (+9 more)
 
 ### Community 71 - "Changes"
-Cohesion: 0.05
-Nodes (39): 2026-11-13, 2026-11-13 — cron для очистки auth, 2026-11-13 — скилл changes-log, 2026-11-14 — упрощение application-слоя партии, 2026-11-27 — graphify: OpenCode-плагин и git-хуки, 2026-11-27 — скиллы ponytail, 2026-11-27 — статус реализации, 2026-11-28 — DESIGN.md под собранный мир «Клубный стол» (+31 more)
+Cohesion: 0.06
+Nodes (35): 2026-11-13, 2026-11-13 — cron для очистки auth, 2026-11-13 — скилл changes-log, 2026-11-14 — application-слой партии, 2026-11-27 — graphify: OpenCode-плагин и git-хуки, 2026-11-27 — статус реализации, 2026-11-28 — DESIGN.md под собранный мир «Клубный стол», 2026-11-28 — Дизайн-бриф игровых экранов: «Клубный стол» (+27 more)
 
 ### Community 72 - "20261114120000_game_state_fields/migration.sql"
 Cohesion: 0.05
@@ -579,7 +590,7 @@ Nodes (32): Step 1: Parse the request, Step 2: Reuse the page, then start, Step 
 
 ### Community 74 - "ProfilePanel.tsx"
 Cohesion: 0.11
-Nodes (25): ProfilePage, PublicProfilePage, getCountries(), getMyProfile(), getPublicProfile(), updateProfile(), profileKeys, deleteAccount() (+17 more)
+Nodes (26): ProfilePage, PublicProfilePage, getCountries(), getMyProfile(), getPublicProfile(), updateProfile(), profileKeys, deleteAccount() (+18 more)
 
 ### Community 75 - "showToast"
 Cohesion: 0.05
@@ -598,32 +609,36 @@ Cohesion: 0.25
 Nodes (7): Документация и приёмка, Исключено по решению пользователя, Остаток плана kursach — без Rabbit/CI/бэкапов, Присутствие и Web Notifications, Проверки, Функциональные дыры, ProfileStatsDto
 
 ### Community 80 - "apiRequest"
-Cohesion: 0.09
-Nodes (45): FriendsPage, answerInvitation(), answerRequest(), blockFriend(), createInvitation(), CreateInvitationInput, friendGames(), listFriends() (+37 more)
+Cohesion: 0.10
+Nodes (43): answerInvitation(), answerRequest(), blockFriend(), createInvitation(), CreateInvitationInput, friendGames(), listFriends(), listInvitations() (+35 more)
 
 ### Community 81 - "packages_shared_dist_index"
-Cohesion: 0.06
-Nodes (19): FriendInvitationProps, DrawOffer, GameProps, TakebackRequest, AUTO_ABORT_MS, MAX_RTT_COMPENSATION_MS, PROMOTION_PIECES, UCI_PATTERN (+11 more)
+Cohesion: 0.04
+Nodes (28): FriendInvitationProps, perft(), DrawOffer, GameProps, MoveOutcome, TakebackRequest, AUTO_ABORT_MS, MAX_RTT_COMPENSATION_MS (+20 more)
 
 ### Community 82 - "live-browser-ignores.js"
 Cohesion: 0.52
 Nodes (6): globToRegex(), matchesScope(), normalizeIgnoreRule(), normalizeIgnoreValue(), pageCandidates(), resolveDetectIgnores()
 
 ### Community 83 - "router.tsx"
-Cohesion: 0.06
-Nodes (45): RequireSession(), PrivateLayout(), PublicLayout(), AdminPage, ConfirmEmailPage, ForgotPasswordPage, HistoryDetailPage, HomePage (+37 more)
+Cohesion: 0.08
+Nodes (23): RequireSession(), PrivateLayout(), PublicLayout(), AdminPage, ConfirmEmailPage, ForgotPasswordPage, FriendsPage, HistoryDetailPage (+15 more)
 
 ### Community 84 - "AppModule"
-Cohesion: 0.18
-Nodes (9): AppModule, Архитектура, API, Данные, Друзья, Ошибки, Тесты, Удаление Redis (+1 more)
+Cohesion: 0.17
+Nodes (10): AppModule, Архитектура, API, Данные, Доступ, Друзья, Ошибки, Тесты (+2 more)
 
 ### Community 85 - "EmailTokenKind"
-Cohesion: 0.09
-Nodes (10): EmailTokenKind, EmailTokenRecord, IEmailTokenRepository, FakeJwtService, InMemoryEmailTokenRepository, makeUser(), prehash(), PrismaEmailTokenRepository (+2 more)
+Cohesion: 0.14
+Nodes (5): EmailTokenKind, EmailTokenRecord, InMemoryEmailTokenRepository, PrismaEmailTokenRepository, RawEmailTokenRepository
 
 ### Community 86 - "GameId"
 Cohesion: 0.14
 Nodes (10): RoomCreationOptions, RoomProps, MAX_INCREMENT_SECONDS, MAX_OBSERVERS, MAX_TIME_CONTROL_MINUTES, MIN_TIME_CONTROL_MINUTES, ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH (+2 more)
+
+### Community 87 - "GameService"
+Cohesion: 0.14
+Nodes (4): GameService, MoveTiming, 2. Партия двух людей, 3. Партия (этап 2 roadmap) — реализовано ядро и серверный сценарий
 
 ### Community 88 - "friend.controller.ts"
 Cohesion: 0.14
@@ -634,15 +649,15 @@ Cohesion: 0.12
 Nodes (16): type, type, properties, required, type, blackTimeMs, fenAfter, san (+8 more)
 
 ### Community 91 - "src/index.ts"
-Cohesion: 0.06
-Nodes (23): createGameSocket(), createMockSocket(), gameKey, gameKeys, useGame(), Promotion, Board(), BoardProps (+15 more)
+Cohesion: 0.09
+Nodes (10): Promotion, Board(), BoardProps, Clock(), ClockProps, GameBoardArea(), GameBoardAreaProps, PROMOTIONS (+2 more)
 
 ### Community 92 - "HistoryViewer.tsx"
-Cohesion: 0.09
-Nodes (40): HistoryPage, exportAllPgn(), getGameHistory(), getHistory(), HistoryListParams, importPgn(), query(), gameHistoryKey (+32 more)
+Cohesion: 0.10
+Nodes (36): exportAllPgn(), getGameHistory(), getHistory(), HistoryListParams, importPgn(), query(), gameHistoryKey, historyKey (+28 more)
 
 ### Community 93 - "RoomDetailPage.tsx"
-Cohesion: 0.20
+Cohesion: 0.22
 Nodes (3): RoomDetailPage, errorText(), RoomDetailPage()
 
 ### Community 95 - "PrismaUserRepository"
@@ -651,19 +666,19 @@ Nodes (34): 2026-11-28 — Фронтенд комнат и живой парт�
 
 ### Community 96 - "monolith-game.client.ts"
 Cohesion: 0.14
-Nodes (10): GameClientGameOptions, IGameClient, StartGameResult, FakeGameClient, MonolithGameClient, Backend, Группировка файлов, Куда класть файл (+2 more)
+Nodes (9): GameClientGameOptions, IGameClient, StartGameResult, FakeEventBus, FakeGameClient, setup(), MonolithGameClient, Слои (+1 more)
 
 ### Community 97 - "properties"
 Cohesion: 0.09
 Nodes (23): type, properties, format, type, type, type, type, fen (+15 more)
 
 ### Community 98 - "Сервер"
-Cohesion: 0.18
-Nodes (9): AuthModule, GameModule, RoomModule, SharedModule, Применение настроек, KISS, YAGNI, DRY, База, Партия (+1 more)
+Cohesion: 0.14
+Nodes (11): AuthModule, GameModule, RoomModule, SharedModule, Backend, KISS, YAGNI, DRY, Группировка файлов, Структура папок (+3 more)
 
 ### Community 99 - "notation.ts"
-Cohesion: 0.12
-Nodes (12): formatMove(), localizeSan(), Notation, RU_PIECES, MOVE, RttTracker, 2026-11-29 — Клиентские тесты RTT, `apps/client/package.json` — изменён (+4 more)
+Cohesion: 0.07
+Nodes (25): createGameSocket(), createMockSocket(), formatMove(), localizeSan(), Notation, RU_PIECES, MOVE, gameKey (+17 more)
 
 ### Community 100 - "payload"
 Cohesion: 0.09
@@ -699,11 +714,11 @@ Nodes (10): 2026-11-30 — Вход и регистрация в жанре «п
 
 ### Community 108 - "main.tsx"
 Cohesion: 0.08
-Nodes (25): App(), queryClient, ErrorBoundary, Props, State, router, LandingPage(), PREVIEW_SQUARES (+17 more)
+Nodes (24): App(), queryClient, ErrorBoundary, Props, State, router, availableLocales, dictionaries (+16 more)
 
-### Community 110 - "room.service.spec.ts"
-Cohesion: 0.18
-Nodes (3): FakeEventBus, FakeRoomRepository, setup()
+### Community 110 - "Player"
+Cohesion: 0.12
+Nodes (8): agedGame(), staleGame(), started(), GameCreationOptions, started(), Player, startedGame(), started()
 
 ### Community 112 - "PrismaHistoryRepository"
 Cohesion: 0.17
@@ -717,33 +732,37 @@ Nodes (6): Администрирование — сводка и ледгер, 
 Cohesion: 0.14
 Nodes (14): description, format, type, additionalProperties, properties, required, type, additionalProperties (+6 more)
 
-### Community 116 - "name"
-Cohesion: 0.11
-Nodes (19): name, examples, name, payload, summary, title, examples, name (+11 more)
+### Community 116 - "gameJoin"
+Cohesion: 0.33
+Nodes (6): examples, name, payload, summary, title, gameJoin
 
 ### Community 117 - "Room"
-Cohesion: 0.10
-Nodes (4): UserId, JoinRoomResult, Room, PlayerLeftRoomEvent
+Cohesion: 0.09
+Nodes (3): UserId, FakeRoomRepository, Room
 
 ### Community 118 - "doctor.md"
 Cohesion: 0.08
 Nodes (23): Adaptation Strategies, Assess Adaptation Challenge, Implement & Verify, Orientation & foldables, Phone → Tablet (iPad / large screens), Platform → platform (iOS ↔ Android), Web → native (porting a website or web app), Android platform (+15 more)
 
+### Community 119 - "PrivateLayout.tsx"
+Cohesion: 0.10
+Nodes (6): BoardPreview(), FEATURES, LandingPage(), PIECE_TYPES, PREVIEW_LAST_MOVE, PREVIEW_ROWS
+
 ### Community 120 - "admin-create.mjs"
 Cohesion: 0.07
 Nodes (27): 2026-11-27 — этап 2 backend: комната и идемпотентность хода, `apps/server/prisma/migrations/20261127120000_room_contract/migration.sql` — новый файл, `apps/server/prisma/schema.prisma` — изменён, `apps/server/src/game/application/game.service.spec.ts` — изменён, `apps/server/src/game/application/game.service.ts` — изменён, `apps/server/src/game/application/game.types.ts` — изменён, `apps/server/src/game/presentation/dto/game-ws.dto.ts` — изменён, `apps/server/src/game/presentation/game.gateway.spec.ts` — изменён (+19 more)
+
+### Community 121 - "AuthService"
+Cohesion: 0.12
+Nodes (6): EmailContent, emailTakenEmail(), passwordChangedEmail(), passwordResetEmail(), verificationEmail(), AuthService
 
 ### Community 122 - "/game"
 Cohesion: 0.07
 Nodes (27): 2026-11-29 — Observer вместо прямых вызовов уведомлений, `apps/server/src/admin/application/admin.service.spec.ts` — новый файл, `apps/server/src/admin/application/admin.service.ts` — новый файл, `apps/server/src/admin/domain/events/admin.events.ts` — новый файл, `apps/server/src/admin/domain/events/index.ts` — новый файл, `apps/server/src/admin/domain/index.ts` — новый файл, `apps/server/src/admin/index.ts` — новый файл, `apps/server/src/friends/application/friend.service.spec.ts` — новый файл (+19 more)
 
-### Community 123 - "dependencies"
-Cohesion: 0.29
-Nodes (7): dependencies, react@^19.0.0, react-dom@^19.0.0, react-router-dom@^7.18.5, socket.io-client@^4.8.4, @tanstack/react-query@^5.107.1, react-dom
-
-### Community 124 - "2026-11-14 — application-слой партии"
-Cohesion: 0.25
-Nodes (8): 2026-11-14 — application-слой партии, `apps/server/prisma/migrations/20261114120000_game_state_fields/migration.sql` — новый файл, `apps/server/prisma/schema.prisma` — изменён, `apps/server/src/game/application/game.service.spec.ts` — новый файл, `apps/server/src/game/application/game.service.ts` — изменён, `apps/server/src/game/domain/aggregate-roots/game.aggregate.spec.ts` — изменён, `apps/server/src/game/domain/aggregate-roots/game.aggregate.ts` — изменён, `apps/server/src/game/infrastructure/prisma-game.repository.ts` — изменён
+### Community 125 - "AdminPanel.tsx"
+Cohesion: 0.18
+Nodes (12): updateSettings(), AdminPeriodState, buildStatsParams(), Period, useAdminPeriod(), useAdminActions(), useAdminStats(), AdminPanel() (+4 more)
 
 ### Community 126 - "2026-11-30 — Главная в режиме «доска» и новый шелл"
 Cohesion: 0.25
@@ -770,8 +789,8 @@ Cohesion: 0.08
 Nodes (25): Assess Adaptation Challenge, Breakpoints: Content-Driven, Content Adaptation, Desktop Adaptation (Mobile → Desktop), Detect Input Method, Not Just Screen Size, Email Adaptation (Web → Email), Implement Adaptations, Layout Adaptation Patterns (+17 more)
 
 ### Community 132 - "history.service.ts"
-Cohesion: 0.15
-Nodes (6): HISTORY_REPOSITORY, USER_CLIENT, gameResult(), viewerColor(), classifyCategory(), HistoryPresenter
+Cohesion: 0.11
+Nodes (9): HISTORY_REPOSITORY, USER_CLIENT, HistoryPage, gameResult(), viewerColor(), PgnImportResult, classifyCategory(), ImportPgnDto (+1 more)
 
 ### Community 133 - "Generate Report"
 Cohesion: 0.12
@@ -782,8 +801,12 @@ Cohesion: 0.20
 Nodes (11): additionalProperties, format, properties, required, type, description, minimum, type (+3 more)
 
 ### Community 135 - "gameMove"
-Cohesion: 0.33
-Nodes (6): examples, name, payload, summary, title, gameMove
+Cohesion: 0.40
+Nodes (5): name, payload, summary, title, gameMove
+
+### Community 136 - "ru"
+Cohesion: 0.20
+Nodes (12): headerNavItems(), NavItem, privateNavItems(), publicNavItems(), BurgerMenu(), HeaderNav(), ru, PasswordFieldProps (+4 more)
 
 ### Community 137 - "2026-11-28 — Остаток этапа 3: массовый экспорт, частичный импорт, Swagger"
 Cohesion: 0.20
@@ -802,8 +825,8 @@ Cohesion: 0.20
 Nodes (9): PGN, Границы, Данные, Доступ, Импорт PGN (второй срез), История партий и PGN — backend (этап 3, первый срез), Массовый экспорт и Swagger, Ошибки (+1 more)
 
 ### Community 141 - "GameGateway"
-Cohesion: 0.10
-Nodes (6): IGameAccessClient, ChessMoveInputDto, GameIdDto, MakeMoveDto, PingDto, GameGateway
+Cohesion: 0.21
+Nodes (3): GameIdDto, GameGateway, setup()
 
 ### Community 142 - "gameDrawOffer"
 Cohesion: 0.08
@@ -826,20 +849,20 @@ Cohesion: 0.09
 Nodes (22): 2026-11-13 — группировка файлов в auth, `apps/server/src/auth/application/email/email-queue.service.spec.ts` — перемещён из `application/email-queue.service.spec.ts` и изменён, `apps/server/src/auth/application/email/email-queue.service.ts` — перемещён из `application/email-queue.service.ts` и изменён, `apps/server/src/auth/application/email/email.templates.spec.ts` — перемещён из `application/email.templates.spec.ts` и изменён, `apps/server/src/auth/application/email/index.ts` — новый файл, `apps/server/src/auth/application/index.ts` — изменён, `apps/server/src/auth/application/services/auth-cleanup.service.spec.ts` — перемещён из `application/auth-cleanup.service.spec.ts` и изменён, `apps/server/src/auth/application/services/auth.service.spec.ts` — перемещён из `application/auth.service.spec.ts` и изменён (+14 more)
 
 ### Community 150 - "IEventBus"
-Cohesion: 0.09
-Nodes (13): FakeEventBus, EventHandler, IEventBus, AggregateRoot, IDomainEvent, Entity, InMemoryEventBus, Observer (+5 more)
+Cohesion: 0.08
+Nodes (14): UserBlockedEvent, FakeEventBus, EventHandler, IEventBus, AggregateRoot, IDomainEvent, Entity, InMemoryEventBus (+6 more)
 
 ### Community 151 - "history.controller.ts"
-Cohesion: 0.11
-Nodes (13): class-transformer@^0.5.1, class-validator@^0.15.1, @nestjs/swagger@^12.0.5, reflect-metadata@^0.2.2, AdminStatsPeriodConstraint, errorsOf(), USERNAME_REGEX, notificationTypes (+5 more)
+Cohesion: 0.10
+Nodes (10): class-validator@^0.15.1, @nestjs/swagger@^12.0.5, reflect-metadata@^0.2.2, AdminStatsPeriodConstraint, errorsOf(), USERNAME_REGEX, PingDto, class-validator (+2 more)
 
 ### Community 152 - "RawUserRepository"
 Cohesion: 0.10
 Nodes (21): 2026-11-14 — константы по модулям, `apps/client/src/shared/api/http.ts` — изменён, `apps/client/src/shared/i18n/index.ts` — изменён, `apps/client/src/shared/lib/constants.ts` — новый файл, `apps/client/src/shared/lib/index.ts` — изменён, `apps/client/src/shared/lib/theme.ts` — изменён, `apps/server/src/auth/application/auth.constants.ts` — изменён, `apps/server/src/auth/application/email/email-queue.service.ts` — изменён (+13 more)
 
 ### Community 153 - "RawEmailOutboxRepository"
-Cohesion: 0.08
-Nodes (22): ISettingsProvider, 2026-11-29 — Действующие настройки админки и клиентский RTT, `apps/client/src/entities/game/model/use-game.ts` — изменён, `apps/client/src/features/game/ui/GameView.tsx` — изменён, `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён, `apps/server/src/auth/application/email/email-queue.service.ts` — изменён, `apps/server/src/game/presentation/dto/game-ws.dto.ts` — изменён, `apps/server/src/game/presentation/game.gateway.ts` — изменён (+14 more)
+Cohesion: 0.10
+Nodes (21): 2026-11-29 — Действующие настройки админки и клиентский RTT, `apps/client/src/entities/game/model/use-game.ts` — изменён, `apps/client/src/features/game/ui/GameView.tsx` — изменён, `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён, `apps/server/src/auth/application/email/email-queue.service.ts` — изменён, `apps/server/src/game/presentation/dto/game-ws.dto.ts` — изменён, `apps/server/src/game/presentation/game.gateway.ts` — изменён, `apps/server/src/notifications/application/notification.service.ts` — новый файл (+13 more)
 
 ### Community 154 - "RawHistoryRepository"
 Cohesion: 0.10
@@ -862,12 +885,12 @@ Cohesion: 0.25
 Nodes (7): API, Frontend, Группировка файлов, Слои, Состояние, Стили, Структура папок
 
 ### Community 160 - "admin.controller.ts"
-Cohesion: 0.29
+Cohesion: 0.24
 Nodes (4): AdminPageQueryDto, AdminSettingsDto, AdminStatsQueryDto, AdminUserQueryDto
 
 ### Community 161 - "pgn-import.ts"
-Cohesion: 0.23
-Nodes (12): parseClock(), parseDate(), parseGame(), parsePgn(), parseTags(), parseWinner(), PgnImportError, PgnImportIssue (+4 more)
+Cohesion: 0.25
+Nodes (11): parseClock(), parseDate(), parseGame(), parsePgn(), parseTags(), parseWinner(), PgnImportError, PgnImportIssue (+3 more)
 
 ### Community 162 - "2026-11-13 — инвентаризация папок backend и frontend"
 Cohesion: 0.11
@@ -889,10 +912,6 @@ Nodes (9): actualEvents, EVENTS_FILE, eventsSource, EXPECTED_DTOS, EXPECTED_EVEN
 Cohesion: 0.12
 Nodes (16): 4. Комната и клиент — реализовано частично, 5. Тесты и контроль качества, Ближайший шаг, Остаток этапа 2 — партия двух людей, Сознательно вне плана, Статус Chess Application, Что планируется реализовать, Что уже реализовано (+8 more)
 
-### Community 167 - "FriendInvitation"
-Cohesion: 0.06
-Nodes (3): FriendInvitation, InvitationDirection, RawFriendRepository
-
 ### Community 168 - "endpoints"
 Cohesion: 0.12
 Nodes (17): 2026-11-14 — presentation-слой партии, `apps/server/src/game/application/game.service.spec.ts` — изменён, `apps/server/src/game/application/game.service.ts` — изменён, `apps/server/src/game/application/game.types.ts` — создан, `apps/server/src/game/application/index.ts` — изменён, `apps/server/src/game/game.module.ts` — изменён, `apps/server/src/game/presentation/dto/create-game.dto.ts` — удалён, `apps/server/src/game/presentation/dto/game-ws.dto.ts` — изменён (+9 more)
@@ -902,16 +921,16 @@ Cohesion: 0.12
 Nodes (15): Buttons, Colors, Components, Do's and Don'ts, Elevation & Depth, Held notice, Hierarchy, Inputs (+7 more)
 
 ### Community 170 - "@nestjs/common"
-Cohesion: 0.04
-Nodes (30): [id], prisma, setup(), SessionRow, GameRow, UserRow, InvitationRow, RequestRow (+22 more)
+Cohesion: 0.05
+Nodes (23): [id], prisma, AuthCleanupService, setup(), EmailTokenRow, SessionRow, GameRow, UserRow (+15 more)
 
 ### Community 171 - "Профиль и администрирование — kursach (backend)"
 Cohesion: 0.33
 Nodes (5): CLI, Администрирование, Не входит, Ошибки и тесты, Профиль и администрирование — kursach (backend)
 
-### Community 172 - "Целостность БД по спецификации (доработка текущей схемы)"
-Cohesion: 0.29
-Nodes (6): Глобальные ограничения, Данные, Ошибки и проверки, План, Целостность БД по спецификации (доработка текущей схемы), Цель и архитектура
+### Community 172 - "AdminAuditTab.tsx"
+Cohesion: 0.30
+Nodes (9): adminActionLabel(), useAudit(), AdminAuditTab(), formatDateTime(), EmptyState(), SkeletonRows(), ZoneError(), UsersQuery (+1 more)
 
 ### Community 173 - "2026-11-27 — установка переносимых скиллов OpenCode"
 Cohesion: 0.13
@@ -965,9 +984,9 @@ Nodes (11): Accessibility & Inclusion, Brand Commitments, Capabilities and Const
 Cohesion: 0.25
 Nodes (8): 2026-11-30 — Каркас «стол и бланк» на странице партии, `apps/client/src/features/game/ui/Board.tsx` — изменён, `apps/client/src/features/game/ui/GameView.tsx` — изменён, `apps/client/src/index.css` — изменён, `apps/client/src/pages/room-detail/ui/RoomDetailPage.tsx` — изменён, `apps/client/src/shared/i18n/locales/en.ts` — изменён, `apps/client/src/shared/i18n/locales/ru.ts` — изменён, `docs/game-page-design.md` — изменён
 
-### Community 186 - "main.ts"
-Cohesion: 0.31
-Nodes (4): bootstrap(), assertRequiredEnv(), AllExceptionsFilter, SocketAdapter
+### Community 186 - "auth/index.ts"
+Cohesion: 0.07
+Nodes (17): cookie-parser@^1.4.7, @nestjs/core@^11.0.11, @nestjs/websockets@^11.0.11, AdminGuard, UseWsAuth(), HttpAuthGuard, WsAuthGuard, bootstrap() (+9 more)
 
 ### Community 187 - "clarify.md"
 Cohesion: 0.18
@@ -990,8 +1009,8 @@ Cohesion: 0.25
 Nodes (7): Данные и состояние, Дизайн страницы живой партии, Направление, Ошибки и доступность, Проблема доски, Проверка, Реализованный каркас «стол + бланк»
 
 ### Community 193 - "RoomId"
-Cohesion: 0.07
-Nodes (5): UserProps, UserRole, RoomId, RawRoomRepository, Uuid
+Cohesion: 0.09
+Nodes (3): RoomId, PrismaRoomRepository, RawRoomRepository
 
 ### Community 194 - "2026-11-30 — Друзья, история, админка и комнаты: оставшиеся экраны"
 Cohesion: 0.09
@@ -1021,6 +1040,10 @@ Nodes (13): additionalProperties, properties, required, type, $ref, description,
 Cohesion: 0.22
 Nodes (8): Apply, Line breaks, Live-mode signature params, Optical alignment, Set the system, Two isolated assessments, Verify, Visitor mode
 
+### Community 201 - "mock.ts"
+Cohesion: 0.15
+Nodes (9): MOCK_ADMIN_AUDIT, MOCK_ADMIN_SETTINGS, MOCK_ADMIN_STATS, MOCK_ADMIN_USERS, MOCK_ROOM, MOCK_USER, mockAdminAudit(), mockAdminUsers() (+1 more)
+
 ### Community 202 - "room.controller.ts"
 Cohesion: 0.21
 Nodes (3): CreateRoomDto, JoinRoomDto, RoomPresenter
@@ -1040,6 +1063,10 @@ Nodes (11): 2026-11-27 — установка graphify CLI и реального
 ### Community 206 - "Persona-Based Design Testing"
 Cohesion: 0.25
 Nodes (8): 1. Impatient Power User: "Alex", 2. Confused First-Timer: "Jordan", 3. Accessibility-Dependent User: "Sam", 4. Deliberate Stress Tester: "Riley", 5. Distracted Mobile User: "Casey", Persona-Based Design Testing, Project-Specific Personas, Selecting Personas
+
+### Community 208 - "NotificationQueryDto"
+Cohesion: 0.18
+Nodes (3): NotificationQueryDto, NotificationSettingsInputDto, notificationTypes
 
 ### Community 209 - "Chess Monorepo ♟️"
 Cohesion: 0.25
@@ -1086,8 +1113,8 @@ Cohesion: 0.25
 Nodes (7): Apply at system scale, Audit before choosing, Choose a strategy, Contrast and perception, Live-mode signature params, Verify, Visitor mode
 
 ### Community 221 - "IHistoryRepository"
-Cohesion: 0.13
-Nodes (4): FakeUsers, IUserClient, IHistoryRepository, MonolithUserClient
+Cohesion: 0.16
+Nodes (3): FakeUsers, IUserClient, MonolithUserClient
 
 ### Community 222 - "20261114130000_game_pending_state/migration.sql"
 Cohesion: 0.17
@@ -1105,21 +1132,17 @@ Nodes (4): Brainstorming, Когда применять, Порядок, Пра�
 Cohesion: 0.25
 Nodes (8): 2026-11-28 — Явная обратная связь о недоступном ходе, `apps/client/src/features/game/model/board.test.ts` — новый файл, `apps/client/src/features/game/model/board.ts` — новый файл, `apps/client/src/features/game/ui/Board.tsx` — новый файл, `apps/client/src/features/game/ui/GameView.tsx` — новый файл, `apps/client/src/index.css` — изменён, `apps/client/src/shared/i18n/locales/en.ts` — изменён, `apps/client/src/shared/i18n/locales/ru.ts` — изменён
 
-### Community 226 - "mock.ts"
-Cohesion: 0.06
-Nodes (22): 1. Текущие проблемы UI/UX, 2. Целевая структура страницы, 3. Порядок реализации, Верхний блок: KPI и период, Основная область: Двухколоночная сетка (`1fr 320px`), План редизайна админ-панели (`/admin`, `AdminPanel`), AdminListParams, AdminStatsParams (+14 more)
+### Community 226 - "api/admin.ts"
+Cohesion: 0.13
+Nodes (7): 1. Текущие проблемы UI/UX, AdminListParams, AdminStatsParams, AUDIT_PAGE_SIZE, listAdminUsers(), query(), adminKeys
 
 ### Community 227 - "gameError"
-Cohesion: 0.33
-Nodes (6): examples, name, payload, summary, title, gameError
+Cohesion: 0.25
+Nodes (8): name, examples, name, payload, summary, title, examples, gameError
 
 ### Community 228 - "bolder.md"
 Cohesion: 0.33
 Nodes (5): Before you finish, Scope is sovereign, The amplification, The skeleton test, Why it reads flat
-
-### Community 229 - "types/admin.ts"
-Cohesion: 0.33
-Nodes (5): AdminSettingsDto, AdminStatsDto, AdminUserDto, AdminUserPageDto, AuditLogDto
 
 ### Community 230 - "Ponytail"
 Cohesion: 0.40
@@ -1130,8 +1153,8 @@ Cohesion: 0.70
 Nodes (4): "friend_invitations", friend_invitations_invitee_id_idx, friend_invitations_inviter_id_invitee_id_key, friend_invitations_status_idx
 
 ### Community 232 - "messages"
-Cohesion: 0.08
-Nodes (30): messages, name, payload, title, name, payload, title, name (+22 more)
+Cohesion: 0.11
+Nodes (22): messages, name, payload, title, name, payload, title, name (+14 more)
 
 ### Community 233 - "gameAbort"
 Cohesion: 0.40
@@ -1148,6 +1171,10 @@ Nodes (3): Boundaries, Output, Scan
 ### Community 237 - "Receiving code review"
 Cohesion: 0.50
 Nodes (3): Receiving code review, Порядок, Правила
+
+### Community 238 - "AdminUsersTab.tsx"
+Cohesion: 0.29
+Nodes (8): adminActionHint(), adminConfirmTitle(), Pending, PendingAction, useAdminUsers(), AdminUsersTab(), StatusFilter, ConfirmBanner()
 
 ### Community 239 - "Systematic debugging"
 Cohesion: 0.50
@@ -1169,6 +1196,10 @@ Nodes (3): Writing for agents, Правила, Структура SKILL.md
 Cohesion: 0.50
 Nodes (3): Writing plans, Правила, Структура плана
 
+### Community 244 - "raw-profile.repository.ts"
+Cohesion: 0.26
+Nodes (5): ProfileUser, ProfileUserChanges, CountryRow, GameRow, UserRow
+
 ### Community 245 - "Дизайн профиля: один лист"
 Cohesion: 0.40
 Nodes (4): Дизайн профиля: один лист, Композиция, Проверка, Решение
@@ -1178,38 +1209,106 @@ Cohesion: 0.18
 Nodes (11): 2026-11-29 — Навигация: бургер, ссылки в шапке и дашборд, `apps/client/src/app/layouts/PrivateLayout.tsx` — изменён, `apps/client/src/features/navigation/index.ts` — новый файл, `apps/client/src/features/navigation/model/nav-items.ts` — новый файл, `apps/client/src/features/navigation/ui/BurgerMenu.tsx` — новый файл, `apps/client/src/features/navigation/ui/HeaderNav.tsx` — новый файл, `apps/client/src/index.css` — изменён, `apps/client/src/pages/home/ui/HomePage.tsx` — изменён (+3 more)
 
 ### Community 247 - "HistoryRecord"
-Cohesion: 0.11
-Nodes (5): HistoryPage, FakeRepository, HistoryRecord, PrismaHistoryRepository, RawHistoryRepository
+Cohesion: 0.10
+Nodes (5): FakeRepository, HistoryRecord, IHistoryRepository, PrismaHistoryRepository, RawHistoryRepository
+
+### Community 251 - "profile.service.ts"
+Cohesion: 0.21
+Nodes (3): PROFILE_REPOSITORY, repository, user
+
+### Community 252 - "user.entity.ts"
+Cohesion: 0.22
+Nodes (3): SessionProps, UserProps, UserRole
 
 ### Community 253 - "asyncapi.yaml"
-Cohesion: 0.11
-Nodes (17): asyncapi, components, description, protocol, url, method, path, summary (+9 more)
+Cohesion: 0.29
+Nodes (6): asyncapi, components, info, description, title, version
+
+### Community 256 - "IRoomRepository"
+Cohesion: 0.20
+Nodes (3): IRoomRepository, ISettingsProvider, Применение настроек
+
+### Community 257 - "auth-acceptance.mjs"
+Cohesion: 0.36
+Nodes (7): cookieFrom(), json(), main(), prisma, request(), suffix, waitForVerificationToken()
+
+### Community 259 - "admin-create.mjs"
+Cohesion: 0.29
+Nodes (6): [email, username], normalized, now, password, prehash, prisma
+
+### Community 268 - "2026-11-27 — скиллы ponytail"
+Cohesion: 0.29
+Nodes (7): 2026-11-27 — скиллы ponytail, `.opencode/skills/ponytail-audit/SKILL.md` — новый файл, `.opencode/skills/ponytail-debt/SKILL.md` — новый файл, `.opencode/skills/ponytail-gain/SKILL.md` — новый файл, `.opencode/skills/ponytail-help/SKILL.md` — новый файл, `.opencode/skills/ponytail-review/SKILL.md` — новый файл, `.opencode/skills/ponytail/SKILL.md` — новый файл
+
+### Community 269 - "План редизайна админ-панели (`/admin`, `AdminPanel`)"
+Cohesion: 0.33
+Nodes (5): 2. Целевая структура страницы, 3. Порядок реализации, Верхний блок: KPI и период, Основная область: Двухколоночная сетка (`1fr 320px`), План редизайна админ-панели (`/admin`, `AdminPanel`)
+
+### Community 271 - "План редизайна фронтенда (`apps/client`)"
+Cohesion: 0.33
+Nodes (5): 1. Концепция и дизайн-система, 3. Порядок реализации по этапам, План редизайна фронтенда (`apps/client`), Типографика и компоненты, Цветовая композиция (правило 60-30-10)
+
+### Community 272 - "endpoints"
+Cohesion: 0.33
+Nodes (6): method, path, summary, x-http-rematch, description, endpoints
 
 ### Community 273 - "Дизайн публичных экранов: жанр «приглашение»"
 Cohesion: 0.29
 Nodes (6): Вход, Дизайн публичных экранов: жанр «приглашение», Жанр «письмо», Проверка, Регистрация, Решение
 
+### Community 274 - "gamePong"
+Cohesion: 0.33
+Nodes (6): examples, name, payload, summary, title, gamePong
+
+### Community 275 - "gameState"
+Cohesion: 0.33
+Nodes (6): examples, name, payload, summary, title, gameState
+
+### Community 276 - "Runbook — локальный запуск и приёмка"
+Cohesion: 0.33
+Nodes (6): 1. Подготовка, 2. Запуск, 3. Проверки, 4. Типовые проблемы, 5. Администрирование, Runbook — локальный запуск и приёмка
+
+### Community 278 - "2026-11-14 — упрощение application-слоя партии"
+Cohesion: 0.40
+Nodes (5): 2026-11-14 — упрощение application-слоя партии, `apps/server/src/game/application/game.service.spec.ts` — изменён, `apps/server/src/game/application/game.service.ts` — изменён, `apps/server/src/game/infrastructure/prisma-game.repository.ts` — изменён, `apps/server/src/room/infrastructure/monolith-game.client.ts` — изменён
+
+### Community 279 - "default"
+Cohesion: 0.40
+Nodes (5): description, protocol, url, servers, default
+
+### Community 280 - "Руководство пользователя"
+Cohesion: 0.40
+Nodes (5): Вход и регистрация, Главная и партия, Друзья и приглашения, История, профиль, уведомления, Руководство пользователя
+
 ### Community 281 - "Дизайн уведомлений: журнал на столе"
 Cohesion: 0.40
 Nodes (4): Дизайн уведомлений: журнал на столе, Композиция, Проверка, Решение
 
+### Community 282 - "gameDrawOffer"
+Cohesion: 0.50
+Nodes (4): name, payload, title, gameDrawOffer
+
+### Community 283 - "gameResign"
+Cohesion: 0.50
+Nodes (4): name, payload, title, gameResign
+
 ## Knowledge Gaps
-- **32 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **42 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Changes` connect `Changes` to `user/index.ts`, `auth.service.spec.ts`, `2026-11-28 — Остаток этапа 3: массовый экспорт, частичный импорт, Swagger`, `Game`, `auth.service.spec.ts`, `gameDrawOffer`, `2026-11-29 — Проверка реального фронтенда и исправления UI/UX`, `PrismaEmailTokenRepository`, `RawUserRepository`, `RawEmailOutboxRepository`, `game.aggregate.ts`, `RawGameRepository`, `MonolithUserDirectory`, `20261112120000_auth_sessions/migration.sql`, `2026-11-13 — инвентаризация папок backend и frontend`, `2026-11-28 — Импорт PGN на backend (этап 3, второй срез)`, `endpoints`, `SessionService`, `2026-11-27 — установка переносимых скиллов OpenCode`, `2026-11-14 — домен партии этапа 2`, `2026-11-29 — Raw SQL репозитории (параллельные, не подключены)`, `room.events.ts`, `2026-11-30 — Каркас «стол и бланк» на странице партии`, `MakeMoveDto`, `2026-11-30 — Друзья, история, админка и комнаты: оставшиеся экраны`, `20261114120000_game_state_fields/migration.sql`, `2026-11-30 — Дизайн страницы живой партии и ровная доска`, `2026-11-27 — установка graphify CLI и реального скилла`, `Uuid`, `2026-11-30 — Каркас «стол и бланк» на странице партии`, `2026-11-30 — Уведомления как журнал`, `2026-11-30 — Профиль как один лист`, `PrismaUserRepository`, `2026-11-28 — Явная обратная связь о недоступном ходе`, `notation.ts`, `lib/index.ts`, `.ensureInProgress`, `2026-11-30 — Вход и регистрация в жанре «приглашение»`, `PrismaHistoryRepository`, `RawProfileRepository`, `admin-create.mjs`, `/game`, `2026-11-14 — application-слой партии`, `2026-11-30 — Главная в режиме «доска» и новый шелл`, `AppService`?**
-  _High betweenness centrality (0.151) - this node is a cross-community bridge._
+- **Why does `Changes` connect `Changes` to `user/index.ts`, `auth.service.ts`, `2026-11-28 — Остаток этапа 3: массовый экспорт, частичный импорт, Swagger`, `Game`, `SessionService`, `2026-11-27 — скиллы ponytail`, `gameDrawOffer`, `2026-11-29 — Проверка реального фронтенда и исправления UI/UX`, `PrismaEmailTokenRepository`, `2026-11-14 — упрощение application-слоя партии`, `RawUserRepository`, `RawEmailOutboxRepository`, `game.aggregate.ts`, `RawGameRepository`, `MonolithUserDirectory`, `20261112120000_auth_sessions/migration.sql`, `2026-11-13 — инвентаризация папок backend и frontend`, `2026-11-28 — Импорт PGN на backend (этап 3, второй срез)`, `endpoints`, `SessionService`, `2026-11-27 — установка переносимых скиллов OpenCode`, `2026-11-14 — домен партии этапа 2`, `2026-11-29 — Raw SQL репозитории (параллельные, не подключены)`, `room.events.ts`, `2026-11-30 — Каркас «стол и бланк» на странице партии`, `MakeMoveDto`, `2026-11-30 — Друзья, история, админка и комнаты: оставшиеся экраны`, `20261114120000_game_state_fields/migration.sql`, `2026-11-30 — Дизайн страницы живой партии и ровная доска`, `2026-11-27 — установка graphify CLI и реального скилла`, `Uuid`, `2026-11-30 — Каркас «стол и бланк» на странице партии`, `2026-11-30 — Уведомления как журнал`, `2026-11-30 — Профиль как один лист`, `PrismaUserRepository`, `2026-11-28 — Явная обратная связь о недоступном ходе`, `notation.ts`, `lib/index.ts`, `.ensureInProgress`, `2026-11-30 — Вход и регистрация в жанре «приглашение»`, `PrismaHistoryRepository`, `RawProfileRepository`, `admin-create.mjs`, `/game`, `2026-11-30 — Главная в режиме «доска» и новый шелл`, `AppService`?**
+  _High betweenness centrality (0.165) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `Game` (e.g. with `Комнаты` and `Партия`) actually correct?**
   _`Game` has 4 INFERRED edges - model-reasoned connections that need verification._
 - **Should `admin.service.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.07922705314009662 - nodes in this community are weakly interconnected._
-- **Why does `@nestjs/common` connect `@nestjs/common` to `admin.service.ts`, `auth.constants.ts`, `auth.service.spec.ts`, `history.service.ts`, `Move`, `room.service.ts`, `auth.service.ts`, `auth.service.spec.ts`, `GameId`, `IEventBus`, `dependencies`, `server/package.json`, `auth.controller.ts`, `friend.service.ts`, `notification.subscriber.ts`, `auth.constants.ts`, `main.ts`, `app.module.ts`, `IProfileRepository`, `notification.service.ts`, `room.controller.ts`, `packages_shared_dist_index`, `EmailTokenKind`, `friend.controller.ts`, `IHistoryRepository`, `monolith-game.client.ts`, `room.service.spec.ts`, `IUserRepository`?**
-  _High betweenness centrality (0.090) - this node is a cross-community bridge._
+  _Cohesion score 0.12873563218390804 - nodes in this community are weakly interconnected._
+- **Why does `@nestjs/common` connect `@nestjs/common` to `admin.service.ts`, `auth.constants.ts`, `auth.service.ts`, `history.service.ts`, `Move`, `room.service.ts`, `test-users-seed.service.ts`, `IEventBus`, `history.controller.ts`, `admin.controller.ts`, `server/package.json`, `friend.service.ts`, `notification.subscriber.ts`, `auth.controller.ts`, `auth/index.ts`, `app.module.ts`, `notification.service.ts`, `room.controller.ts`, `NotificationQueryDto`, `packages_shared_dist_index`, `friend.controller.ts`, `IHistoryRepository`, `monolith-game.client.ts`, `profile.service.ts`, `raw-profile.repository.ts`, `auth.module.ts`?**
+  _High betweenness centrality (0.094) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `Room` (e.g. with `Комнаты` and `Что уже есть и чего не хватает`) actually correct?**
   _`Room` has 3 INFERRED edges - model-reasoned connections that need verification._
 - **Should `user/index.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.031746031746031744 - nodes in this community are weakly interconnected._
 - **Why does `components` connect `asyncapi.yaml` to `messages`, `schemas`?**
-  _High betweenness centrality (0.055) - this node is a cross-community bridge._
+  _High betweenness centrality (0.049) - this node is a cross-community bridge._

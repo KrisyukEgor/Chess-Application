@@ -5,6 +5,8 @@ import { useUnreadCount } from '@/features/notifications/model/use-notifications
 import { ru } from '@/shared/i18n';
 import { showBrowserNotification } from '@/shared/lib/browser-notifications';
 
+import styles from './NotificationBell.module.css';
+
 export function NotificationBell() {
   const { data } = useUnreadCount();
   const count = data?.count ?? 0;
@@ -29,7 +31,7 @@ export function NotificationBell() {
         />
       </svg>
       <span className="notification-bell__label">{ru.notifications.title}</span>
-      {count > 0 && <span className="badge">{count}</span>}
+      {count > 0 && <span className={`badge ${styles.badge}`}>{count}</span>}
     </Link>
   );
 }

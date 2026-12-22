@@ -8,6 +8,8 @@ import { NotificationBell } from '@/features/notifications';
 import { ru } from '@/shared/i18n';
 import { LanguageToggle, ThemeToggle } from '@/shared/ui';
 
+import styles from './PrivateLayout.module.css';
+
 export function PrivateLayout() {
   const { data: user } = useSession();
   const [accountOpen, setAccountOpen] = useState(false);
@@ -34,7 +36,7 @@ export function PrivateLayout() {
 
   return (
     <div className="private-layout">
-      <header className="header">
+      <header className={`header ${styles.header}`}>
         <div className="header__left">
           <Link className="brand" to="/">
             {ru.appName}

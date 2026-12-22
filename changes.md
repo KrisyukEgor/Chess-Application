@@ -1,5 +1,1224 @@
 # Changes
 
+## 2026-12-22 — Главная: сверка с `functionality.md`, FSD-стили, i18n и визуальный проход impeccable
+
+Гостевой лендинг и кабинет авторизованного приведены к текущей дизайн-системе: убраны захардкоженные строки, исправлен ru/en-словарь (отсутствовал default-экспорт `en`), добавлены состояния сессий, адаптив, контраст AA и цели ≥44px в обеих темах.
+
+### `apps/client/src/app/layouts/PrivateLayout.tsx` — изменён
+
+```diff
+@@ -8,6 +8,8 @@ import { NotificationBell } from '@/features/notifications';
+ import { ru } from '@/shared/i18n';
+ import { LanguageToggle, ThemeToggle } from '@/shared/ui';
+ 
++import styles from './PrivateLayout.module.css';
++
+ export function PrivateLayout() {
+   const { data: user } = useSession();
+   const [accountOpen, setAccountOpen] = useState(false);
+@@ -34,7 +36,7 @@ export function PrivateLayout() {
+ 
+   return (
+     <div className="private-layout">
+-      <header className="header">
++      <header className={`header ${styles.header}`}>
+         <div className="header__left">
+           <Link className="brand" to="/">
+             {ru.appName}
+```
+
+### `apps/client/src/app/layouts/PublicLayout.tsx` — изменён
+
+```diff
+@@ -1,14 +1,22 @@
+-import { Outlet } from 'react-router-dom';
++import { Outlet, useLocation } from 'react-router-dom';
+ 
++import { ROUTES } from '@/shared/lib';
+ import { LanguageToggle, ThemeToggle } from '@/shared/ui';
+ 
++import styles from './PublicLayout.module.css';
++
+ export function PublicLayout() {
++  const { pathname } = useLocation();
++  const isLanding = pathname === ROUTES.home;
++
+   return (
+-    <div className="public-layout">
+-      <div className="public-layout__theme">
+-        <LanguageToggle />
+-        <ThemeToggle />
+-      </div>
++    <div className={`${styles.layout}${isLanding ? ` ${styles.landingLayout}` : ''}`}>
++      {!isLanding && (
++        <div className={styles.theme}>
++          <LanguageToggle />
++          <ThemeToggle />
++        </div>
++      )}
+       <Outlet />
+     </div>
+   );
+```
+
+### `apps/client/src/features/notifications/ui/NotificationBell.tsx` — изменён
+
+```diff
+@@ -5,6 +5,8 @@ import { useUnreadCount } from '@/features/notifications/model/use-notifications
+ import { ru } from '@/shared/i18n';
+ import { showBrowserNotification } from '@/shared/lib/browser-notifications';
+ 
++import styles from './NotificationBell.module.css';
++
+ export function NotificationBell() {
+   const { data } = useUnreadCount();
+   const count = data?.count ?? 0;
+@@ -29,7 +31,7 @@ export function NotificationBell() {
+         />
+       </svg>
+       <span className="notification-bell__label">{ru.notifications.title}</span>
+-      {count > 0 && <span className="badge">{count}</span>}
++      {count > 0 && <span className={`badge ${styles.badge}`}>{count}</span>}
+     </Link>
+   );
+ }
+```
+
+### `apps/client/src/features/sessions/ui/SessionsPanel.tsx` — изменён
+
+```diff
+@@ -1,33 +1,75 @@
+ import { useRevokeSession, useSessions } from '@/features/sessions/model/use-sessions';
+-import { ru } from '@/shared/i18n';
++import { getLocale, ru } from '@/shared/i18n';
+ import { errorMessage } from '@/shared/lib';
+-import { Alert } from '@/shared/ui';
++
++import styles from './SessionsPanel.module.css';
++
++function formatSessionDate(value: string, locale: string): string {
++  const date = new Date(value);
++  if (Number.isNaN(date.getTime())) return value;
++  return new Intl.DateTimeFormat(locale, {
++    day: '2-digit',
++    month: '2-digit',
++    year: 'numeric',
++    hour: '2-digit',
++    minute: '2-digit',
++  }).format(date);
++}
+ 
+ export function SessionsPanel() {
+   const sessionsQuery = useSessions();
+   const revokeMutation = useRevokeSession();
++  const locale = getLocale();
++  const sessions = sessionsQuery.data ?? [];
++  const revokingId = revokeMutation.isPending ? revokeMutation.variables : undefined;
+ 
+   return (
+-    <section className="panel">
+-      <h2 className="panel__title">{ru.sessions.title}</h2>
+-
+-      {sessionsQuery.isPending && <p>{ru.common.loading}</p>}
+-      {sessionsQuery.isError && <Alert>{errorMessage(sessionsQuery.error)}</Alert>}
+-
+-      {sessionsQuery.data && (
+-        <ul className="sessions">
+-          {sessionsQuery.data.map((session) => (
+-            <li className="sessions__item" key={session.id}>
+-              <div>
+-                <span className="sessions__device">
++    <section className={styles.card} aria-labelledby="sessions-title">
++      <div className={styles.head}>
++        <h2 className={styles.title} id="sessions-title">
++          {ru.sessions.title}
++        </h2>
++      </div>
++
++      {sessionsQuery.isPending && (
++        <p className={styles.status} role="status">
++          {ru.common.loading}
++        </p>
++      )}
++
++      {sessionsQuery.isError && (
++        <div className={styles.error}>
++          <p className={styles.alert} role="alert">
++            {errorMessage(sessionsQuery.error)}
++          </p>
++          <button
++            className="button button--ghost"
++            type="button"
++            onClick={() => void sessionsQuery.refetch()}
++          >
++            {ru.common.retry}
++          </button>
++        </div>
++      )}
++
++      {sessionsQuery.data && sessions.length === 0 && (
++        <p className={styles.status}>{ru.sessions.empty}</p>
++      )}
++
++      {sessionsQuery.data && sessions.length > 0 && (
++        <ul className={styles.list}>
++          {sessions.map((session) => (
++            <li className={styles.item} key={session.id}>
++              <div className={styles.meta}>
++                <span className={styles.device}>
+                   {session.userAgent ?? ru.sessions.unknownDevice}
+                 </span>
+-                <span className="sessions__date">
+-                  {new Date(session.lastUsedAt).toLocaleString('ru-RU')}
++                <span className={styles.date}>
++                  {formatSessionDate(session.lastUsedAt, locale)}
+                 </span>
+               </div>
+               {session.current ? (
+-                <span className="badge">{ru.sessions.current}</span>
++                <span className={styles.current}>{ru.sessions.current}</span>
+               ) : (
+                 <button
+                   type="button"
+@@ -35,13 +77,19 @@ export function SessionsPanel() {
+                   disabled={revokeMutation.isPending}
+                   onClick={() => revokeMutation.mutate(session.id)}
+                 >
+-                  {ru.sessions.revoke}
++                  {revokingId === session.id ? ru.common.loading : ru.sessions.revoke}
+                 </button>
+               )}
+             </li>
+           ))}
+         </ul>
+       )}
++
++      {revokeMutation.isError && (
++        <p className={styles.alert} role="alert">
++          {errorMessage(revokeMutation.error)}
++        </p>
++      )}
+     </section>
+   );
+ }
+```
+
+### `apps/client/src/pages/home/ui/HomePage.tsx` — изменён
+
+```diff
+@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom';
+ import { useSession } from '@/entities/user';
+ import { SessionsPanel } from '@/features/sessions';
+ import { ru } from '@/shared/i18n';
++import { ROUTES } from '@/shared/lib';
++
++import styles from './HomePage.module.css';
+ 
+ export function HomePage() {
+   const { data: user } = useSession();
+@@ -12,49 +15,52 @@ export function HomePage() {
+   }
+ 
+   return (
+-    <div className="page page--wide home-dashboard">
+-      <section className="home-hero">
+-        <div className="hub-heading">
+-          <h1 className="page-title">
++    <div className={styles.page}>
++      <section className={styles.hero}>
++        <div className={styles.heading}>
++          <h1 className={styles.title}>
+             {ru.home.yourTable} {user.username}
+           </h1>
+-          <p className="hub-subtitle">{ru.room.hubSubtitle}</p>
++          <p className={styles.subtitle}>{ru.room.hubSubtitle}</p>
+         </div>
+-        <div className="home-hero__actions">
+-          <Link className="button button--large" to="/room">
++        <div className={styles.actions}>
++          <Link className={`button button--large ${styles.primaryCta}`} to={ROUTES.room}>
+             {ru.home.play}
+           </Link>
+-          <Link className="button button--ghost button--large" to="/history">
++          <Link className="button button--ghost button--large" to={ROUTES.history}>
+             {ru.home.history}
+           </Link>
+         </div>
+       </section>
+ 
+-      <div className="home-grid">
+-        <aside className="home-card" aria-label={ru.home.title}>
+-          <div className="home-card__head">
+-            <h2 className="panel__title">{ru.home.profile}</h2>
+-            <Link className="button button--ghost button--small" to="/profile">
+-              {ru.nav.profile}
++      <div className={styles.grid}>
++        <section className={styles.card} aria-labelledby="home-profile-title">
++          <div className={styles.cardHead}>
++            <h2 className={styles.cardTitle} id="home-profile-title">
++              {ru.home.profile}
++            </h2>
++            <Link className="button button--ghost" to={ROUTES.profile}>
++              {ru.home.openProfile}
+             </Link>
+           </div>
+-          <div className="home-ledger__row">
+-            <span>{ru.home.role}</span>
+-            <strong>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</strong>
+-          </div>
+-          <div className="home-ledger__row">
+-            <span>{ru.home.email}</span>
+-            <strong>
+-              {user.email}{' '}
+-              {user.emailVerified && <span className="badge">{ru.home.verified}</span>}
+-            </strong>
+-          </div>
+-        </aside>
+-
+-        <section className="home-card">
+-          <h2 className="panel__title">{ru.sessions.title}</h2>
+-          <SessionsPanel />
++          <dl className={styles.ledger}>
++            <div className={styles.row}>
++              <dt className={styles.label}>{ru.home.role}</dt>
++              <dd className={styles.value}>
++                <strong>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</strong>
++              </dd>
++            </div>
++            <div className={styles.row}>
++              <dt className={styles.label}>{ru.home.email}</dt>
++              <dd className={`${styles.value} ${styles.valueWrap}`}>
++                <strong className={styles.email}>{user.email}</strong>
++                {user.emailVerified && <span className={styles.verified}>{ru.home.verified}</span>}
++              </dd>
++            </div>
++          </dl>
+         </section>
++
++        <SessionsPanel />
+       </div>
+     </div>
+   );
+```
+
+### `apps/client/src/pages/landing/ui/LandingPage.tsx` — изменён
+
+```diff
+@@ -1,99 +1,132 @@
++import type { Color, PieceType } from '@chess/shared';
+ import { Link } from 'react-router-dom';
+ 
+-import { getLocale, ru } from '@/shared/i18n';
++import { ru } from '@/shared/i18n';
++import { ROUTES } from '@/shared/lib';
++import { LanguageToggle, Piece, ThemeToggle } from '@/shared/ui';
+ 
+-const PREVIEW_SQUARES = Array.from({ length: 16 }, (_, idx) => {
+-  const row = Math.floor(idx / 4);
+-  const col = idx % 4;
+-  return (row + col) % 2 === 1;
+-});
++import styles from './LandingPage.module.css';
+ 
+-export function LandingPage() {
+-  const isRu = getLocale() === 'ru';
++const PREVIEW_ROWS = [
++  'r.bqk.nr',
++  'pppp.ppp',
++  '..n.....',
++  '..b.p...',
++  '..B.P...',
++  '.....N..',
++  'PPPP.PPP',
++  'RN.QKB.R',
++];
++
++const PREVIEW_LAST_MOVE = new Set(['f8', 'c5']);
++const FILES = 'abcdefgh';
++const PIECE_TYPES: Record<string, PieceType> = {
++  p: 'p',
++  n: 'n',
++  b: 'b',
++  r: 'r',
++  q: 'q',
++  k: 'k',
++};
++
++const FEATURES = [
++  { index: '01', ...ru.landing.features.rooms },
++  { index: '02', ...ru.landing.features.clocks },
++  { index: '03', ...ru.landing.features.archive },
++];
+ 
++function BoardPreview() {
+   return (
+-    <div className="landing">
+-      <header className="landing__header">
+-        <span className="brand">{ru.appName}</span>
+-        <nav className="landing__nav" aria-label="Auth">
+-          <Link className="button button--ghost" to="/login">
+-            {isRu ? 'Войти' : 'Sign in'}
+-          </Link>
+-          <Link className="button" to="/register">
+-            {isRu ? 'Регистрация' : 'Sign up'}
+-          </Link>
+-        </nav>
+-      </header>
++    <div className={styles.board} aria-hidden="true">
++      {PREVIEW_ROWS.flatMap((row, rowIndex) =>
++        Array.from(row).map((cell, colIndex) => {
++          const square = `${FILES[colIndex]}${8 - rowIndex}`;
++          const dark = (rowIndex + colIndex) % 2 === 1;
++          const isPiece = cell !== '.';
++          const pieceType = isPiece ? PIECE_TYPES[cell.toLowerCase()] : null;
++          const pieceColor: Color = cell === cell.toUpperCase() ? 'w' : 'b';
++          const classes = [
++            styles.square,
++            dark ? styles.squareDark : styles.squareLight,
++            PREVIEW_LAST_MOVE.has(square) ? styles.squareLast : '',
++          ]
++            .filter(Boolean)
++            .join(' ');
++
++          return (
++            <span key={square} className={classes}>
++              {pieceType && <Piece type={pieceType} color={pieceColor} className={styles.piece} />}
++            </span>
++          );
++        }),
++      )}
++    </div>
++  );
++}
+ 
+-      <main className="landing__hero">
+-        <div className="landing__copy">
+-          <span className="landing__eyebrow">
+-            {isRu ? 'Онлайн-шахматы без лишнего шума' : 'Online chess without the clutter'}
+-          </span>
+-          <h1 className="landing__title">
+-            {isRu
+-              ? 'Играйте в классику и блиц в чистом интерфейсе'
+-              : 'Play classical and blitz in a clean interface'}
+-          </h1>
+-          <p className="landing__subtitle">
+-            {isRu
+-              ? 'Создавайте комнаты по коду, следите за временем с точностью до миллисекунд и разбирайте историю партий.'
+-              : 'Create rooms by code, track clocks with millisecond precision, and review your game history.'}
+-          </p>
+-          <div className="landing__actions">
+-            <Link className="button button--large" to="/register">
+-              {isRu ? 'Начать играть' : 'Start playing'}
++export function LandingPage() {
++  return (
++    <div className={styles.landing}>
++      <header className={styles.header}>
++        <Link className="brand" to={ROUTES.home}>
++          {ru.appName}
++        </Link>
++        <div className={styles.headerSide}>
++          <div className={styles.toggles}>
++            <LanguageToggle />
++            <ThemeToggle />
++          </div>
++          <nav className={styles.nav} aria-label={ru.landing.navLabel}>
++            <Link className="button button--ghost" to={ROUTES.login}>
++              {ru.landing.login}
+             </Link>
+-            <Link className="button button--ghost button--large" to="/login">
+-              {isRu ? 'Войти' : 'Sign in'}
++            <Link className={`button ${styles.primaryCta}`} to={ROUTES.register}>
++              {ru.landing.register}
+             </Link>
+-          </div>
++          </nav>
+         </div>
++      </header>
+ 
+-        <div className="landing__visual" aria-hidden="true">
+-          <div className="landing-board">
+-            {PREVIEW_SQUARES.map((dark, i) => (
+-              <span
+-                key={i}
+-                className={`landing-board__sq ${dark ? 'landing-board__sq--dark' : 'landing-board__sq--light'}`}
+-              />
+-            ))}
++      <main className={styles.main}>
++        <section className={styles.hero}>
++          <div className={styles.copy}>
++            <p className={styles.eyebrow}>{ru.landing.eyebrow}</p>
++            <h1 className={styles.title}>{ru.landing.title}</h1>
++            <p className={styles.subtitle}>{ru.landing.subtitle}</p>
++            <div className={styles.actions}>
++              <Link className={`button button--large ${styles.primaryCta}`} to={ROUTES.register}>
++                {ru.landing.start}
++              </Link>
++              <Link className="button button--ghost button--large" to={ROUTES.login}>
++                {ru.landing.login}
++              </Link>
++            </div>
+           </div>
+-        </div>
+-      </main>
++          <div className={styles.visual}>
++            <BoardPreview />
++          </div>
++        </section>
+ 
+-      <section className="landing__features">
+-        <article className="landing-feature">
+-          <h2 className="landing-feature__title">
+-            {isRu ? 'Комнаты по коду' : 'Room codes'}
+-          </h2>
+-          <p className="landing-feature__text">
+-            {isRu
+-              ? 'Мгновенное создание стола с нужным контролем времени и приглашением друга.'
+-              : 'Instant table setup with custom time control and friend invites.'}
+-          </p>
+-        </article>
+-        <article className="landing-feature">
+-          <h2 className="landing-feature__title">
+-            {isRu ? 'Живые часы и премувы' : 'Live clocks & premoves'}
+-          </h2>
+-          <p className="landing-feature__text">
+-            {isRu
+-              ? 'Синхронизация по серверу и плавный отклик доски в реальном времени.'
+-              : 'Server-synced clocks and responsive real-time board.'}
+-          </p>
+-        </article>
+-        <article className="landing-feature">
+-          <h2 className="landing-feature__title">
+-            {isRu ? 'Архив партий' : 'Game archive'}
++        <section className={styles.features} aria-labelledby="landing-features-title">
++          <h2 className={styles.srOnly} id="landing-features-title">
++            {ru.landing.featuresLabel}
+           </h2>
+-          <p className="landing-feature__text">
+-            {isRu
+-              ? 'Полная история ходов в SAN и разбор завершённых игр.'
+-              : 'Full SAN move history and review of completed games.'}
+-          </p>
+-        </article>
+-      </section>
++          {FEATURES.map((feature) => (
++            <article className={styles.feature} key={feature.index}>
++              <span className={styles.featureIndex}>{feature.index}</span>
++              <h3 className={styles.featureTitle}>{feature.title}</h3>
++              <p className={styles.featureText}>{feature.text}</p>
++            </article>
++          ))}
++        </section>
++      </main>
++
++      <footer className={styles.footer}>
++        <span>{ru.appName}</span>
++        <Link className={styles.footerLink} to={ROUTES.privacy}>
++          {ru.landing.privacy}
++        </Link>
++      </footer>
+     </div>
+   );
+ }
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -14,6 +14,7 @@ export const en = {
+     networkError: 'Server is unavailable. Check your connection.',
+     unknownError: 'Something went wrong. Try again.',
+     dismiss: 'Dismiss',
++    retry: 'Retry',
+   },
+   theme: {
+     toggle: 'Toggle theme',
+@@ -21,6 +22,32 @@ export const en = {
+   language: {
+     toggle: 'Change language',
+   },
++  landing: {
++    navLabel: 'Navigation',
++    login: 'Sign in',
++    register: 'Sign up',
++    eyebrow: 'Online chess without the clutter',
++    title: 'Play classical and blitz in a clean interface',
++    subtitle:
++      'Create rooms by code, track clocks with millisecond precision, and review your game history.',
++    start: 'Start playing',
++    featuresLabel: 'Features',
++    features: {
++      rooms: {
++        title: 'Room codes',
++        text: 'Instant table setup with custom time control and friend invites.',
++      },
++      clocks: {
++        title: 'Live clocks & premoves',
++        text: 'Server-synced clocks and responsive real-time board.',
++      },
++      archive: {
++        title: 'Game archive',
++        text: 'Full SAN move history and review of completed games.',
++      },
++    },
++    privacy: 'Privacy policy',
++  },
+   login: {
+     title: 'Sign in',
+     subtitle: 'Email or username and password',
+@@ -116,6 +143,7 @@ export const en = {
+     history: 'History',
+     friends: 'Friends',
+     profile: 'Profile',
++    openProfile: 'Open',
+     admin: 'Administration',
+     notifications: 'Notifications',
+   },
+@@ -458,3 +486,5 @@ export const en = {
+     back: 'Back to sign up',
+   },
+ } satisfies Messages;
++
++export default en;
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -12,6 +12,7 @@ export const ru = {
+     networkError: 'Сервер недоступен. Проверьте подключение.',
+     unknownError: 'Что-то пошло не так. Попробуйте ещё раз.',
+     dismiss: 'Закрыть',
++    retry: 'Повторить',
+   },
+   theme: {
+     toggle: 'Переключить тему',
+@@ -19,6 +20,32 @@ export const ru = {
+   language: {
+     toggle: 'Сменить язык',
+   },
++  landing: {
++    navLabel: 'Навигация',
++    login: 'Войти',
++    register: 'Регистрация',
++    eyebrow: 'Онлайн-шахматы без лишнего шума',
++    title: 'Играйте в классику и блиц в чистом интерфейсе',
++    subtitle:
++      'Создавайте комнаты по коду, следите за временем с точностью до миллисекунд и разбирайте историю партий.',
++    start: 'Начать играть',
++    featuresLabel: 'Возможности',
++    features: {
++      rooms: {
++        title: 'Комнаты по коду',
++        text: 'Мгновенное создание стола с нужным контролем времени и приглашением друга.',
++      },
++      clocks: {
++        title: 'Живые часы и премувы',
++        text: 'Синхронизация по серверу и плавный отклик доски в реальном времени.',
++      },
++      archive: {
++        title: 'Архив партий',
++        text: 'Полная история ходов в SAN и разбор завершённых игр.',
++      },
++    },
++    privacy: 'Политика конфиденциальности',
++  },
+   login: {
+     title: 'Вход',
+     subtitle: 'Почта или имя и пароль',
+@@ -114,6 +141,7 @@ export const ru = {
+     history: 'История',
+     friends: 'Друзья',
+     profile: 'Профиль',
++    openProfile: 'Открыть',
+     admin: 'Админка',
+     notifications: 'Уведомления',
+   },
+```
+
+### `apps/client/src/app/layouts/PrivateLayout.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++.header :global(.brand) {
++  min-height: 44px;
++}
+```
+
+### `apps/client/src/app/layouts/PublicLayout.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,21 @@
++.layout {
++  position: relative;
++  min-height: 100vh;
++  display: grid;
++  place-items: center;
++  padding: 32px 16px;
++}
++
++.landingLayout {
++  place-items: start center;
++  padding: 0;
++}
++
++.theme {
++  position: absolute;
++  top: 16px;
++  right: 16px;
++  display: flex;
++  align-items: center;
++  gap: 8px;
++}
+```
+
+### `apps/client/src/features/notifications/ui/NotificationBell.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,3 @@
++:global(:root[data-theme='light']) .badge {
++  color: var(--text);
++}
+```
+
+### `apps/client/src/features/sessions/ui/SessionsPanel.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,101 @@
++.card {
++  display: flex;
++  flex-direction: column;
++  gap: 16px;
++  min-width: 0;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++}
++
++.head {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++.title {
++  font-size: 1.15rem;
++  font-weight: 600;
++  line-height: 1.3;
++}
++
++.status {
++  font-size: 1rem;
++  color: var(--muted);
++}
++
++.list {
++  display: grid;
++  margin: 0;
++  padding: 0;
++  list-style: none;
++  border-top: 1px solid var(--border);
++}
++
++.item {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px 16px;
++  padding: 14px 0;
++  border-bottom: 1px solid var(--border);
++  min-width: 0;
++}
++
++.meta {
++  display: grid;
++  gap: 4px;
++  min-width: 0;
++}
++
++.device {
++  font-size: 1rem;
++  font-weight: 600;
++  overflow-wrap: anywhere;
++}
++
++.date {
++  font-size: 1rem;
++  color: var(--muted);
++  font-variant-numeric: tabular-nums;
++}
++
++.current {
++  display: inline-flex;
++  align-items: center;
++  padding: 2px 8px;
++  font-size: 1rem;
++  font-weight: 500;
++  color: var(--text);
++  background: var(--accent-soft);
++  border: 1px solid var(--border);
++  border-radius: 999px;
++}
++
++.error {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 10px;
++}
++
++.alert {
++  flex: 1 1 220px;
++  padding: 10px 12px;
++  font-size: 1rem;
++  color: var(--text);
++  background: var(--danger-bg);
++  border: 1px solid var(--danger);
++  border-radius: 10px;
++}
++
++@media (max-width: 640px) {
++  .card {
++    padding: 16px;
++  }
++}
+```
+
+### `apps/client/src/pages/home/ui/HomePage.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,156 @@
++.page {
++  display: flex;
++  flex-direction: column;
++  gap: 24px;
++  width: 100%;
++  max-width: 1120px;
++  margin: 0 auto;
++  padding: 24px 20px 48px;
++  min-width: 0;
++}
++
++.hero {
++  display: grid;
++  gap: 16px;
++  padding: 8px 0;
++}
++
++.heading {
++  display: grid;
++  gap: 8px;
++}
++
++.title {
++  font-size: 1.6rem;
++  font-weight: 700;
++  line-height: 1.2;
++  letter-spacing: -0.01em;
++}
++
++.subtitle {
++  font-size: 1rem;
++  color: var(--muted);
++}
++
++.actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 12px;
++}
++
++.page .primaryCta {
++  color: var(--primary-text);
++  background: var(--brand);
++  border-color: var(--brand);
++}
++
++.grid {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 20px;
++  align-items: start;
++}
++
++.card {
++  display: flex;
++  flex-direction: column;
++  gap: 16px;
++  min-width: 0;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++}
++
++.cardHead {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++.cardTitle {
++  font-size: 1.15rem;
++  font-weight: 600;
++  line-height: 1.3;
++}
++
++.ledger {
++  display: grid;
++  border-top: 1px solid var(--border);
++}
++
++.row {
++  display: flex;
++  align-items: baseline;
++  justify-content: space-between;
++  gap: 16px;
++  padding: 14px 0;
++  border-bottom: 1px solid var(--border);
++  min-width: 0;
++}
++
++.label {
++  color: var(--muted);
++  font-size: 1rem;
++}
++
++.value {
++  display: flex;
++  justify-content: flex-end;
++  gap: 8px;
++  min-width: 0;
++  font-size: 1rem;
++  text-align: right;
++}
++
++.valueWrap {
++  flex-wrap: wrap;
++  align-items: center;
++}
++
++.email {
++  min-width: 0;
++  overflow-wrap: anywhere;
++  font-variant-numeric: tabular-nums;
++}
++
++.verified {
++  display: inline-flex;
++  align-items: center;
++  padding: 2px 8px;
++  font-size: 1rem;
++  font-weight: 500;
++  white-space: nowrap;
++  color: var(--text);
++  background: var(--accent-soft);
++  border: 1px solid var(--border);
++  border-radius: 999px;
++}
++
++@media (max-width: 900px) {
++  .grid {
++    grid-template-columns: minmax(0, 1fr);
++  }
++}
++
++@media (max-width: 640px) {
++  .page {
++    padding: 16px 16px 40px;
++  }
++
++  .card {
++    padding: 16px;
++  }
++
++  .row {
++    flex-wrap: wrap;
++    gap: 4px 16px;
++  }
++
++  .value {
++    justify-content: flex-start;
++    text-align: left;
++  }
++}
+```
+
+### `apps/client/src/pages/landing/ui/LandingPage.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,262 @@
++.landing {
++  width: 100%;
++  max-width: 1120px;
++  margin: 0 auto;
++  padding: 24px 20px 48px;
++  display: flex;
++  flex-direction: column;
++  gap: 48px;
++  min-width: 0;
++}
++
++.header {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px 16px;
++  min-height: 44px;
++}
++
++.header :global(.brand) {
++  min-height: 44px;
++}
++
++.headerSide {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: flex-end;
++  gap: 8px 12px;
++}
++
++.toggles {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++}
++
++.nav {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 8px;
++}
++
++.main {
++  display: flex;
++  flex-direction: column;
++  gap: 48px;
++  min-width: 0;
++}
++
++.hero {
++  display: grid;
++  grid-template-columns: minmax(0, 1.15fr) minmax(280px, 400px);
++  align-items: center;
++  gap: 32px 48px;
++}
++
++.copy {
++  display: flex;
++  flex-direction: column;
++  align-items: flex-start;
++  gap: 16px;
++  min-width: 0;
++}
++
++.eyebrow {
++  font-size: 1rem;
++  font-weight: 600;
++  letter-spacing: 0.06em;
++  text-transform: uppercase;
++  color: var(--brand);
++}
++
++.title {
++  max-width: 22ch;
++  font-size: 1.6rem;
++  font-weight: 700;
++  line-height: 1.2;
++  letter-spacing: -0.01em;
++}
++
++.subtitle {
++  max-width: 54ch;
++  font-size: 1rem;
++  line-height: 1.5;
++  color: var(--muted);
++}
++
++.actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 12px;
++  margin-top: 8px;
++}
++
++.landing .primaryCta {
++  color: var(--primary-text);
++  background: var(--brand);
++  border-color: var(--brand);
++}
++
++.visual {
++  display: flex;
++  justify-content: center;
++  min-width: 0;
++}
++
++.board {
++  width: 100%;
++  max-width: 400px;
++  padding: 6px;
++  display: grid;
++  grid-template-columns: repeat(8, minmax(0, 1fr));
++  background: var(--wood);
++  border: 1px solid var(--border);
++  border-radius: 12px;
++}
++
++.square {
++  position: relative;
++  display: grid;
++  place-items: center;
++  aspect-ratio: 1;
++  min-width: 0;
++  overflow: hidden;
++}
++
++.squareLight {
++  background: var(--board-light);
++}
++
++.squareDark {
++  background: var(--board-dark);
++}
++
++.squareLast::before {
++  content: '';
++  position: absolute;
++  inset: 0;
++  z-index: 0;
++  background: var(--accent);
++  opacity: 0.28;
++}
++
++.piece {
++  position: relative;
++  z-index: 1;
++  width: 84%;
++  height: 84%;
++}
++
++.features {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 24px;
++}
++
++.feature {
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++  padding-top: 16px;
++  border-top: 1px solid var(--border);
++  min-width: 0;
++}
++
++.featureIndex {
++  font-size: 1rem;
++  font-weight: 600;
++  color: var(--muted);
++  font-variant-numeric: tabular-nums;
++}
++
++.featureTitle {
++  font-size: 1.15rem;
++  font-weight: 600;
++  line-height: 1.3;
++}
++
++.featureText {
++  font-size: 1rem;
++  line-height: 1.5;
++  color: var(--muted);
++}
++
++.footer {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px 16px;
++  padding-top: 16px;
++  font-size: 1rem;
++  color: var(--muted);
++  border-top: 1px solid var(--border);
++}
++
++.footerLink {
++  display: inline-flex;
++  align-items: center;
++  min-height: 44px;
++  color: var(--muted);
++  text-decoration: underline;
++  text-underline-offset: 3px;
++}
++
++.footerLink:hover {
++  color: var(--text);
++}
++
++.srOnly {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  white-space: nowrap;
++  border: 0;
++}
++
++@media (max-width: 900px) {
++  .hero {
++    grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
++    gap: 24px 32px;
++  }
++}
++
++@media (max-width: 760px) {
++  .landing {
++    padding: 20px 20px 40px;
++    gap: 36px;
++  }
++
++  .main {
++    gap: 36px;
++  }
++
++  .hero {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  .visual {
++    order: -1;
++  }
++
++  .board {
++    max-width: 300px;
++  }
++
++  .features {
++    grid-template-columns: minmax(0, 1fr);
++    gap: 20px;
++  }
++
++  .headerSide {
++    justify-content: flex-start;
++  }
++}
+```
+
+Обновлён граф кода: `graphify update .` (`graphify-out/*` — генерируемые артефакты, в журнал не включены).
+
 ## 2026-12-22 — Админка: сверка с `functionality.md`, состояния и визуальный проход impeccable
 
 Приведены действия над учётками (с защитой себя и других админов), поиск/фильтр/пагинация, период сводки, пустые/ошибочные/загрузочные состояния, доступность и адаптив; модуль разбит по FSD-папкам, добавлены ru/en-строки и мок-данные, устранены находки detect и контраста в обеих темах.

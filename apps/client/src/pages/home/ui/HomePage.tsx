@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom';
 import { useSession } from '@/entities/user';
 import { SessionsPanel } from '@/features/sessions';
 import { ru } from '@/shared/i18n';
+import { ROUTES } from '@/shared/lib';
+
+import styles from './HomePage.module.css';
 
 export function HomePage() {
   const { data: user } = useSession();
@@ -12,49 +15,52 @@ export function HomePage() {
   }
 
   return (
-    <div className="page page--wide home-dashboard">
-      <section className="home-hero">
-        <div className="hub-heading">
-          <h1 className="page-title">
+    <div className={styles.page}>
+      <section className={styles.hero}>
+        <div className={styles.heading}>
+          <h1 className={styles.title}>
             {ru.home.yourTable} {user.username}
           </h1>
-          <p className="hub-subtitle">{ru.room.hubSubtitle}</p>
+          <p className={styles.subtitle}>{ru.room.hubSubtitle}</p>
         </div>
-        <div className="home-hero__actions">
-          <Link className="button button--large" to="/room">
+        <div className={styles.actions}>
+          <Link className={`button button--large ${styles.primaryCta}`} to={ROUTES.room}>
             {ru.home.play}
           </Link>
-          <Link className="button button--ghost button--large" to="/history">
+          <Link className="button button--ghost button--large" to={ROUTES.history}>
             {ru.home.history}
           </Link>
         </div>
       </section>
 
-      <div className="home-grid">
-        <aside className="home-card" aria-label={ru.home.title}>
-          <div className="home-card__head">
-            <h2 className="panel__title">{ru.home.profile}</h2>
-            <Link className="button button--ghost button--small" to="/profile">
-              {ru.nav.profile}
+      <div className={styles.grid}>
+        <section className={styles.card} aria-labelledby="home-profile-title">
+          <div className={styles.cardHead}>
+            <h2 className={styles.cardTitle} id="home-profile-title">
+              {ru.home.profile}
+            </h2>
+            <Link className="button button--ghost" to={ROUTES.profile}>
+              {ru.home.openProfile}
             </Link>
           </div>
-          <div className="home-ledger__row">
-            <span>{ru.home.role}</span>
-            <strong>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</strong>
-          </div>
-          <div className="home-ledger__row">
-            <span>{ru.home.email}</span>
-            <strong>
-              {user.email}{' '}
-              {user.emailVerified && <span className="badge">{ru.home.verified}</span>}
-            </strong>
-          </div>
-        </aside>
-
-        <section className="home-card">
-          <h2 className="panel__title">{ru.sessions.title}</h2>
-          <SessionsPanel />
+          <dl className={styles.ledger}>
+            <div className={styles.row}>
+              <dt className={styles.label}>{ru.home.role}</dt>
+              <dd className={styles.value}>
+                <strong>{user.role === 'admin' ? ru.home.roleAdmin : ru.home.rolePlayer}</strong>
+              </dd>
+            </div>
+            <div className={styles.row}>
+              <dt className={styles.label}>{ru.home.email}</dt>
+              <dd className={`${styles.value} ${styles.valueWrap}`}>
+                <strong className={styles.email}>{user.email}</strong>
+                {user.emailVerified && <span className={styles.verified}>{ru.home.verified}</span>}
+              </dd>
+            </div>
+          </dl>
         </section>
+
+        <SessionsPanel />
       </div>
     </div>
   );

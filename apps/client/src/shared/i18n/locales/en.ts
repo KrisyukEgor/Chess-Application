@@ -14,12 +14,39 @@ export const en = {
     networkError: 'Server is unavailable. Check your connection.',
     unknownError: 'Something went wrong. Try again.',
     dismiss: 'Dismiss',
+    retry: 'Retry',
   },
   theme: {
     toggle: 'Toggle theme',
   },
   language: {
     toggle: 'Change language',
+  },
+  landing: {
+    navLabel: 'Navigation',
+    login: 'Sign in',
+    register: 'Sign up',
+    eyebrow: 'Online chess without the clutter',
+    title: 'Play classical and blitz in a clean interface',
+    subtitle:
+      'Create rooms by code, track clocks with millisecond precision, and review your game history.',
+    start: 'Start playing',
+    featuresLabel: 'Features',
+    features: {
+      rooms: {
+        title: 'Room codes',
+        text: 'Instant table setup with custom time control and friend invites.',
+      },
+      clocks: {
+        title: 'Live clocks & premoves',
+        text: 'Server-synced clocks and responsive real-time board.',
+      },
+      archive: {
+        title: 'Game archive',
+        text: 'Full SAN move history and review of completed games.',
+      },
+    },
+    privacy: 'Privacy policy',
   },
   login: {
     title: 'Sign in',
@@ -116,6 +143,7 @@ export const en = {
     history: 'History',
     friends: 'Friends',
     profile: 'Profile',
+    openProfile: 'Open',
     admin: 'Administration',
     notifications: 'Notifications',
   },
@@ -458,3 +486,5 @@ export const en = {
     back: 'Back to sign up',
   },
 } satisfies Messages;
+
+export default en;
