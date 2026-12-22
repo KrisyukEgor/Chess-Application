@@ -213,6 +213,34 @@ export function mockRequest<T>(path: string): T {
   if (path.startsWith('/games')) {
     return { items: [], total: 0, page: 1, limit: 20 } as T;
   }
+  if (path.startsWith('/friends/invitations') && path.includes('direction=incoming')) {
+    return [
+      {
+        id: 'inv-1',
+        inviterId: 'mock-user-2',
+        inviteeId: MOCK_USER.id,
+        color: 'b',
+        timeControlMinutes: 5,
+        timeControlIncrementSeconds: 3,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 300000).toISOString(),
+        inviterName: 'Anna_K',
+      },
+      {
+        id: 'inv-2',
+        inviterId: 'mock-user-4',
+        inviteeId: MOCK_USER.id,
+        color: 'w',
+        timeControlMinutes: 15,
+        timeControlIncrementSeconds: 10,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 300000).toISOString(),
+        inviterName: 'PawnStorm',
+      },
+    ] as T;
+  }
   if (path.startsWith('/friends/requests') || path.startsWith('/friends/invitations')) {
     return [] as T;
   }
