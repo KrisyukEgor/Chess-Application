@@ -1,3 +1,1406 @@
+## 2026-12-23 — Комната: «За столом» по ТЗ, пресеты, вход по коду/ссылке, приглашения и impeccable
+
+`RoomPage` пересобрана на FSD-композицию в две колонки: форма создания комнаты с 9 пресетами контроля времени, раскрытием «Свой контроль» (1–180 мин, 0–60 сек), выбором цвета «Белые / Случайно / Чёрные» и доступным переключателем наблюдателей; форма входа принимает 8-символьный код с автопереводом в верхний регистр или полную ссылку на комнату; добавлен блок входящих приглашений на реальном API (`useInvitations` / `useInvitationActions`) с loading / empty / error и переходом в созданную комнату. Моки и фейковые данные не добавлялись; баннер своих игр и список активных комнат не реализованы, потому что на бэкенде пока нет соответствующего API. Проверки: typecheck, build, lint, 24 теста, `impeccable detect` — 0, CDP-аудит 1440×900 dark/light — без переполнения, ошибок консоли, проблем контраста и целей <44px.
+
+### `apps/client/src/pages/room/ui/RoomPage.tsx` — изменён
+
+```diff
+@@ -1,26 +1,38 @@
+ import { CreateRoomForm } from '@/features/create-room';
++import { RoomInvitations } from '@/features/friends';
+ import { JoinRoomForm } from '@/features/join-room';
+ import { ru } from '@/shared/i18n';
+
++import styles from './RoomPage.module.css';
++
+ export function RoomPage() {
+   return (
+-    <div className="page page--wide room-hub">
+-      <div className="hub-heading">
++    <div className={`page page--wide ${styles.page}`}>
++      <header className={styles.heading}>
+         <h1 className="page-title">{ru.room.hubTitle}</h1>
+-        <p className="hub-subtitle">{ru.room.hubSubtitle}</p>
+-      </div>
++        <p className={styles.subtitle}>{ru.room.hubSubtitle}</p>
++      </header>
+
+-      <div className="room-hub__grid">
+-        <section className="room-hub__card">
+-          <h2 className="panel__title">{ru.room.create}</h2>
++      <div className={styles.grid}>
++        <section className={styles.card} aria-labelledby="room-create-title">
++          <h2 id="room-create-title" className="panel__title">
++            {ru.room.create}
++          </h2>
+           <CreateRoomForm />
+         </section>
+
+-        <section className="room-hub__card">
+-          <h2 className="panel__title">{ru.room.joinByCode}</h2>
+-          <JoinRoomForm />
+-          <p className="room-hint">{ru.room.waitingHint}</p>
+-        </section>
++        <div className={styles.side}>
++          <section className={styles.card} aria-labelledby="room-join-title">
++            <h2 id="room-join-title" className="panel__title">
++              {ru.room.joinByCode}
++            </h2>
++            <JoinRoomForm />
++          </section>
++
++          <section className={styles.card} aria-labelledby="room-invitations-title">
++            <RoomInvitations />
++          </section>
++        </div>
+       </div>
+     </div>
+   );
+```
+
+### `apps/client/src/pages/room/ui/RoomPage.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,43 @@
++.page {
++  width: 100%;
++  max-width: 1120px;
++  padding: 32px 16px 48px;
++  gap: 24px;
++}
++
++.heading {
++  display: grid;
++  gap: 4px;
++}
++
++.subtitle {
++  font-size: 0.95rem;
++  color: var(--muted);
++}
++
++.grid {
++  display: grid;
++  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
++  gap: 24px;
++  align-items: start;
++}
++
++.side {
++  display: grid;
++  gap: 24px;
++  min-width: 0;
++}
++
++.card {
++  min-width: 0;
++  padding: 24px;
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 16px;
++}
++
++@media (max-width: 900px) {
++  .grid {
++    grid-template-columns: minmax(0, 1fr);
++  }
++}
+```
+
+### `apps/client/src/features/create-room/ui/CreateRoomForm.tsx` — изменён
+
+```diff
+@@ -1,31 +1,112 @@
+ import type { CreateRoomDto } from '@chess/shared';
++import { useId, useState } from 'react';
+ import { useForm } from 'react-hook-form';
+
+ import { useCreateRoom } from '@/features/create-room/model/use-create-room';
+ import { ApiError } from '@/shared/api';
+ import { ru } from '@/shared/i18n';
+
++import styles from './CreateRoomForm.module.css';
++
++type ColorChoice = 'w' | 'b' | 'random';
++type TimePreset = { minutes: number; incrementSeconds: number };
++
+ type FormValues = {
+-  creatorColor: 'w' | 'b';
++  creatorColor: ColorChoice;
+   minutes: number;
+   incrementSeconds: number;
+   allowObservers: boolean;
+ };
+
++const PRESETS: readonly TimePreset[] = [
++  { minutes: 1, incrementSeconds: 0 },
++  { minutes: 1, incrementSeconds: 1 },
++  { minutes: 2, incrementSeconds: 1 },
++  { minutes: 3, incrementSeconds: 0 },
++  { minutes: 3, incrementSeconds: 2 },
++  { minutes: 5, incrementSeconds: 0 },
++  { minutes: 10, incrementSeconds: 0 },
++  { minutes: 15, incrementSeconds: 10 },
++  { minutes: 30, incrementSeconds: 0 },
++];
++
++const DEFAULT_PRESET: TimePreset = { minutes: 5, incrementSeconds: 0 };
++
++function presetKey(preset: TimePreset): string {
++  return `${preset.minutes}+${preset.incrementSeconds}`;
++}
++
++function ChevronIcon() {
++  return (
++    <svg className={styles.chevron} viewBox="0 0 24 24" fill="none" aria-hidden="true">
++      <path
++        d="m6 9 6 6 6-6"
++        stroke="currentColor"
++        strokeWidth="2"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      />
++    </svg>
++  );
++}
++
+ export function CreateRoomForm() {
+-  const { register, handleSubmit } = useForm<FormValues>({
+-    defaultValues: {
+-      creatorColor: 'w',
+-      minutes: 5,
+-      incrementSeconds: 3,
+-      allowObservers: true,
+-    },
+-  });
++  const { register, handleSubmit, setValue, getValues, clearErrors, formState } =
++    useForm<FormValues>({
++      defaultValues: {
++        creatorColor: 'w',
++        minutes: DEFAULT_PRESET.minutes,
++        incrementSeconds: DEFAULT_PRESET.incrementSeconds,
++        allowObservers: true,
++      },
++    });
++  const [mode, setMode] = useState<'preset' | 'custom'>('preset');
++  const [selectedPreset, setSelectedPreset] = useState(presetKey(DEFAULT_PRESET));
++  const [customSnapshot, setCustomSnapshot] = useState<TimePreset | null>(null);
++  const minutesErrorId = useId();
++  const incrementErrorId = useId();
+   const mutation = useCreateRoom();
+
++  const selectPreset = (preset: TimePreset) => {
++    setMode('preset');
++    setSelectedPreset(presetKey(preset));
++    setValue('minutes', preset.minutes);
++    setValue('incrementSeconds', preset.incrementSeconds);
++    clearErrors(['minutes', 'incrementSeconds']);
++  };
++
++  const toggleCustom = () => {
++    if (mode === 'custom') {
++      setCustomSnapshot({
++        minutes: getValues('minutes'),
++        incrementSeconds: getValues('incrementSeconds'),
++      });
++      const preset =
++        PRESETS.find((item) => presetKey(item) === selectedPreset) ?? DEFAULT_PRESET;
++      setValue('minutes', preset.minutes);
++      setValue('incrementSeconds', preset.incrementSeconds);
++      clearErrors(['minutes', 'incrementSeconds']);
++      setMode('preset');
++      return;
++    }
++
++    setMode('custom');
++    clearErrors(['minutes', 'incrementSeconds']);
++    if (customSnapshot) {
++      setValue('minutes', customSnapshot.minutes);
++      setValue('incrementSeconds', customSnapshot.incrementSeconds);
++    }
++  };
++
+   const submit = handleSubmit((values: FormValues) => {
++    const creatorColor: 'w' | 'b' =
++      values.creatorColor === 'random'
++        ? Math.random() < 0.5
++          ? 'w'
++          : 'b'
++        : values.creatorColor;
+     const dto: CreateRoomDto = {
+-      creatorColor: values.creatorColor,
++      creatorColor,
+       allowObservers: values.allowObservers,
+       timeControl: {
+         minutes: Number(values.minutes),
+@@ -36,50 +117,142 @@ export function CreateRoomForm() {
+   });
+
+   return (
+-    <form className="form" onSubmit={submit}>
+-      <label className="field">
+-        <span className="field__label">{ru.room.color}</span>
+-        <select className="field__input" {...register('creatorColor')}>
+-          <option value="w">{ru.room.white}</option>
+-          <option value="b">{ru.room.black}</option>
+-        </select>
+-      </label>
+-      <div className="field-row">
+-        <label className="field">
+-          <span className="field__label">{ru.room.minutes}</span>
+-          <input
+-            className="field__input"
+-            type="number"
+-            min={1}
+-            max={180}
+-            {...register('minutes', { valueAsNumber: true })}
+-          />
+-        </label>
+-        <label className="field">
+-          <span className="field__label">{ru.room.increment}</span>
+-          <input
+-            className="field__input"
+-            type="number"
+-            min={0}
+-            max={60}
+-            {...register('incrementSeconds', { valueAsNumber: true })}
+-          />
+-        </label>
+-      </div>
+-      <label className="checkbox">
+-        <input type="checkbox" {...register('allowObservers')} />
+-        {ru.room.observers}
++    <form className={styles.form} onSubmit={submit} noValidate>
++      <fieldset className={styles.group}>
++        <legend className={styles.groupTitle}>{ru.room.time}</legend>
++        <div className={styles.presets}>
++          {PRESETS.map((preset) => {
++            const key = presetKey(preset);
++            return (
++              <button
++                key={key}
++                type="button"
++                className={styles.preset}
++                aria-pressed={mode === 'preset' && selectedPreset === key}
++                aria-label={ru.room.presetLabel(preset.minutes, preset.incrementSeconds)}
++                onClick={() => selectPreset(preset)}
++              >
++                <span className="tnum">
++                  {preset.minutes} + {preset.incrementSeconds}
++                </span>
++              </button>
++            );
++          })}
++        </div>
++
++        <div className={styles.customHeader}>
++          <button
++            type="button"
++            className={styles.customToggle}
++            aria-expanded={mode === 'custom'}
++            aria-controls="create-room-custom"
++            onClick={toggleCustom}
++          >
++            <span>{ru.room.customControl}</span>
++            <ChevronIcon />
++          </button>
++          <span className={styles.customRange}>{ru.room.customRange}</span>
++        </div>
++
++        <div className={styles.customFields} id="create-room-custom" hidden={mode !== 'custom'}>
++            <label className={styles.field}>
++              <span className={styles.label}>{ru.room.minutes}</span>
++              <input
++                className={`${styles.input}${formState.errors.minutes ? ` ${styles.inputInvalid}` : ''}`}
++                type="number"
++                inputMode="numeric"
++                min={1}
++                max={180}
++                step={1}
++                aria-invalid={formState.errors.minutes ? true : undefined}
++                aria-describedby={formState.errors.minutes ? minutesErrorId : undefined}
++                {...register('minutes', {
++                  valueAsNumber: true,
++                  validate: (value) =>
++                    (Number.isInteger(value) && value >= 1 && value <= 180) ||
++                    ru.room.minutesError,
++                })}
++              />
++              {formState.errors.minutes && (
++                <span id={minutesErrorId} className={styles.fieldError} role="alert">
++                  {formState.errors.minutes.message}
++                </span>
++              )}
++            </label>
++            <label className={styles.field}>
++              <span className={styles.label}>{ru.room.increment}</span>
++              <input
++                className={`${styles.input}${formState.errors.incrementSeconds ? ` ${styles.inputInvalid}` : ''}`}
++                type="number"
++                inputMode="numeric"
++                min={0}
++                max={60}
++                step={1}
++                aria-invalid={formState.errors.incrementSeconds ? true : undefined}
++                aria-describedby={
++                  formState.errors.incrementSeconds ? incrementErrorId : undefined
++                }
++                {...register('incrementSeconds', {
++                  valueAsNumber: true,
++                  validate: (value) =>
++                    (Number.isInteger(value) && value >= 0 && value <= 60) ||
++                    ru.room.incrementError,
++                })}
++              />
++              {formState.errors.incrementSeconds && (
++                <span id={incrementErrorId} className={styles.fieldError} role="alert">
++                  {formState.errors.incrementSeconds.message}
++                </span>
++              )}
++            </label>
++          </div>
++      </fieldset>
++
++      <fieldset className={styles.group}>
++        <legend className={styles.groupTitle}>{ru.room.color}</legend>
++        <div className={styles.colorChoices}>
++          {(
++            [
++              ['w', ru.room.white],
++              ['random', ru.room.colorRandom],
++              ['b', ru.room.black],
++            ] as const
++          ).map(([value, label]) => (
++            <label key={value} className={styles.colorChoice}>
++              <input
++                className={styles.colorInput}
++                type="radio"
++                value={value}
++                {...register('creatorColor')}
++              />
++              <span className={styles.colorFace}>{label}</span>
++            </label>
++          ))}
++        </div>
++      </fieldset>
++
++      <label className={styles.toggleRow}>
++        <input className={styles.toggleInput} type="checkbox" {...register('allowObservers')} />
++        <span className={styles.toggleCopy}>
++          <span className={styles.toggleLabel}>{ru.room.observers}</span>
++          <span className={styles.toggleHint}>{ru.room.observersHint}</span>
++        </span>
++        <span className={styles.toggleTrack} aria-hidden="true">
++          <span className={styles.toggleThumb} />
++        </span>
+       </label>
++
+       {mutation.error && (
+         <p className="alert alert--error" role="alert">
+-          {mutation.error instanceof ApiError
+-            ? mutation.error.message
+-            : ru.common.unknownError}
++          {mutation.error instanceof ApiError ? mutation.error.message : ru.common.unknownError}
+         </p>
+       )}
+-      <button className="button" type="submit" disabled={mutation.isPending}>
+-        {ru.room.create}
+-      </button>
++
++      <div className={styles.actions}>
++        <button className={styles.submit} type="submit" disabled={mutation.isPending}>
++          {mutation.isPending ? ru.room.creating : ru.room.create}
++        </button>
++      </div>
+     </form>
+   );
+ }
+```
+
+### `apps/client/src/features/create-room/ui/CreateRoomForm.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,330 @@
++.form {
++  display: grid;
++  gap: 22px;
++  margin-top: 20px;
++}
++
++.group {
++  display: grid;
++  gap: 10px;
++  min-width: 0;
++  margin: 0;
++  padding: 0;
++  border: 0;
++}
++
++.groupTitle {
++  padding: 0;
++  font-size: 0.875rem;
++  color: var(--muted);
++}
++
++.presets {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 8px;
++}
++
++.preset {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 48px;
++  padding: 0 10px;
++  font: inherit;
++  font-size: 1rem;
++  font-weight: 600;
++  letter-spacing: 0.01em;
++  color: var(--text);
++  background: transparent;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.preset:hover {
++  background: var(--surface-alt);
++}
++
++.preset[aria-pressed='true'] {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.preset:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
++.customHeader {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 4px 12px;
++}
++
++.customToggle {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  min-height: 44px;
++  padding: 0;
++  font: inherit;
++  font-size: 0.95rem;
++  font-weight: 500;
++  color: var(--text);
++  background: transparent;
++  border: 0;
++  cursor: pointer;
++}
++
++.customToggle:hover {
++  color: var(--brand);
++}
++
++.customToggle:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++  border-radius: 6px;
++}
++
++.chevron {
++  width: 16px;
++  height: 16px;
++  flex: none;
++}
++
++.customToggle[aria-expanded='true'] .chevron {
++  transform: rotate(180deg);
++}
++
++.customRange {
++  font-size: 0.8rem;
++  color: var(--muted);
++  font-variant-numeric: tabular-nums;
++}
++
++.customFields {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 12px;
++  padding-top: 2px;
++}
++
++.customFields[hidden] {
++  display: none;
++}
++
++.field {
++  display: grid;
++  align-content: start;
++  gap: 6px;
++}
++
++.label {
++  font-size: 0.8rem;
++  color: var(--muted);
++}
++
++.input {
++  width: 100%;
++  min-height: 46px;
++  padding: 10px 12px;
++  font: inherit;
++  font-size: 1rem;
++  color: var(--text);
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  font-variant-numeric: tabular-nums;
++}
++
++.input:hover {
++  border-color: var(--muted);
++}
++
++.input:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 1px;
++}
++
++.inputInvalid {
++  border-color: var(--danger);
++}
++
++.fieldError {
++  font-size: 0.8rem;
++  color: var(--danger);
++}
++
++.colorChoices {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 8px;
++}
++
++.colorChoice {
++  position: relative;
++  display: flex;
++  min-width: 0;
++}
++
++.colorInput {
++  position: absolute;
++  inset: 0;
++  z-index: 1;
++  width: 100%;
++  height: 100%;
++  margin: 0;
++  opacity: 0;
++  cursor: pointer;
++}
++
++.colorFace {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  width: 100%;
++  min-height: 48px;
++  padding: 8px 10px;
++  font-size: 0.95rem;
++  color: var(--text);
++  text-align: center;
++  background: transparent;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++}
++
++.colorChoice:hover .colorFace {
++  background: var(--surface-alt);
++}
++
++.colorInput:checked + .colorFace {
++  font-weight: 600;
++  background: var(--accent-soft);
++  border-color: var(--accent);
++}
++
++.colorInput:focus-visible + .colorFace {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
++.toggleRow {
++  position: relative;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 16px;
++  min-height: 56px;
++  padding: 8px 12px;
++  border: 1px solid var(--border);
++  border-radius: 12px;
++  cursor: pointer;
++}
++
++.toggleRow:hover {
++  background: var(--surface-alt);
++}
++
++.toggleInput {
++  position: absolute;
++  inset: 0;
++  z-index: 1;
++  width: 100%;
++  height: 100%;
++  margin: 0;
++  opacity: 0;
++  cursor: pointer;
++}
++
++.toggleCopy {
++  display: grid;
++  gap: 2px;
++  min-width: 0;
++}
++
++.toggleLabel {
++  font-size: 0.95rem;
++  font-weight: 500;
++  color: var(--text);
++}
++
++.toggleHint {
++  font-size: 0.8rem;
++  color: var(--muted);
++}
++
++.toggleTrack {
++  position: relative;
++  flex: none;
++  width: 44px;
++  height: 26px;
++  background: var(--surface-alt);
++  border: 1px solid var(--border);
++  border-radius: 999px;
++}
++
++.toggleThumb {
++  position: absolute;
++  top: 3px;
++  left: 3px;
++  width: 18px;
++  height: 18px;
++  background: var(--muted);
++  border-radius: 50%;
++}
++
++.toggleInput:checked ~ .toggleTrack {
++  background: var(--brand);
++  border-color: var(--brand);
++}
++
++.toggleInput:checked ~ .toggleTrack .toggleThumb {
++  left: 21px;
++  background: var(--primary-text);
++}
++
++.toggleInput:focus-visible ~ .toggleTrack {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
++.actions {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 12px;
++}
++
++.submit {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-width: 220px;
++  min-height: 48px;
++  padding: 0 22px;
++  font: inherit;
++  font-size: 1rem;
++  font-weight: 600;
++  color: var(--primary-text);
++  background: var(--brand);
++  border: 1px solid var(--brand);
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.submit:hover:not(:disabled) {
++  filter: brightness(1.08);
++}
++
++.submit:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
++.submit:disabled {
++  opacity: 0.55;
++  cursor: default;
++}
+```
+
+### `apps/client/src/features/join-room/ui/JoinRoomForm.tsx` — изменён
+
+```diff
+@@ -1,38 +1,76 @@
+-import { useForm } from 'react-hook-form';
++import { Controller, useForm } from 'react-hook-form';
+
++import { parseJoinInput } from '@/features/join-room/model/parse-room-input';
+ import { useJoinRoom } from '@/features/join-room/model/use-join-room';
+ import { ApiError } from '@/shared/api';
+ import { ru } from '@/shared/i18n';
+
++import styles from './JoinRoomForm.module.css';
++
+ type FormValues = { code: string };
+
+ export function JoinRoomForm() {
+-  const { register, handleSubmit } = useForm<FormValues>({ defaultValues: { code: '' } });
++  const { control, handleSubmit } = useForm<FormValues>({ defaultValues: { code: '' } });
+   const mutation = useJoinRoom();
+
+-  const submit = handleSubmit(({ code }) => mutation.mutate(code));
++  const submit = handleSubmit(({ code }) => {
++    const target = parseJoinInput(code);
++    if (target) mutation.mutate(target);
++  });
+
+   return (
+-    <form className="form" onSubmit={submit}>
+-      <label className="field">
+-        <span className="field__label">{ru.room.code}</span>
+-        <input
+-          className="field__input field__input--code"
+-          type="text"
+-          autoComplete="off"
+-          maxLength={8}
+-          {...register('code', { required: true })}
+-        />
+-      </label>
++    <form className={styles.form} onSubmit={submit} noValidate>
++      <p className={styles.hint}>{ru.room.joinHint}</p>
++
++      <Controller
++        name="code"
++        control={control}
++        rules={{
++          validate: (value) => Boolean(parseJoinInput(value)) || ru.room.codeInvalid,
++        }}
++        render={({ field, fieldState }) => {
++          const errorId = 'join-room-code-error';
++          return (
++            <div className={styles.field}>
++              <label className={styles.label} htmlFor="join-room-code">
++                {ru.room.codeOrLink}
++              </label>
++              <input
++                {...field}
++                id="join-room-code"
++                className={`${styles.input}${fieldState.error ? ` ${styles.inputInvalid}` : ''}`}
++                type="text"
++                inputMode="text"
++                autoComplete="off"
++                autoCapitalize="characters"
++                spellCheck={false}
++                maxLength={512}
++                placeholder={ru.room.codePlaceholder}
++                aria-invalid={fieldState.error ? true : undefined}
++                aria-describedby={fieldState.error ? errorId : undefined}
++                onChange={(event) => {
++                  const raw = event.target.value;
++                  field.onChange(/[/:]/.test(raw) ? raw : raw.toUpperCase());
++                }}
++              />
++              {fieldState.error && (
++                <span id={errorId} className={styles.error} role="alert">
++                  {fieldState.error.message}
++                </span>
++              )}
++            </div>
++          );
++        }}
++      />
++
+       {mutation.error && (
+         <p className="alert alert--error" role="alert">
+-          {mutation.error instanceof ApiError
+-            ? mutation.error.message
+-            : ru.common.unknownError}
++          {mutation.error instanceof ApiError ? mutation.error.message : ru.common.unknownError}
+         </p>
+       )}
+-      <button className="button button--ghost" type="submit" disabled={mutation.isPending}>
+-        {ru.room.joinByCode}
++
++      <button className={styles.submit} type="submit" disabled={mutation.isPending}>
++        {mutation.isPending ? ru.room.joining : ru.room.joinByCode}
+       </button>
+     </form>
+   );
+```
+
+### `apps/client/src/features/join-room/ui/JoinRoomForm.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,89 @@
++.form {
++  display: grid;
++  gap: 14px;
++  margin-top: 16px;
++}
++
++.hint {
++  font-size: 0.9rem;
++  line-height: 1.45;
++  color: var(--muted);
++}
++
++.field {
++  display: grid;
++  gap: 6px;
++}
++
++.label {
++  font-size: 0.875rem;
++  color: var(--muted);
++}
++
++.input {
++  width: 100%;
++  min-height: 48px;
++  padding: 10px 12px;
++  font: inherit;
++  font-size: 1rem;
++  letter-spacing: 0.04em;
++  color: var(--text);
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  font-variant-numeric: tabular-nums;
++}
++
++.input::placeholder {
++  letter-spacing: normal;
++  color: var(--muted);
++  opacity: 1;
++}
++
++.input:hover {
++  border-color: var(--muted);
++}
++
++.input:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 1px;
++}
++
++.inputInvalid {
++  border-color: var(--danger);
++}
++
++.error {
++  font-size: 0.8rem;
++  color: var(--danger);
++}
++
++.submit {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 48px;
++  padding: 0 18px;
++  font: inherit;
++  font-size: 1rem;
++  font-weight: 600;
++  color: var(--text);
++  background: transparent;
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.submit:hover:not(:disabled) {
++  background: var(--surface-alt);
++}
++
++.submit:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
++.submit:disabled {
++  opacity: 0.55;
++  cursor: default;
++}
+```
+
+### `apps/client/src/features/join-room/model/use-join-room.ts` — изменён
+
+```diff
+@@ -1,17 +1,33 @@
++import type { RoomDto } from '@chess/shared';
+ import { useMutation, useQueryClient } from '@tanstack/react-query';
+ import { useNavigate } from 'react-router-dom';
+
+ import { getRoomByCode, roomKey } from '@/entities/room';
++import { ROUTES } from '@/shared/lib';
++
++import type { JoinTarget } from './parse-room-input';
++
++type JoinOutcome =
++  | { kind: 'room'; id: string }
++  | { kind: 'code'; room: RoomDto };
+
+ export function useJoinRoom() {
+   const queryClient = useQueryClient();
+   const navigate = useNavigate();
+
+   return useMutation({
+-    mutationFn: (code: string) => getRoomByCode(code),
+-    onSuccess: (room) => {
+-      queryClient.setQueryData(roomKey(room.id), room);
+-      void navigate(`/room/${room.id}`);
++    mutationFn: async (target: JoinTarget): Promise<JoinOutcome> => {
++      if (target.kind === 'room') return { kind: 'room', id: target.id };
++      const room = await getRoomByCode(target.code);
++      return { kind: 'code', room };
++    },
++    onSuccess: (result) => {
++      if (result.kind === 'room') {
++        void navigate(ROUTES.roomDetail(result.id));
++        return;
++      }
++      queryClient.setQueryData(roomKey(result.room.id), result.room);
++      void navigate(ROUTES.roomDetail(result.room.id));
+     },
+   });
+ }
+```
+
+### `apps/client/src/features/join-room/model/parse-room-input.ts` — новый файл
+
+```diff
+@@ -0,0 +1,52 @@
++const ROOM_CODE_PATTERN = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
++
++export type JoinTarget = { kind: 'code'; code: string } | { kind: 'room'; id: string };
++
++export function normalizeRoomCode(value: string): string {
++  return value.trim().toUpperCase();
++}
++
++function decodeSegment(segment: string): string {
++  try {
++    return decodeURIComponent(segment);
++  } catch {
++    return segment;
++  }
++}
++
++export function parseJoinInput(raw: string, base = 'http://localhost'): JoinTarget | null {
++  const value = raw.trim();
++  if (!value) return null;
++
++  const looksLikeLink = /^https?:\/\//i.test(value) || value.startsWith('/');
++  if (looksLikeLink) {
++    let url: URL;
++    try {
++      url = new URL(value, base);
++    } catch {
++      return null;
++    }
++
++    const segments = url.pathname.split('/').filter(Boolean).map(decodeSegment);
++    if (segments.length !== 2) return null;
++
++    const [section, rawId] = segments;
++    if (section === 'rooms') {
++      const code = normalizeRoomCode(rawId);
++      return ROOM_CODE_PATTERN.test(code) ? { kind: 'code', code } : null;
++    }
++
++    if (section === 'room') {
++      const maybeCode = normalizeRoomCode(rawId);
++      if (ROOM_CODE_PATTERN.test(maybeCode)) {
++        return { kind: 'code', code: maybeCode };
++      }
++      return { kind: 'room', id: rawId };
++    }
++
++    return null;
++  }
++
++  const code = normalizeRoomCode(value);
++  return ROOM_CODE_PATTERN.test(code) ? { kind: 'code', code } : null;
++}
+```
+
+### `apps/client/src/features/friends/index.ts` — изменён
+
+```diff
+@@ -1 +1,2 @@
+ export * from './ui/FriendsPanel';
++export { RoomInvitations } from './ui/RoomInvitations';
+```
+
+### `apps/client/src/features/friends/ui/RoomInvitations.tsx` — новый файл
+
+```diff
+@@ -0,0 +1,126 @@
++import { useNavigate } from 'react-router-dom';
++
++import {
++  useInvitationActions,
++  useInvitations,
++} from '@/features/friends/model/use-friends';
++import { ApiError } from '@/shared/api';
++import { ru } from '@/shared/i18n';
++import { ROUTES } from '@/shared/lib';
++
++import styles from './RoomInvitations.module.css';
++
++export function RoomInvitations() {
++  const navigate = useNavigate();
++  const invitations = useInvitations('incoming');
++  const actions = useInvitationActions();
++  const items = invitations.data ?? [];
++
++  return (
++    <div className={styles.root}>
++      <div className={styles.head}>
++        <h2 id="room-invitations-title" className="panel__title">
++          {ru.room.invitationsTitle}
++        </h2>
++        {items.length > 0 && (
++          <span className={`${styles.count} tnum`}>{items.length}</span>
++        )}
++      </div>
++
++      {invitations.isLoading && (
++        <p className={styles.state} role="status">
++          {ru.room.invitationsLoading}
++        </p>
++      )}
++
++      {invitations.isError && (
++        <div className={styles.errorState} role="alert">
++          <p>{ru.common.unknownError}</p>
++          <button
++            className={styles.secondary}
++            type="button"
++            onClick={() => void invitations.refetch()}
++          >
++            {ru.common.retry}
++          </button>
++        </div>
++      )}
++
++      {!invitations.isLoading && !invitations.isError && items.length === 0 && (
++        <p className={styles.state}>{ru.room.invitationsEmpty}</p>
++      )}
++
++      {items.length > 0 && (
++        <ul className={styles.list}>
++          {items.map((invitation) => {
++            const pending =
++              actions.answer.isPending && actions.answer.variables?.id === invitation.id;
++            const timeControl =
++              invitation.timeControlMinutes != null
++                ? `${invitation.timeControlMinutes} + ${invitation.timeControlIncrementSeconds ?? 0}`
++                : '—';
++            const inviteeColor =
++              invitation.color === 'b' ? ru.room.youPlayWhite : ru.room.youPlayBlack;
++
++            return (
++              <li
++                key={invitation.id}
++                className={styles.item}
++                aria-busy={pending || undefined}
++              >
++                <div className={styles.invitationHead}>
++                  <p className={styles.invitationText}>
++                    <strong>{invitation.inviterName ?? invitation.inviterId}</strong>{' '}
++                    {ru.room.invitationText}
++                  </p>
++                  <p className={`${styles.meta} tnum`}>
++                    <span>{timeControl}</span>
++                    <span aria-hidden="true">·</span>
++                    <span>{inviteeColor}</span>
++                  </p>
++                </div>
++                <div className={styles.actions}>
++                  <button
++                    className={styles.primary}
++                    type="button"
++                    disabled={actions.answer.isPending}
++                    onClick={() =>
++                      actions.answer.mutate(
++                        { id: invitation.id, action: 'accept' },
++                        {
++                          onSuccess: (accepted) => {
++                            if (accepted.roomId) navigate(ROUTES.roomDetail(accepted.roomId));
++                          },
++                        },
++                      )
++                    }
++                  >
++                    {ru.room.invitationAccept}
++                  </button>
++                  <button
++                    className={styles.secondary}
++                    type="button"
++                    disabled={actions.answer.isPending}
++                    onClick={() =>
++                      actions.answer.mutate({ id: invitation.id, action: 'decline' })
++                    }
++                  >
++                    {ru.room.invitationDecline}
++                  </button>
++                </div>
++              </li>
++            );
++          })}
++        </ul>
++      )}
++
++      {actions.answer.error && (
++        <p className="alert alert--error" role="alert">
++          {actions.answer.error instanceof ApiError
++            ? actions.answer.error.message
++            : ru.common.unknownError}
++        </p>
++      )}
++    </div>
++  );
++}
+```
+
+### `apps/client/src/features/friends/ui/RoomInvitations.module.css` — новый файл
+
+```diff
+@@ -0,0 +1,137 @@
++.root {
++  display: grid;
++  gap: 0;
++}
++
++.head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++.count {
++  display: inline-grid;
++  place-items: center;
++  min-width: 24px;
++  height: 24px;
++  padding: 0 7px;
++  font-size: 0.78rem;
++  font-weight: 600;
++  color: var(--text);
++  background: var(--accent-soft);
++  border: 1px solid var(--accent);
++  border-radius: 999px;
++}
++
++.state {
++  margin-top: 14px;
++  font-size: 0.9rem;
++  line-height: 1.5;
++  color: var(--muted);
++}
++
++.errorState {
++  display: grid;
++  justify-items: start;
++  gap: 10px;
++  margin-top: 14px;
++  font-size: 0.9rem;
++  color: var(--danger);
++}
++
++.list {
++  display: grid;
++  margin: 14px 0 0;
++  padding: 0;
++  list-style: none;
++}
++
++.item {
++  display: grid;
++  gap: 10px;
++  padding: 12px 0;
++  border-top: 1px solid var(--border);
++}
++
++.item:first-child {
++  padding-top: 2px;
++  border-top: 0;
++}
++
++.invitationHead {
++  display: grid;
++  gap: 4px;
++}
++
++.invitationText {
++  font-size: 0.95rem;
++  line-height: 1.4;
++  color: var(--text);
++  overflow-wrap: anywhere;
++}
++
++.invitationText strong {
++  font-weight: 600;
++}
++
++.meta {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 4px 6px;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++.actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++.primary,
++.secondary {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-height: 44px;
++  padding: 0 14px;
++  font: inherit;
++  font-size: 0.9rem;
++  font-weight: 600;
++  border-radius: 10px;
++  cursor: pointer;
++}
++
++.primary {
++  color: var(--primary-text);
++  background: var(--brand);
++  border: 1px solid var(--brand);
++}
++
++.primary:hover:not(:disabled) {
++  filter: brightness(1.08);
++}
++
++.secondary {
++  font-weight: 500;
++  color: var(--text);
++  background: transparent;
++  border: 1px solid var(--border);
++}
++
++.secondary:hover:not(:disabled) {
++  background: var(--surface-alt);
++}
++
++.primary:focus-visible,
++.secondary:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
++.primary:disabled,
++.secondary:disabled {
++  opacity: 0.55;
++  cursor: default;
++}
+```
+
+### `apps/client/src/shared/i18n/locales/ru.ts` — изменён
+
+```diff
+@@ -170,6 +170,28 @@ export const ru = {
+     minutes: 'Минуты',
+     increment: 'Прибавка, сек',
+     observers: 'Наблюдатели',
++    observersHint: 'Разрешить смотреть партию',
++    customControl: 'Свой контроль',
++    customRange: '1–180 мин · 0–60 сек',
++    colorRandom: 'Случайно',
++    minutesError: 'От 1 до 180 минут',
++    incrementError: 'От 0 до 60 секунд',
++    creating: 'Создаём комнату…',
++    presetLabel: (minutes: number, incrementSeconds: number) =>
++      `${minutes} мин + ${incrementSeconds} сек`,
++    codeOrLink: 'Код комнаты или ссылка',
++    codePlaceholder: 'ABCD2345',
++    joinHint: 'Введите 8-символьный код или вставьте полную ссылку на комнату.',
++    codeInvalid: 'Проверьте код: нужно 8 символов или ссылка на комнату',
++    joining: 'Ищем комнату…',
++    invitationsTitle: 'Входящие приглашения',
++    invitationsLoading: 'Загружаем приглашения…',
++    invitationsEmpty: 'Приглашений пока нет. Когда друг позовёт за стол, оно появится здесь.',
++    invitationText: 'приглашает на партию',
++    youPlayWhite: 'Вы играете белыми',
++    youPlayBlack: 'Вы играете чёрными',
++    invitationAccept: 'Принять и войти',
++    invitationDecline: 'Отклонить',
+     joinAsWhite: 'Сесть за белых',
+     joinAsBlack: 'Сесть за чёрных',
+     joinAsObserver: 'Наблюдать',
+```
+
+### `apps/client/src/shared/i18n/locales/en.ts` — изменён
+
+```diff
+@@ -172,6 +172,28 @@ export const en = {
+     minutes: 'Minutes',
+     increment: 'Increment, sec',
+     observers: 'Observers',
++    observersHint: 'Allow watching the game',
++    customControl: 'Custom control',
++    customRange: '1–180 min · 0–60 sec',
++    colorRandom: 'Random',
++    minutesError: '1 to 180 minutes',
++    incrementError: '0 to 60 seconds',
++    creating: 'Creating room…',
++    presetLabel: (minutes: number, incrementSeconds: number) =>
++      `${minutes} min + ${incrementSeconds} sec`,
++    codeOrLink: 'Room code or link',
++    codePlaceholder: 'ABCD2345',
++    joinHint: 'Enter the 8-character code or paste a full room link.',
++    codeInvalid: 'Check the code: enter 8 characters or a room link',
++    joining: 'Finding room…',
++    invitationsTitle: 'Incoming invitations',
++    invitationsLoading: 'Loading invitations…',
++    invitationsEmpty: 'No invitations yet. When a friend invites you to a table, it will appear here.',
++    invitationText: 'invites you to a game',
++    youPlayWhite: 'You play White',
++    youPlayBlack: 'You play Black',
++    invitationAccept: 'Accept and enter',
++    invitationDecline: 'Decline',
+     joinAsWhite: 'Take white',
+     joinAsBlack: 'Take black',
+     joinAsObserver: 'Watch',
+```
+
 # Changes
 
 ## 2026-12-22 — Header: единая шапка private/public, правая зона без pill-рамок, адаптив 390px

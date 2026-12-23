@@ -1,7 +1,7 @@
 import { Controller, useForm } from 'react-hook-form';
 
-import { useJoinRoom } from '@/features/join-room/model/use-join-room';
 import { parseJoinInput } from '@/features/join-room/model/parse-room-input';
+import { useJoinRoom } from '@/features/join-room/model/use-join-room';
 import { ApiError } from '@/shared/api';
 import { ru } from '@/shared/i18n';
 

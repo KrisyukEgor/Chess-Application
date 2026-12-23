@@ -306,15 +306,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/en.ts": {
-    "mtime": 1797923525.5029128,
-    "seen": 1797924102.2262313,
-    "ast_hash": "4cd8b8852b4d06bce1fce808eeb524f7",
+    "mtime": 1797924832.3560958,
+    "seen": 1797925626.26087,
+    "ast_hash": "754e7cccaf3463bfaa2929e23cc9ff66",
     "semantic_hash": ""
   },
   "apps/client/src/shared/i18n/locales/ru.ts": {
-    "mtime": 1797923851.4397395,
-    "seen": 1797924102.226235,
-    "ast_hash": "5039a7b4179e9502538fa047f0e79a96",
+    "mtime": 1797924832.3556242,
+    "seen": 1797925626.2608738,
+    "ast_hash": "96d0f37a70b771be2a32a37156e84920",
     "semantic_hash": ""
   },
   "apps/client/src/shared/lib/constants.ts": {
@@ -1404,9 +1404,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1797924140.1827676,
-    "seen": 1797924148.3867838,
-    "ast_hash": "af653ce7a7b9aeb65f78a705e3714861",
+    "mtime": 1798034876.6656203,
+    "seen": 1798034899.9484422,
+    "ast_hash": "741224a5ee4f1d7ae661756e1662ab1c",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -1890,9 +1890,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/create-room/ui/CreateRoomForm.tsx": {
-    "mtime": 1796655060.867405,
-    "seen": 1796655802.3810039,
-    "ast_hash": "2cea03ca3e4c16cfb9f5c8b623e92d20",
+    "mtime": 1797924912.45531,
+    "seen": 1797925626.26059,
+    "ast_hash": "c2fa6df4f337289fe831e12d95629953",
     "semantic_hash": ""
   },
   "apps/client/src/features/game/index.ts": {
@@ -1920,15 +1920,15 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/join-room/model/use-join-room.ts": {
-    "mtime": 1796812968.334369,
-    "seen": 1796813361.706533,
-    "ast_hash": "cd705acbd1cb7f66696780e9995c9586",
+    "mtime": 1797924859.2284434,
+    "seen": 1797925626.2606971,
+    "ast_hash": "71e6f1f6b4924bd61e131d06a89f7728",
     "semantic_hash": ""
   },
   "apps/client/src/features/join-room/ui/JoinRoomForm.tsx": {
-    "mtime": 1796655060.8704374,
-    "seen": 1796655802.38107,
-    "ast_hash": "4608f817c6cd528f8e9881dd974bd6e7",
+    "mtime": 1798034735.780302,
+    "seen": 1798034825.0268252,
+    "ast_hash": "55f49c6bdc21c6b06c6572e2d0d0adcf",
     "semantic_hash": ""
   },
   "apps/client/src/features/room-actions/index.ts": {
@@ -1968,9 +1968,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/pages/room/ui/RoomPage.tsx": {
-    "mtime": 1796655233.8076227,
-    "seen": 1796655802.3812995,
-    "ast_hash": "aa2a84eb1336f35fab0e2c6fd8907089",
+    "mtime": 1797924876.7083046,
+    "seen": 1797925626.2608538,
+    "ast_hash": "792494358595a3e27ac253f7ecb48236",
     "semantic_hash": ""
   },
   "apps/client/.impeccable/surfaces/src-app-router-tsx.md": {
@@ -2310,9 +2310,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/index.ts": {
-    "mtime": 1796655060.8677843,
-    "seen": 1796655802.3810143,
-    "ast_hash": "752a5dec0d151f60b6cc2c2ced9dd686",
+    "mtime": 1797924870.2201061,
+    "seen": 1797925626.260602,
+    "ast_hash": "2445b576d4d0c7249b187c09be11b939",
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/model/use-friends.ts": {
@@ -3336,8 +3336,8 @@
     "semantic_hash": ""
   },
   "apps/client/src/shared/api/mock.ts": {
-    "mtime": 1797843584.655279,
-    "seen": 1797921581.4911628,
+    "mtime": 1798034700.8532763,
+    "seen": 1798034825.0269418,
     "ast_hash": "5272250abdb248405fe982cf47870d0a",
     "semantic_hash": ""
   },
@@ -3681,6 +3681,18 @@
     "mtime": 1797923651.996171,
     "seen": 1797924102.2258499,
     "ast_hash": "b8cd21bb6c745789283f6a0cd3dcf706",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/friends/ui/RoomInvitations.tsx": {
+    "mtime": 1797924870.2092097,
+    "seen": 1797925626.260621,
+    "ast_hash": "307b31cb96d1d687fb36431eca33c2c3",
+    "semantic_hash": ""
+  },
+  "apps/client/src/features/join-room/model/parse-room-input.ts": {
+    "mtime": 1797924859.2224436,
+    "seen": 1797925626.2606928,
+    "ast_hash": "7170e586ca374341910dd9fde8a8df13",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {
