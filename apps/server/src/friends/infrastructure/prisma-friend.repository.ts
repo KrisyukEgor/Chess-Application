@@ -97,30 +97,48 @@ export class PrismaFriendRepository implements IFriendRepository {
   }
 
   public async areFriends(userId: string, friendId: string): Promise<boolean> {
-    const friendship = await this.prisma.friendship.findUnique({
-      where: { userId_friendId: { userId, friendId } },
+    const friendship = await this.prisma.friendship.findFirst({
+      where: {
+        OR: [
+          { userId, friendId },
+          { userId: friendId, friendId: userId },
+        ],
+      },
+      select: { id: true },
     });
     return Boolean(friendship);
   }
 
   public async listFriendIds(userId: string): Promise<string[]> {
     const rows = await this.prisma.friendship.findMany({
-      where: { userId },
-      select: { friendId: true },
+      where: { OR: [{ userId }, { friendId: userId }] },
+      select: { userId: true, friendId: true },
     });
-    return rows.map((row) => row.friendId);
+    return rows.map((row) => (row.userId === userId ? row.friendId : row.userId));
   }
 
   public async addFriendship(userId: string, friendId: string): Promise<void> {
-    await this.prisma.friendship.upsert({
-      where: { userId_friendId: { userId, friendId } },
-      create: { userId, friendId },
-      update: {},
+    const [firstId, secondId] = this.canonicalPair(userId, friendId);
+    await this.prisma.friendship.createMany({
+      data: [{ userId: firstId, friendId: secondId }],
+      skipDuplicates: true,
     });
   }
 
   public async removeFriendship(userId: string, friendId: string): Promise<void> {
-    await this.prisma.friendship.deleteMany({ where: { userId, friendId } });
+    const [firstId, secondId] = this.canonicalPair(userId, friendId);
+    await this.prisma.friendship.deleteMany({
+      where: {
+        OR: [
+          { userId: firstId, friendId: secondId },
+          { userId: secondId, friendId: firstId },
+        ],
+      },
+    });
+  }
+
+  private canonicalPair(userId: string, friendId: string): [string, string] {
+    return userId < friendId ? [userId, friendId] : [friendId, userId];
   }
 
   public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {

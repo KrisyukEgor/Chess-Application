@@ -23,10 +23,17 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
   const navigate = useNavigate();
   const requestActions = useFriendActions();
   const inviteActions = useInvitationActions();
+  const busy = requestActions.answer.isPending || inviteActions.answer.isPending;
+  const error = requestActions.answer.error ?? inviteActions.answer.error;
 
   return (
     <section className={styles.clubSection} id="club-door" aria-label={ru.friends.atDoor}>
       <h2 className="panel__title">{ru.friends.atDoor}</h2>
+      {error && (
+        <p className="alert alert--error" role="alert">
+          {ru.common.unknownError}
+        </p>
+      )}
       {entries.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
       <div className={styles.clubNotes}>
         {entries.map((entry) =>
@@ -43,6 +50,7 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
                 <button
                   className="button button--small"
                   type="button"
+                  disabled={busy}
                   onClick={() =>
                     requestActions.answer.mutate({ id: entry.request.id, action: 'accept' })
                   }
@@ -52,6 +60,7 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
                 <button
                   className="button button--ghost button--small"
                   type="button"
+                  disabled={busy}
                   onClick={() =>
                     requestActions.answer.mutate({ id: entry.request.id, action: 'decline' })
                   }
@@ -79,6 +88,7 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
                 <button
                   className="button button--small"
                   type="button"
+                  disabled={busy}
                   onClick={() =>
                     inviteActions.answer.mutate(
                       { id: entry.invitation.id, action: 'accept' },
@@ -95,6 +105,7 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
                 <button
                   className="button button--ghost button--small"
                   type="button"
+                  disabled={busy}
                   onClick={() =>
                     inviteActions.answer.mutate({ id: entry.invitation.id, action: 'decline' })
                   }
@@ -119,6 +130,7 @@ function OutgoingList({
 }) {
   const requestActions = useFriendActions();
   const inviteActions = useInvitationActions();
+  const busy = requestActions.answer.isPending || inviteActions.answer.isPending;
 
   const rows = [
     ...requests.map((request) => ({
@@ -151,7 +163,7 @@ function OutgoingList({
               <span className={styles.friendEntryKind}>{row.kind}</span>
               <span className={[styles.friendEntryWhen, 'tnum'].filter(Boolean).join(" ")}>{row.when}</span>
               <div className={styles.friendEntryActions}>
-                <button className="button button--ghost button--small" type="button" onClick={row.cancel}>
+                <button className="button button--ghost button--small" type="button" disabled={busy} onClick={row.cancel}>
                   {row.cancelLabel}
                 </button>
               </div>

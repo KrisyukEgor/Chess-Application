@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type {
   Color,
   FriendInvitationStatus,
@@ -106,7 +108,8 @@ export class RawFriendRepository implements IFriendRepository {
   public async areFriends(userId: string, friendId: string): Promise<boolean> {
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT id FROM friendships
-      WHERE user_id = ${userId} AND friend_id = ${friendId}
+      WHERE (user_id = ${userId} AND friend_id = ${friendId})
+         OR (user_id = ${friendId} AND friend_id = ${userId})
       LIMIT 1
     `;
     return rows.length > 0;
@@ -114,22 +117,27 @@ export class RawFriendRepository implements IFriendRepository {
 
   public async listFriendIds(userId: string): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<{ friendId: string }[]>`
-      SELECT friend_id AS "friendId" FROM friendships WHERE user_id = ${userId}
+      SELECT CASE WHEN user_id = ${userId} THEN friend_id ELSE user_id END AS "friendId"
+      FROM friendships
+      WHERE user_id = ${userId} OR friend_id = ${userId}
     `;
     return rows.map((row) => row.friendId);
   }
 
   public async addFriendship(userId: string, friendId: string): Promise<void> {
+    const [firstId, secondId] = userId < friendId ? [userId, friendId] : [friendId, userId];
     await this.prisma.$executeRaw`
-      INSERT INTO friendships (user_id, friend_id)
-      VALUES (${userId}, ${friendId})
-      ON CONFLICT (user_id, friend_id) DO NOTHING
+      INSERT INTO friendships (id, user_id, friend_id)
+      VALUES (${randomUUID()}, ${firstId}, ${secondId})
+      ON CONFLICT DO NOTHING
     `;
   }
 
   public async removeFriendship(userId: string, friendId: string): Promise<void> {
     await this.prisma.$executeRaw`
-      DELETE FROM friendships WHERE user_id = ${userId} AND friend_id = ${friendId}
+      DELETE FROM friendships
+      WHERE (user_id = ${userId} AND friend_id = ${friendId})
+         OR (user_id = ${friendId} AND friend_id = ${userId})
     `;
   }
 

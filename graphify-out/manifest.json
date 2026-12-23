@@ -1404,9 +1404,9 @@
     "semantic_hash": ""
   },
   "changes.md": {
-    "mtime": 1798034876.6656203,
-    "seen": 1798034899.9484422,
-    "ast_hash": "741224a5ee4f1d7ae661756e1662ab1c",
+    "mtime": 1798035722.8185625,
+    "seen": 1798035728.936315,
+    "ast_hash": "d4c8f72deefccd857f1396b354080f26",
     "semantic_hash": ""
   },
   "functionality.md": {
@@ -2688,9 +2688,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/friends/application/friend.service.ts": {
-    "mtime": 1796655060.8997796,
-    "seen": 1796655802.381762,
-    "ast_hash": "2387cde2ac7e2aec8d132e6d40f76ab3",
+    "mtime": 1798035474.1960478,
+    "seen": 1798035715.155368,
+    "ast_hash": "099fe3abdbdb82f1470b4e19289412ca",
     "semantic_hash": ""
   },
   "apps/server/src/friends/application/history-client.interface.ts": {
@@ -2802,9 +2802,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/friends/infrastructure/prisma-friend.repository.ts": {
-    "mtime": 1796655060.9020135,
-    "seen": 1796655802.3818245,
-    "ast_hash": "90a3c77f1877c83f788b1eed8311fc3c",
+    "mtime": 1798035496.0943458,
+    "seen": 1798035715.1554008,
+    "ast_hash": "cfed6faaa072f9e58fc4693fb54c58be",
     "semantic_hash": ""
   },
   "apps/server/src/friends/presentation/dto/friend.dto.ts": {
@@ -3174,9 +3174,9 @@
     "semantic_hash": ""
   },
   "apps/server/src/friends/infrastructure/raw-friend.repository.ts": {
-    "mtime": 1796655060.9024043,
-    "seen": 1796655802.3818278,
-    "ast_hash": "8593791534d957085248229a44009425",
+    "mtime": 1798035474.20181,
+    "seen": 1798035715.155403,
+    "ast_hash": "edea7b6317bbfa0fe57f02023de771e4",
     "semantic_hash": ""
   },
   "apps/server/src/game/infrastructure/raw-game.repository.ts": {
@@ -3474,9 +3474,9 @@
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/ui/FriendRequestsList.tsx": {
-    "mtime": 1796884647.255076,
-    "seen": 1796884965.864359,
-    "ast_hash": "268894c72eb1ff8721e6906d3076eb8c",
+    "mtime": 1798035506.2172685,
+    "seen": 1798035715.1548703,
+    "ast_hash": "dc1113cdba0f7b65a82aa5778fa9c087",
     "semantic_hash": ""
   },
   "apps/client/src/features/friends/ui/FriendSearch.tsx": {
@@ -3693,6 +3693,12 @@
     "mtime": 1797924859.2224436,
     "seen": 1797925626.2606928,
     "ast_hash": "7170e586ca374341910dd9fde8a8df13",
+    "semantic_hash": ""
+  },
+  "apps/server/src/friends/infrastructure/prisma-friend.repository.spec.ts": {
+    "mtime": 1798035607.608011,
+    "seen": 1798035715.1553974,
+    "ast_hash": "76e5f95a3178738b21a355c51bb01b26",
     "semantic_hash": ""
   },
   "pnpm-lock.yaml": {

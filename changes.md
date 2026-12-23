@@ -1,3 +1,323 @@
+## 2026-12-23 — Друзья: исправлено принятие заявки (404 после принятия)
+
+Причина: в БД уникальный индекс `idx_friendships_pair` хранит дружбу как неупорядоченную пару, а `PrismaFriendRepository` искал и создавал только направленные строки. При принятии заявки `FriendService` вызывал `addFriendship` дважды: первая вставка проходила, вторая падала по уникальному индексу уже после удаления заявки, поэтому повторный клик получал 404 «Friend request not found». Теперь дружба хранится канонически (`min/max` id), чтение и удаление работают в обе стороны, а старые строки в обратном направлении распознаются. В `acceptRequest` дружба создаётся до удаления заявки, чтобы не оставлять частичное состояние. Кнопки действий отключаются на время мутации, ошибка действия показывается в интерфейсе.
+
+Проверки: серверные тесты 193/193, клиентские 24/24, typecheck/build/lint клиента и сервера, ручной сценарий через API (заявка → accept 201 → дружба видна обоим, 0 заявок).
+
+### `apps/server/src/friends/infrastructure/prisma-friend.repository.ts` — изменён
+
+```diff
+@@ -97,30 +97,48 @@ export class PrismaFriendRepository implements IFriendRepository {
+   }
+
+   public async areFriends(userId: string, friendId: string): Promise<boolean> {
+-    const friendship = await this.prisma.friendship.findUnique({
+-      where: { userId_friendId: { userId, friendId } },
++    const friendship = await this.prisma.friendship.findFirst({
++      where: {
++        OR: [
++          { userId, friendId },
++          { userId: friendId, friendId: userId },
++        ],
++      },
++      select: { id: true },
+     });
+     return Boolean(friendship);
+   }
+
+   public async listFriendIds(userId: string): Promise<string[]> {
+     const rows = await this.prisma.friendship.findMany({
+-      where: { userId },
+-      select: { friendId: true },
++      where: { OR: [{ userId }, { friendId: userId }] },
++      select: { userId: true, friendId: true },
+     });
+-    return rows.map((row) => row.friendId);
++    return rows.map((row) => (row.userId === userId ? row.friendId : row.userId));
+   }
+
+   public async addFriendship(userId: string, friendId: string): Promise<void> {
+-    await this.prisma.friendship.upsert({
+-      where: { userId_friendId: { userId, friendId } },
+-      create: { userId, friendId },
+-      update: {},
++    const [firstId, secondId] = this.canonicalPair(userId, friendId);
++    await this.prisma.friendship.createMany({
++      data: [{ userId: firstId, friendId: secondId }],
++      skipDuplicates: true,
+     });
+   }
+
+   public async removeFriendship(userId: string, friendId: string): Promise<void> {
+-    await this.prisma.friendship.deleteMany({ where: { userId, friendId } });
++    const [firstId, secondId] = this.canonicalPair(userId, friendId);
++    await this.prisma.friendship.deleteMany({
++      where: {
++        OR: [
++          { userId: firstId, friendId: secondId },
++          { userId: secondId, friendId: firstId },
++        ],
++      },
++    });
++  }
++
++  private canonicalPair(userId: string, friendId: string): [string, string] {
++    return userId < friendId ? [userId, friendId] : [friendId, userId];
+   }
+
+   public async removeRequestsBetween(userId: string, otherId: string): Promise<void> {
+```
+
+### `apps/server/src/friends/infrastructure/raw-friend.repository.ts` — изменён
+
+```diff
+@@ -1,3 +1,5 @@
++import { randomUUID } from 'node:crypto';
++
+ import type {
+   Color,
+   FriendInvitationStatus,
+@@ -106,7 +108,8 @@ export class RawFriendRepository implements IFriendRepository {
+   public async areFriends(userId: string, friendId: string): Promise<boolean> {
+     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+       SELECT id FROM friendships
+-      WHERE user_id = ${userId} AND friend_id = ${friendId}
++      WHERE (user_id = ${userId} AND friend_id = ${friendId})
++         OR (user_id = ${friendId} AND friend_id = ${userId})
+       LIMIT 1
+     `;
+     return rows.length > 0;
+@@ -114,22 +117,27 @@ export class RawFriendRepository implements IFriendRepository {
+
+   public async listFriendIds(userId: string): Promise<string[]> {
+     const rows = await this.prisma.$queryRaw<{ friendId: string }[]>`
+-      SELECT friend_id AS "friendId" FROM friendships WHERE user_id = ${userId}
++      SELECT CASE WHEN user_id = ${userId} THEN friend_id ELSE user_id END AS "friendId"
++      FROM friendships
++      WHERE user_id = ${userId} OR friend_id = ${userId}
+     `;
+     return rows.map((row) => row.friendId);
+   }
+
+   public async addFriendship(userId: string, friendId: string): Promise<void> {
++    const [firstId, secondId] = userId < friendId ? [userId, friendId] : [friendId, userId];
+     await this.prisma.$executeRaw`
+-      INSERT INTO friendships (user_id, friend_id)
+-      VALUES (${userId}, ${friendId})
+-      ON CONFLICT (user_id, friend_id) DO NOTHING
++      INSERT INTO friendships (id, user_id, friend_id)
++      VALUES (${randomUUID()}, ${firstId}, ${secondId})
++      ON CONFLICT DO NOTHING
+     `;
+   }
+
+   public async removeFriendship(userId: string, friendId: string): Promise<void> {
+     await this.prisma.$executeRaw`
+-      DELETE FROM friendships WHERE user_id = ${userId} AND friend_id = ${friendId}
++      DELETE FROM friendships
++      WHERE (user_id = ${userId} AND friend_id = ${friendId})
++         OR (user_id = ${friendId} AND friend_id = ${userId})
+     `;
+   }
+```
+
+### `apps/server/src/friends/application/friend.service.ts` — изменён
+
+```diff
+@@ -133,10 +133,10 @@ export class FriendService {
+   public async acceptRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
+     const request = await this.findRequest(requestId);
+     this.runDomain(() => request.accept(userId));
+-    await this.repository.saveRequest(request);
+-    await this.repository.removeRequestsBetween(userId, request.requesterId);
+     await this.repository.addFriendship(userId, request.requesterId);
+     await this.repository.addFriendship(request.requesterId, userId);
++    await this.repository.saveRequest(request);
++    await this.repository.removeRequestsBetween(userId, request.requesterId);
+     const names = await this.users.displayNames([request.requesterId, userId]);
+     await this.eventBus.publish(
+       new FriendRequestAcceptedEvent(
+```
+
+### `apps/server/src/friends/infrastructure/prisma-friend.repository.spec.ts` — новый файл
+
+```diff
+@@ -0,0 +1,101 @@
++import type { PrismaService } from '@/shared/infrastructure';
++
++import { PrismaFriendRepository } from './prisma-friend.repository';
++
++type Row = { id: string; userId: string; friendId: string };
++type Pair = Partial<{ userId: string; friendId: string }>;
++type Where = { OR: Pair[] };
++
++class FakeFriendshipStore {
++  public rows: Row[] = [];
++  private seq = 0;
++
++  private matches(row: Row, where: Where): boolean {
++    return where.OR.some(
++      (pair) =>
++        (pair.userId === undefined || row.userId === pair.userId) &&
++        (pair.friendId === undefined || row.friendId === pair.friendId),
++    );
++  }
++
++  public async findFirst({ where }: { where: Where }): Promise<Row | null> {
++    return this.rows.find((row) => this.matches(row, where)) ?? null;
++  }
++
++  public async findMany({ where }: { where: Where }): Promise<Row[]> {
++    return this.rows.filter((row) => this.matches(row, where));
++  }
++
++  public async createMany({
++    data,
++    skipDuplicates,
++  }: {
++    data: Array<{ userId: string; friendId: string }>;
++    skipDuplicates?: boolean;
++  }): Promise<{ count: number }> {
++    let count = 0;
++    for (const entry of data) {
++      const duplicate = this.rows.some(
++        (row) =>
++          (row.userId === entry.userId && row.friendId === entry.friendId) ||
++          (row.userId === entry.friendId && row.friendId === entry.userId),
++      );
++      if (duplicate) {
++        if (skipDuplicates) continue;
++        throw new Error('unique pair violation');
++      }
++      this.rows.push({ id: `f${++this.seq}`, ...entry });
++      count += 1;
++    }
++    return { count };
++  }
++
++  public async deleteMany({ where }: { where: Where }): Promise<{ count: number }> {
++    const before = this.rows.length;
++    this.rows = this.rows.filter((row) => !this.matches(row, where));
++    return { count: before - this.rows.length };
++  }
++}
++
++const createRepository = (store: FakeFriendshipStore): PrismaFriendRepository =>
++  new PrismaFriendRepository({ friendship: store } as unknown as PrismaService);
++
++describe('PrismaFriendRepository', () => {
++  it('хранит одну дружбу на неупорядоченную пару и читает её в обе стороны', async () => {
++    const store = new FakeFriendshipStore();
++    const repository = createRepository(store);
++
++    await repository.addFriendship('u1', 'u2');
++    await repository.addFriendship('u2', 'u1');
++
++    expect(store.rows).toHaveLength(1);
++    expect(await repository.areFriends('u1', 'u2')).toBe(true);
++    expect(await repository.areFriends('u2', 'u1')).toBe(true);
++    expect(await repository.listFriendIds('u1')).toEqual(['u2']);
++    expect(await repository.listFriendIds('u2')).toEqual(['u1']);
++  });
++
++  it('удаляет дружбу независимо от направления', async () => {
++    const store = new FakeFriendshipStore();
++    const repository = createRepository(store);
++    await repository.addFriendship('u1', 'u2');
++
++    await repository.removeFriendship('u2', 'u1');
++
++    expect(store.rows).toHaveLength(0);
++    expect(await repository.areFriends('u1', 'u2')).toBe(false);
++  });
++
++  it('распознаёт дружбу, сохранённую в старом обратном направлении', async () => {
++    const store = new FakeFriendshipStore();
++    store.rows.push({ id: 'legacy', userId: 'u2', friendId: 'u1' });
++    const repository = createRepository(store);
++
++    await repository.addFriendship('u1', 'u2');
++
++    expect(store.rows).toHaveLength(1);
++    expect(await repository.areFriends('u1', 'u2')).toBe(true);
++    expect(await repository.listFriendIds('u1')).toEqual(['u2']);
++    expect(await repository.listFriendIds('u2')).toEqual(['u1']);
++  });
++});
+```
+
+### `apps/client/src/features/friends/ui/FriendRequestsList.tsx` — изменён
+
+```diff
+@@ -23,10 +23,17 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
+   const navigate = useNavigate();
+   const requestActions = useFriendActions();
+   const inviteActions = useInvitationActions();
++  const busy = requestActions.answer.isPending || inviteActions.answer.isPending;
++  const error = requestActions.answer.error ?? inviteActions.answer.error;
+
+   return (
+     <section className={styles.clubSection} id="club-door" aria-label={ru.friends.atDoor}>
+       <h2 className="panel__title">{ru.friends.atDoor}</h2>
++      {error && (
++        <p className="alert alert--error" role="alert">
++          {ru.common.unknownError}
++        </p>
++      )}
+       {entries.length === 0 && <p className="room-hint">{ru.friends.emptyRequests}</p>}
+       <div className={styles.clubNotes}>
+         {entries.map((entry) =>
+@@ -43,6 +50,7 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
+                 <button
+                   className="button button--small"
+                   type="button"
++                  disabled={busy}
+                   onClick={() =>
+                     requestActions.answer.mutate({ id: entry.request.id, action: 'accept' })
+                   }
+@@ -52,6 +60,7 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
+                 <button
+                   className="button button--ghost button--small"
+                   type="button"
++                  disabled={busy}
+                   onClick={() =>
+                     requestActions.answer.mutate({ id: entry.request.id, action: 'decline' })
+                   }
+@@ -79,6 +88,7 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
+                 <button
+                   className="button button--small"
+                   type="button"
++                  disabled={busy}
+                   onClick={() =>
+                     inviteActions.answer.mutate(
+                       { id: entry.invitation.id, action: 'accept' },
+@@ -95,6 +105,7 @@ function IncomingList({ entries }: { entries: DoorEntry[] }) {
+                 <button
+                   className="button button--ghost button--small"
+                   type="button"
++                  disabled={busy}
+                   onClick={() =>
+                     inviteActions.answer.mutate({ id: entry.invitation.id, action: 'decline' })
+                   }
+@@ -119,6 +130,7 @@ function OutgoingList({
+ }) {
+   const requestActions = useFriendActions();
+   const inviteActions = useInvitationActions();
++  const busy = requestActions.answer.isPending || inviteActions.answer.isPending;
+
+   const rows = [
+     ...requests.map((request) => ({
+@@ -151,7 +163,7 @@ function OutgoingList({
+               <span className={styles.friendEntryKind}>{row.kind}</span>
+               <span className={[styles.friendEntryWhen, 'tnum'].filter(Boolean).join(" ")}>{row.when}</span>
+               <div className={styles.friendEntryActions}>
+-                <button className="button button--ghost button--small" type="button" onClick={row.cancel}>
++                <button className="button button--ghost button--small" type="button" disabled={busy} onClick={row.cancel}>
+                   {row.cancelLabel}
+                 </button>
+               </div>
+```
+
 ## 2026-12-23 — Комната: «За столом» по ТЗ, пресеты, вход по коду/ссылке, приглашения и impeccable
 
 `RoomPage` пересобрана на FSD-композицию в две колонки: форма создания комнаты с 9 пресетами контроля времени, раскрытием «Свой контроль» (1–180 мин, 0–60 сек), выбором цвета «Белые / Случайно / Чёрные» и доступным переключателем наблюдателей; форма входа принимает 8-символьный код с автопереводом в верхний регистр или полную ссылку на комнату; добавлен блок входящих приглашений на реальном API (`useInvitations` / `useInvitationActions`) с loading / empty / error и переходом в созданную комнату. Моки и фейковые данные не добавлялись; баннер своих игр и список активных комнат не реализованы, потому что на бэкенде пока нет соответствующего API. Проверки: typecheck, build, lint, 24 теста, `impeccable detect` — 0, CDP-аудит 1440×900 dark/light — без переполнения, ошибок консоли, проблем контраста и целей <44px.

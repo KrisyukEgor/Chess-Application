@@ -133,10 +133,10 @@ export class FriendService {
   public async acceptRequest(userId: string, requestId: string): Promise<FriendRequestDto> {
     const request = await this.findRequest(requestId);
     this.runDomain(() => request.accept(userId));
-    await this.repository.saveRequest(request);
-    await this.repository.removeRequestsBetween(userId, request.requesterId);
     await this.repository.addFriendship(userId, request.requesterId);
     await this.repository.addFriendship(request.requesterId, userId);
+    await this.repository.saveRequest(request);
+    await this.repository.removeRequestsBetween(userId, request.requesterId);
     const names = await this.users.displayNames([request.requesterId, userId]);
     await this.eventBus.publish(
       new FriendRequestAcceptedEvent(
